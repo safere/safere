@@ -401,7 +401,8 @@ final class StartRegisterSearch {
     boolean startEntry = false;
     // Where a handoff becomes due. Leaving the start-like states takes an event (the attempt that
     // leaves needs a register), which moves it out to the full distance.
-    int handoffPos = startPos + START_LOOP_HANDOFF_DISTANCE;
+    int handoffPos = handoffLimit(startPos, START_LOOP_HANDOFF_DISTANCE);
+    int fullHandoffPos = handoffLimit(startPos, HANDOFF_DISTANCE);
     int blindEvents = 0;
     while (true) {
       if (startEntry) {
@@ -534,7 +535,7 @@ final class StartRegisterSearch {
       r1 = register(infoSrc1[info], r0, r1, pos);
       r0 = n0;
       // The search may have left the start-like states.
-      handoffPos = startPos + HANDOFF_DISTANCE;
+      handoffPos = fullHandoffPos;
       int next = infoNext[info];
       int rank = matchRankOf[next];
       if (rank != NONE) {
@@ -615,6 +616,11 @@ final class StartRegisterSearch {
       startBackoff = AdaptiveBackoff.recordSkip(startBackoff, pos, candidate, len, policy);
     }
     return candidate;
+  }
+
+  /** Computes the handoff position without overflowing the input index. */
+  static int handoffLimit(int start, int distance) {
+    return start + Math.min(distance, Integer.MAX_VALUE - start);
   }
 
   /**

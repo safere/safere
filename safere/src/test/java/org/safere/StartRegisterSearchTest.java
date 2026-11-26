@@ -199,6 +199,18 @@ class StartRegisterSearchTest {
     assertThat(matcher.find()).isFalse();
   }
 
+  @ParameterizedTest
+  @ValueSource(
+      ints = {
+        StartRegisterSearch.START_LOOP_HANDOFF_DISTANCE,
+        StartRegisterSearch.HANDOFF_DISTANCE
+      })
+  void handoffLimitDoesNotOverflowAtALargeInputOffset(int distance) {
+    assertThat(StartRegisterSearch.handoffLimit(32, distance)).isEqualTo(32 + distance);
+    assertThat(StartRegisterSearch.handoffLimit(Integer.MAX_VALUE - 128, distance))
+        .isEqualTo(Integer.MAX_VALUE);
+  }
+
   @Test
   void searchThatNeverLeavesTheStartStateHandsOver() {
     // Digits and spaces keep [\\p{IsAlphabetic}]+\\d+ in its start state, which loops on itself.
