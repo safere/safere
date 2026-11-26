@@ -47,6 +47,8 @@ class FindPlanTest {
           \\b.*error: \\w+                  | false    | true     | true  | false
           ^.*error: \\w+                    | false    | false    | true  | false
           (?m)^.*error: \\w+                | false    | true     | true  | false
+          ".*(?:apple|banana|cherry).*"     | false    | true     | true  | true
+          "(?m)^.*(?:ERROR|WARN).*$"        | false    | true     | true  | false
           (?i).*error: \\w+                 | false    | false    | true  | false
           (?s).*error: \\w+                 | false    | false    | false | false
           \\s*# noqa                        | false    | false    | false | true
@@ -97,15 +99,24 @@ class FindPlanTest {
     FindPlan subsumed = Pattern.compile(".*error: \\w+").findPlan();
     assertThat(subsumed.rejectMode(subsumed.stringReject(), 10_000, true))
         .isEqualTo(FindPlan.REJECT_NONE);
+    assertThat(subsumed.rejectMode(subsumed.stringReject(), 10_000, false))
+        .isEqualTo(FindPlan.REJECT_FIRST);
   }
 
   @Test
-  void lineAnchoredExpansionKeepsTheRejectWhereItsStartSearchDoesNotScan() {
-    // Below MIN_WIDE_LEADING_SKIP the expansion returns the search start without scanning for its
-    // literal, so only the reject prefilter can fail fast there, as it did for the line-anchor
-    // plan.
+  void lineAnchoredAndLiteralSetExpansionsKeepTheRejectWhereTheirStartSearchDoesNotScan() {
+    // Below MIN_WIDE_LEADING_SKIP a wide expansion returns the search start without scanning for
+    // its inner literal(s), so line-anchored expansions and literal-set expansions still run the
+    // reject prefilter there.
     int skip = MultiAnchorCompiler.MIN_WIDE_LEADING_SKIP;
-    for (String regex : List.of("(?m)^.*ERROR.*$", "(?dm)^.*ERROR.*$")) {
+    for (String regex :
+        List.of(
+            "(?m)^.*ERROR.*$",
+            "(?dm)^.*ERROR.*$",
+            "(?m)^.*(?:ERROR|WARN).*$",
+            "(?dm)^.*(?:ERROR|WARN).*$",
+            ".*(?:apple|banana|cherry).*",
+            ".*(?:ERROR|WARN).*")) {
       FindPlan plan = Pattern.compile(regex).findPlan();
       assertThat(plan.startSubsumesReject()).as(regex).isTrue();
       assertThat(plan.rejectUnlessStartScans()).as(regex).isTrue();
@@ -119,11 +130,14 @@ class FindPlanTest {
             .isEqualTo(FindPlan.REJECT_FIRST);
       }
     }
-    // Unanchored expansions keep skipping the reject on short inputs.
+    // Unanchored single-literal expansions keep skipping the reject on short inputs when the start
+    // search runs, but still reject first when no start search runs.
     FindPlan unanchored = Pattern.compile(".*ERROR.*").findPlan();
     assertThat(unanchored.rejectUnlessStartScans()).isFalse();
     assertThat(unanchored.rejectMode(unanchored.stringReject(), 100, true))
         .isEqualTo(FindPlan.REJECT_NONE);
+    assertThat(unanchored.rejectMode(unanchored.stringReject(), 10_000, false))
+        .isEqualTo(FindPlan.REJECT_FIRST);
   }
 
   /**
@@ -147,6 +161,8 @@ class FindPlanTest {
             "(?i:status=3\\d\\d) took=(\\d+)ms",
             "er\\d+<<!nav>>\\d+",
             ".*error: \\w+",
+            ".*(?:apple|banana|cherry).*",
+            "(?m)^.*(?:ERROR|WARN).*$",
             "[^\\n]*\\bSCRUB:strip_line\\b[^\\n]*\\n?",
             ".+error: \\w+",
             "\\s*# noqa[0-9]",
