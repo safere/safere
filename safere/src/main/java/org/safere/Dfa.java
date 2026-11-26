@@ -211,6 +211,7 @@ final class Dfa {
   private final int maxStates;
   private final boolean longest;
   private final boolean anyMatch;
+  private final boolean collectAllMatches;
   private final boolean hasGraphemeSemantics;
 
   /** Whether consuming transitions can depend on the absolute input position. */
@@ -479,7 +480,34 @@ final class Dfa {
       StringStartAccelerator stringStartAccelerator,
       InnerLiteralSearch innerLiteralSearch,
       boolean anyMatch) {
+    this(
+        prog,
+        maxStates,
+        setup,
+        longest,
+        utf8StartAccelerator,
+        stringStartAccelerator,
+        innerLiteralSearch,
+        anyMatch,
+        false);
+  }
+
+  static Dfa forPatternSet(Prog prog, int maxStates, Setup setup) {
+    return new Dfa(prog, maxStates, setup, true, null, null, null, false, true);
+  }
+
+  private Dfa(
+      Prog prog,
+      int maxStates,
+      Setup setup,
+      boolean longest,
+      Utf8StartAccelerator utf8StartAccelerator,
+      StringStartAccelerator stringStartAccelerator,
+      InnerLiteralSearch innerLiteralSearch,
+      boolean anyMatch,
+      boolean collectAllMatches) {
     this.anyMatch = anyMatch;
+    this.collectAllMatches = collectAllMatches;
     this.matchEndAssertion =
         prog.dollarAnchorEnd() && !prog.reversed() && !longest && !anyMatch
             ? (prog.dollarAnchorUnixLines() ? EmptyOp.UNIX_DOLLAR_END : EmptyOp.DOLLAR_END)
@@ -768,7 +796,7 @@ final class Dfa {
    * fire).
    */
   private int[] expand(int[] seeds, int seedCount, int emptyFlags) {
-    int gen = ++expandGeneration;
+    int gen = nextExpandGeneration();
     int[] visitedGen = expandVisitedGen;
     int[] stack = expandStack;
     int[] frontier = expandFrontier;
@@ -917,10 +945,19 @@ final class Dfa {
     return result;
   }
 
+  private int nextExpandGeneration() {
+    if (++expandGeneration == 0) {
+      // Zero marks unused entries. Clear obsolete stamps before reusing any generation.
+      Arrays.fill(expandVisitedGen, 0);
+      expandGeneration = 1;
+    }
+    return expandGeneration;
+  }
+
   /** Performs a stable deduplication of the input array, preserving insertion order. */
   private int[] stableDedup(int[] insts, int count) {
     int uniqueCount = 0;
-    int gen = ++expandGeneration;
+    int gen = nextExpandGeneration();
     int[] visitedGen = expandVisitedGen;
     for (int i = 0; i < count; i++) {
       int id = insts[i];
@@ -935,7 +972,7 @@ final class Dfa {
       return result;
     }
     int[] result = new int[uniqueCount];
-    gen = ++expandGeneration;
+    gen = nextExpandGeneration();
     int idx = 0;
     for (int i = 0; i < count; i++) {
       int id = insts[i];
@@ -1839,6 +1876,7 @@ final class Dfa {
     boolean hasMatchFromDeferred = false;
     boolean deferredMatchIsPrimary = false;
     int[] deferredMatchIds = null;
+    BitSet allDeferredMatches = null;
     boolean isMatchValid = false;
 
     for (int id : instsWithoutMatch) {
@@ -1847,8 +1885,12 @@ final class Dfa {
         int[] expanded = expand(new int[] {ip.out}, 1, reExpandEmptyFlags);
         if (hasMatch(expanded)) {
           hasMatchFromDeferred = true;
-          deferredMatchIds = collectMatchIds(expanded);
-          deferredMatchIsPrimary = isMatchPrimary(expanded);
+          if (collectAllMatches) {
+            allDeferredMatches = collectMatchIds(expanded, allDeferredMatches);
+          } else {
+            deferredMatchIds = collectMatchIds(expanded);
+            deferredMatchIsPrimary = isMatchPrimary(expanded);
+          }
           // Add non-MATCH instructions from this expansion.
           for (int x : expanded) {
             if (prog.inst(x).opCode != InstOp.OP_MATCH) {
@@ -1858,20 +1900,23 @@ final class Dfa {
               tempExpanded[tempCount++] = x;
             }
           }
-          // Check if this match is valid.
-          if (!checkMatchEndAfterExpansion) {
-            isMatchValid = true;
-          } else {
-            int textLen = text.length();
-            int trailingTermStart = prog.dollarAnchorEnd() ? trailingLineStart(text) : textLen;
-            if (pos == textLen || (trailingTermStart < textLen && pos == trailingTermStart)) {
+          // A multi-pattern search retains every branch and the unanchored restart frontier
+          // after a match. A single-pattern search can prune once it has a valid match.
+          if (!collectAllMatches) {
+            if (!checkMatchEndAfterExpansion) {
               isMatchValid = true;
+            } else {
+              int textLen = text.length();
+              int trailingTermStart = prog.dollarAnchorEnd() ? trailingLineStart(text) : textLen;
+              if (pos == textLen || (trailingTermStart < textLen && pos == trailingTermStart)) {
+                isMatchValid = true;
+              }
             }
-          }
-          if (!longest && isMatchValid && !prog.reversed()) {
-            // Only first-match search can discard lower-priority consuming branches.
-            // Longest-match search must retain them because they may extend this match.
-            break;
+            if (!longest && isMatchValid && !prog.reversed()) {
+              // Only first-match search can discard lower-priority consuming branches.
+              // Longest-match search must retain them because they may extend this match.
+              break;
+            }
           }
         } else {
           for (int x : expanded) {
@@ -1887,6 +1932,9 @@ final class Dfa {
         }
         tempExpanded[tempCount++] = id;
       }
+    }
+    if (allDeferredMatches != null) {
+      deferredMatchIds = matchIds(allDeferredMatches);
     }
     int[] expandedInsts = stableDedup(tempExpanded, tempCount);
 
@@ -1959,7 +2007,7 @@ final class Dfa {
     }
 
     int flags = (emptyFlags & stateEmptyFlagsMask) | nextCrLfFlags;
-    if (hasMatchFromDeferred) {
+    if (hasMatchFromDeferred && !collectAllMatches) {
       // A deferred assertion (\b, \B, or multiline $) fired before consuming the current
       // character and reached a MATCH instruction.
       if (deferredMatchIsPrimary) {
@@ -1974,7 +2022,7 @@ final class Dfa {
           flags |= FLAG_MATCH | FLAG_MATCH_BEFORE;
         }
       }
-    } else if (hasMatch(nextInsts)) {
+    } else if (hasMatchFromDeferred || hasMatch(nextInsts)) {
       flags |= FLAG_MATCH;
     }
     if (isWord) {
@@ -3107,20 +3155,9 @@ final class Dfa {
         if (nsId < 0) {
           realNsId = -nsId;
           State ns = statesById[stateId(realNsId)];
-          int flags = ns.flags;
-          int endPos =
-              ((flags & (FLAG_MATCH_BEFORE | FLAG_MATCH_AFTER_DEFERRED)) == FLAG_MATCH_BEFORE)
-                  ? pos
-                  : pos + 1;
-          if (!needEndMatch
-              || endPos == textLen
-              || (trailingTermStart < textLen && endPos == trailingTermStart)) {
-            // Collect match IDs from the state's instructions.
-            seen = collectMatchIds(ns.insts, seen);
-            if (ns.wordBoundaryMatchIds != null) {
-              seen = recordMatchIds(ns.wordBoundaryMatchIds, seen);
-            }
-          }
+          seen =
+              collectManyStateMatches(
+                  ns, seen, pos, pos + 1, needEndMatch, textLen, trailingTermStart);
         } else {
           realNsId = nsId;
         }
@@ -3180,20 +3217,9 @@ final class Dfa {
         }
 
         if (s.isMatch()) {
-          int endPos =
-              ((s.flags & (FLAG_MATCH_BEFORE | FLAG_MATCH_AFTER_DEFERRED)) == FLAG_MATCH_BEFORE)
-                  ? pos
-                  : Math.min(nextPos, textLen);
-          if (!needEndMatch
-              || endPos == textLen
-              || (trailingTermStart < textLen && endPos == trailingTermStart)) {
-            // Collect match IDs from the state's instructions.
-            seen = collectMatchIds(s.insts, seen);
-            // Also collect match IDs from word-boundary expansion (if any).
-            if (s.wordBoundaryMatchIds != null) {
-              seen = recordMatchIds(s.wordBoundaryMatchIds, seen);
-            }
-          }
+          seen =
+              collectManyStateMatches(
+                  s, seen, pos, effectiveNextPos, needEndMatch, textLen, trailingTermStart);
         }
 
         if (pos >= textLen) {
@@ -3206,12 +3232,36 @@ final class Dfa {
     if (seen == null || seen.isEmpty()) {
       return completeSearch(ManyMatchResult.NO_MATCH, pos);
     }
-    int[] matchIds = new int[seen.cardinality()];
+    return completeSearch(new ManyMatchResult(true, matchIds(seen)), pos);
+  }
+
+  private BitSet collectManyStateMatches(
+      State state,
+      BitSet seen,
+      int before,
+      int after,
+      boolean needEndMatch,
+      int textLen,
+      int trailingTermStart) {
+    // The instruction frontier refers to the destination position. Matches from deferred
+    // assertions refer to the position before this transition.
+    if (!needEndMatch || after == textLen || after == trailingTermStart) {
+      seen = collectMatchIds(state.insts, seen);
+    }
+    if (state.wordBoundaryMatchIds != null
+        && (!needEndMatch || before == textLen || before == trailingTermStart)) {
+      seen = recordMatchIds(state.wordBoundaryMatchIds, seen);
+    }
+    return seen;
+  }
+
+  private static int[] matchIds(BitSet seen) {
+    int[] ids = new int[seen.cardinality()];
     int idx = 0;
     for (int id = seen.nextSetBit(0); id >= 0; id = seen.nextSetBit(id + 1)) {
-      matchIds[idx++] = id;
+      ids[idx++] = id;
     }
-    return completeSearch(new ManyMatchResult(true, matchIds), pos);
+    return ids;
   }
 
   private boolean isMatchPrimary(int[] expanded) {

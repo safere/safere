@@ -198,7 +198,7 @@ public final class PatternSet {
       SoftReference<Dfa> ref = ownerDfa;
       Dfa dfa = ref != null ? ref.get() : null;
       if (dfa == null) {
-        dfa = new Dfa(prog, maxDfaStates, dfaSetup(), true);
+        dfa = Dfa.forPatternSet(prog, maxDfaStates, dfaSetup());
         ownerDfa = new SoftReference<>(dfa);
       }
       return dfa;
@@ -207,7 +207,7 @@ public final class PatternSet {
     SoftReference<Dfa> ref = dfas.get();
     Dfa dfa = ref != null ? ref.get() : null;
     if (dfa == null) {
-      dfa = new Dfa(prog, maxDfaStates, dfaSetup(), true);
+      dfa = Dfa.forPatternSet(prog, maxDfaStates, dfaSetup());
       dfas.set(new SoftReference<>(dfa));
     }
     return dfa;

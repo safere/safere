@@ -719,6 +719,55 @@ class PatternSetTest {
     }
 
     @Test
+    void deferredMatchesDoNotStopUnanchoredSearchAfterCacheRecovery() {
+      for (List<String> patterns : List.of(List.of("foo\\b", "bar"), List.of("(?m)foo$", "bar"))) {
+        PatternSet.Builder builder = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+        patterns.forEach(builder::add);
+        PatternSet set = builder.compile(4);
+
+        for (int attempt = 0; attempt < 8; attempt++) {
+          String text = "foo\nbar";
+          assertThat(set.match(text))
+              .as("patterns %s, search %s", patterns, attempt)
+              .containsExactly(0, 1);
+        }
+      }
+    }
+
+    @Test
+    void allDeferredMatchesAreReportedAndSearchContinues() {
+      List<String> patterns = List.of("foo\\b", "(?m)foo$", "\\bbar", "baz");
+      PatternSet.Builder builder = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      patterns.forEach(builder::add);
+      PatternSet set = builder.compile();
+
+      for (String input : List.of("foo\nbar baz", "foo!bar baz", "foo!", "baz", "foo\nbar baz")) {
+        List<Integer> expected = new ArrayList<>();
+        for (int id = 0; id < patterns.size(); id++) {
+          if (java.util.regex.Pattern.compile(patterns.get(id)).matcher(input).find()) {
+            expected.add(id);
+          }
+        }
+        assertThat(set.match(input)).as("input %s", input).isEqualTo(expected);
+      }
+    }
+
+    @Test
+    void fullMatchDoesNotReportDeferredMatchesBeforeTheEnd() {
+      PatternSet.Builder builder = new PatternSet.Builder(PatternSet.Anchor.ANCHOR_BOTH);
+      builder.add("foo\\b");
+      builder.add("(?m)foo$");
+      builder.add("foo[!\\n]");
+      PatternSet set = builder.compile();
+
+      for (int attempt = 0; attempt < 3; attempt++) {
+        assertThat(set.match("foo")).containsExactly(0, 1);
+        assertThat(set.match("foo!")).containsExactly(2);
+        assertThat(set.match("foo\n")).containsExactly(2);
+      }
+    }
+
+    @Test
     void cachedDeadStateTransitionsMatchFreshDfa() {
       for (PatternSet.Anchor anchor :
           List.of(PatternSet.Anchor.ANCHOR_START, PatternSet.Anchor.ANCHOR_BOTH)) {
@@ -751,6 +800,27 @@ class PatternSetTest {
               .isEqualTo(freshDfaMatch(set, input, anchored));
         }
       }
+    }
+
+    @Test
+    void cachedDfaMatchesAfterExpansionGenerationWraps() throws ReflectiveOperationException {
+      PatternSet.Builder builder = new PatternSet.Builder(PatternSet.Anchor.ANCHOR_START);
+      builder.add("x");
+      builder.add("\\b{g}z");
+      PatternSet set = builder.compile();
+
+      assertThat(set.match("y")).isEmpty();
+      Dfa dfa = set.cachedDfa();
+      assertThat(dfa).isNotNull();
+      Field generation = Dfa.class.getDeclaredField("expandGeneration");
+      generation.setAccessible(true);
+
+      // A position-dependent transition expands the state without caching the transition.
+      // Move the long-lived DFA near the wrap without running billions of searches.
+      generation.setInt(dfa, -2);
+      assertThat(set.match("x")).containsExactly(0);
+      assertThat(set.match("z")).containsExactly(1);
+      assertThat(set.cachedDfa()).isSameAs(dfa);
     }
 
     @Test
@@ -1021,7 +1091,7 @@ class PatternSetTest {
 
   private static List<Integer> freshDfaMatch(PatternSet set, String text, boolean anchored) {
     Prog prog = set.prog();
-    Dfa fresh = new Dfa(prog, PatternSet.DEFAULT_MAX_DFA_STATES, Dfa.buildSetup(prog), true);
+    Dfa fresh = Dfa.forPatternSet(prog, PatternSet.DEFAULT_MAX_DFA_STATES, Dfa.buildSetup(prog));
     Dfa.ManyMatchResult result = fresh.doSearchMany(text, anchored);
     assertThat(result).isNotNull();
     if (!result.matched()) {

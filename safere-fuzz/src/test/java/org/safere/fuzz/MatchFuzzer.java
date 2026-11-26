@@ -9,10 +9,12 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 import com.code_intelligence.jazzer.api.FuzzedDataProvider;
 import com.code_intelligence.jazzer.junit.FuzzTest;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import org.safere.Matcher;
 import org.safere.Pattern;
+import org.safere.PatternSet;
 import org.safere.Utf8Input;
 import org.safere.Utf8Matcher;
 
@@ -77,6 +79,7 @@ public final class MatchFuzzer {
     assertLeadingClassAssertionsMatchJdk(data);
     assertFactoredPrefixCaseFlagsMatchJdk(data);
     assertAlternationAndQuantifierPriorityLookingAtMatchesJdk(data);
+    assertDeferredPatternSetMatchesJdk(data);
 
     String regex;
     int flags;
@@ -98,6 +101,51 @@ public final class MatchFuzzer {
     assertUnicodeIPrefixFindsMatchJdk(data);
     assertNestedNullableLoopEntriesMatchJdk(data);
     assertImpossibleCaptureAlternativesMatchJdk(data);
+  }
+
+  private static void assertDeferredPatternSetMatchesJdk(FuzzedDataProvider data) {
+    String first = data.pickValue(List.of("f", "f9", "café"));
+    String later = data.pickValue(List.of("bar", "b7", "猫"));
+    String separator = data.pickValue(List.of("!", "\n", "\r\n", "_", "😀"));
+    PatternSet.Anchor anchor = data.pickValue(PatternSet.Anchor.values());
+    List<String> regexes = List.of(first + "\\b", "(?m)" + first + "$", later, first + "[!\\n]");
+    PatternSet.Builder builder = new PatternSet.Builder(anchor);
+    regexes.forEach(builder::add);
+    PatternSet set = builder.compile();
+    List<java.util.regex.Pattern> oracles =
+        regexes.stream().map(java.util.regex.Pattern::compile).toList();
+
+    // Alternate contexts and then revisit the original input against the warmed DFA cache.
+    String both = first + separator + later;
+    for (String input : List.of(both, first + separator, first, later, both)) {
+      List<Integer> expected = new ArrayList<>();
+      for (int id = 0; id < oracles.size(); id++) {
+        java.util.regex.Matcher matcher = oracles.get(id).matcher(input);
+        boolean matches =
+            switch (anchor) {
+              case UNANCHORED -> matcher.find();
+              case ANCHOR_START -> matcher.lookingAt();
+              case ANCHOR_BOTH -> matcher.matches();
+            };
+        if (matches) {
+          expected.add(id);
+        }
+      }
+      List<Integer> actual = set.match(input);
+      if (!expected.equals(actual)) {
+        throw new AssertionError(
+            "PatternSet "
+                + anchor
+                + " "
+                + regexes
+                + " on "
+                + input
+                + ": expected "
+                + expected
+                + ", got "
+                + actual);
+      }
+    }
   }
 
   static void compareMatchOperations(String regex, int flags, String input, int start) {
