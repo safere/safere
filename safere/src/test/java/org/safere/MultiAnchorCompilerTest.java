@@ -521,6 +521,23 @@ class MultiAnchorCompilerTest {
   }
 
   @Test
+  @Tag("work-counter")
+  void nestedLeadingGroupsUseLinearPlanningWork() {
+    long shallow = nestedLeadingGroupPlanningWork(32);
+    long deep = nestedLeadingGroupPlanningWork(128);
+
+    assertThat(deep).isLessThanOrEqualTo(5 * shallow);
+  }
+
+  private static long nestedLeadingGroupPlanningWork(int depth) {
+    String regex = "(".repeat(depth) + ".*error" + ")x".repeat(depth);
+    Regexp ast = Parser.parse(regex, Pattern.toParseFlags(0));
+    return WorkCounter.countForTesting(() ->
+        assertThat(MultiAnchorCompiler.extractStartPlan(ast))
+            .isInstanceOf(StartPlan.LeadingExpansion.class));
+  }
+
+  @Test
   void groupedNarrowLeadingRepeatsKeepTheirPlans() {
     // Splicing a group is limited to wide classes, so these keep the plan they had without it.
     for (String regex : List.of("(\\d+error): (\\w+)", "(\\s*error)x", "([a-z]+error)x")) {

@@ -29,6 +29,8 @@ class LeadingExpansionGroupsTest {
           "(.*error): (\\w+)",
           "(?:.*error): \\w+",
           "((.*)error)(: \\w+)?",
+          "((.*error):) (\\w+)",
+          "((\\b\\b).*error): (\\w+)",
           "((?:.*)error): (\\w+)",
           "(\\b.*error)\\b",
           "(.+error)(\\d)",

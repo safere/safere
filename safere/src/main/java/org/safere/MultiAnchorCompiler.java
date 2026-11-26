@@ -1453,6 +1453,7 @@ final class MultiAnchorCompiler {
     }
 
     List<Regexp> elements = re.subs;
+    Deque<List<Regexp>> outerTails = null;
     int idx = 0;
     boolean hasLeadingAssertions = false;
     boolean splicedGroup = false;
@@ -1461,8 +1462,15 @@ final class MultiAnchorCompiler {
       while (idx < elements.size() && isLeadingZeroWidth(elements.get(idx))) {
         idx++;
       }
-      if (idx >= elements.size() - 1) {
+      hasLeadingAssertions |= idx > 0;
+      if (idx >= elements.size() - 1 && (outerTails == null || outerTails.isEmpty())) {
         return null;
+      }
+      if (idx == elements.size()) {
+        // This group contained only leading assertions. Continue in the enclosing sequence.
+        elements = outerTails.removeFirst();
+        idx = 0;
+        continue;
       }
       first = unwrapCaptures(elements.get(idx));
       if (first == null) {
@@ -1471,18 +1479,22 @@ final class MultiAnchorCompiler {
       if (first.op != RegexpOp.CONCAT || first.nsub() == 0) {
         break;
       }
-      // A group holding the leading repeat together with what follows it, as in `(.*foo)bar`,
-      // matches the same strings as its elements spliced into the enclosing concatenation, so the
-      // walk back from the inner candidate finds the same starts. Groups only affect submatch
-      // bounds, which the exact engine resolves from the chosen start.
-      List<Regexp> spliced = new ArrayList<>(first.subs);
-      spliced.addAll(elements.subList(idx + 1, elements.size()));
-      hasLeadingAssertions |= idx > 0;
-      elements = spliced;
+      // Descend through a group such as `(.*foo)bar`. Group boundaries do not affect the
+      // candidate start. Keep outer suffixes as slices so each element is copied at most
+      // once when assembling the tail. The exact engine still resolves the captures.
+      if (idx + 1 < elements.size()) {
+        if (outerTails == null) {
+          outerTails = new ArrayDeque<>();
+        }
+        outerTails.addFirst(elements.subList(idx + 1, elements.size()));
+      }
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record();
+      }
+      elements = first.subs;
       idx = 0;
       splicedGroup = true;
     }
-    hasLeadingAssertions |= idx > 0;
 
     int minRepetition;
     int maxRepetition;
@@ -1560,6 +1572,16 @@ final class MultiAnchorCompiler {
     }
 
     List<Regexp> tailSubs = elements.subList(idx + 1, elements.size());
+    if (outerTails != null && !outerTails.isEmpty()) {
+      List<Regexp> joinedTail = new ArrayList<>(tailSubs);
+      for (List<Regexp> outerTail : outerTails) {
+        joinedTail.addAll(outerTail);
+      }
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record(joinedTail.size());
+      }
+      tailSubs = joinedTail;
+    }
     Regexp tail = tailSubs.size() == 1 ? tailSubs.getFirst() : Regexp.concat(tailSubs, 0);
 
     MultiAnchorDescriptor.StartPlan inner = extractStartPlan(tail, false);
