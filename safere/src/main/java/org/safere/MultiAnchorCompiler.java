@@ -200,6 +200,13 @@ final class MultiAnchorCompiler {
     StartFacets start = analysis.start();
 
     if (start.startAcceleration() != null) {
+      if (allowLeadingExpansion) {
+        MultiAnchorDescriptor.StartPlan.LeadingExpansion leadingExpansion =
+            extractLineLeadingExpansion(metadataAst);
+        if (leadingExpansion != null) {
+          return leadingExpansion;
+        }
+      }
       return new MultiAnchorDescriptor.StartPlan.LineAnchor(start.startAcceleration());
     }
 
@@ -1397,8 +1404,46 @@ final class MultiAnchorCompiler {
     return re;
   }
 
+  /**
+   * Returns a leading expansion for a line-anchored pattern, or {@code null} to keep the
+   * line-anchor plan.
+   *
+   * <p>A line-anchor plan runs the DFA from every line start. When the leading class matches
+   * everything but line terminators, as non-DOTALL {@code .} does in {@code (?m)^.*ERROR.*$}, the
+   * DFA has to read each whole line anyway, while scanning for the inner literal and walking back
+   * to the line start only visits the lines that contain it. As for any wide leading class, the
+   * inner plan must be an exact or fixed-offset literal. The class must exclude {@code \n}, so that
+   * the walk stops at the line start; a class like {@code [^,]} would walk across lines. A class
+   * that also stops elsewhere on a line, such as {@code \S} or {@code \w}, keeps the line-anchor
+   * plan, whose DFA can skip to the next line once the class run ends. The leading {@code ^} only
+   * removes candidates, and the DFA still checks it at the walked-back start, so the candidate
+   * stays a lower bound for the leftmost match, as it does without the anchor.
+   */
+  private static MultiAnchorDescriptor.StartPlan.LeadingExpansion extractLineLeadingExpansion(
+      Regexp re) {
+    return extractStartLeadingExpansion(re, true);
+  }
+
+  private static boolean isWholeLineLeadingClass(CharClassScanInfo leadingClass) {
+    int[] excluded = excludedCodePoints(leadingClass);
+    if (excluded == null || Arrays.binarySearch(excluded, '\n') < 0) {
+      return false;
+    }
+    for (int cp : excluded) {
+      if (!Nfa.isLineTerminator(cp)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   private static MultiAnchorDescriptor.StartPlan.LeadingExpansion extractStartLeadingExpansion(
       Regexp re) {
+    return extractStartLeadingExpansion(re, false);
+  }
+
+  private static MultiAnchorDescriptor.StartPlan.LeadingExpansion extractStartLeadingExpansion(
+      Regexp re, boolean lineAnchored) {
     if (re == null) {
       return null;
     }
@@ -1486,6 +1531,9 @@ final class MultiAnchorCompiler {
     if (wideLeadingClass && Utils.MAX_RUNE + 1 - numRunes > MAX_LEADING_CLASS_COMPLEMENT) {
       return null;
     }
+    if (lineAnchored && (!wideLeadingClass || !isWholeLineLeadingClass(leadingClass))) {
+      return null;
+    }
 
     List<Regexp> tailSubs = re.subs.subList(idx + 1, re.nsub());
     Regexp tail = tailSubs.size() == 1 ? tailSubs.getFirst() : Regexp.concat(tailSubs, 0);
@@ -1518,7 +1566,7 @@ final class MultiAnchorCompiler {
     }
 
     return new MultiAnchorDescriptor.StartPlan.LeadingExpansion(
-        leadingClass, minRepetition, maxRepetition, idx > 0, inner);
+        leadingClass, minRepetition, maxRepetition, idx > 0, lineAnchored, inner);
   }
 
   static PrefixResult extractPrefix(Regexp re) {
