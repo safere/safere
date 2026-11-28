@@ -105,36 +105,44 @@ class GraphemeRegionModelTest {
                 List.of("1-2;g0=U+0000", "2-3;g0=U+0301"))),
         Arguments.of(
             new Case(
-                "explicit boundaries compose around an Indic suffix region",
+                "explicit boundaries compose around an Indic linker suffix region",
                 "\\b{g}\\X\\b{g}",
                 "\u0915\u094D\u0937",
                 1,
                 3,
-                List.of("1-2;g0=U+094D", "2-3;g0=U+0937"))),
+                List.of("1-3;g0=U+094D U+0937"))),
+        Arguments.of(
+            new Case(
+                "explicit boundaries compose around an Indic post-linker suffix region",
+                "\\b{g}\\X\\b{g}",
+                "\u0915\u094D\u200D\u0937",
+                2,
+                4,
+                List.of("2-3;g0=U+200D", "3-4;g0=U+0937"))),
         Arguments.of(
             new Case(
                 "unanchored chained clusters can start at an Indic suffix",
                 "\\X\\X",
-                "\u0915\u094D\u0937",
+                "\u0915\u094D\u200D\u0937",
                 0,
-                3,
-                List.of("1-3;g0=U+094D U+0937"))),
+                4,
+                List.of("2-4;g0=U+200D U+0937"))),
         Arguments.of(
             new Case(
                 "quantified clusters can start at an Indic suffix",
                 "\\X{2}",
-                "\u0915\u094D\u0937",
+                "\u0915\u094D\u200D\u0937",
                 0,
-                3,
-                List.of("1-3;g0=U+094D U+0937"))),
+                4,
+                List.of("2-4;g0=U+200D U+0937"))),
         Arguments.of(
             new Case(
                 "captured chained clusters preserve suffix-local captures",
                 "(\\X)(\\X)",
-                "\u0915\u094D\u0937",
+                "\u0915\u094D\u200D\u0937",
                 0,
-                3,
-                List.of("1-3;g0=U+094D U+0937;g1=U+094D;g2=U+0937"))));
+                4,
+                List.of("2-4;g0=U+200D U+0937;g1=U+200D;g2=U+0937"))));
   }
 
   private static List<String> findTrace(Matcher matcher) {

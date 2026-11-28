@@ -63,7 +63,7 @@ the match wins. Greedy and reluctant quantifiers preserve that path priority.
 
 ## Unicode version
 
-SafeRE supports Unicode 17.0 for Unicode regex properties such as `\p{L}`,
+SafeRE supports Unicode 18.0 for Unicode regex properties such as `\p{L}`,
 `\p{IsHan}`, `\p{script=Latin}`, and `\p{block=BasicLatin}`. General categories,
 scripts, blocks, and binary-property membership use tables bundled with SafeRE.
 Unicode POSIX classes (with `UNICODE_CHARACTER_CLASS`), the case-insensitive
@@ -72,7 +72,7 @@ folding and case-equivalence closure are built from the same bundled tables.
 
 The `java*` property family, such as `\p{javaLowerCase}` and
 `\p{javaJavaIdentifierStart}`, matches what the corresponding
-`java.lang.Character` predicates return for Unicode 17.0, using the same
+`java.lang.Character` predicates return for Unicode 18.0, using the same
 bundled tables. On a JDK with an older Unicode version, these classes can
 disagree with `Character` about newly assigned or changed code points; see the
 [compatibility policy](../INTENTIONAL_DIVERGENCES.md#java-character-classes-and-the-unicode-version).

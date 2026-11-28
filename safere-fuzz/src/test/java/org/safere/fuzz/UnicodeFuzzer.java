@@ -7,7 +7,10 @@ package org.safere.fuzz;
 
 import com.code_intelligence.jazzer.api.FuzzedDataProvider;
 import com.code_intelligence.jazzer.junit.FuzzTest;
+import java.util.ArrayList;
 import java.util.List;
+import org.safere.Matcher;
+import org.safere.Pattern;
 
 public final class UnicodeFuzzer {
 
@@ -45,8 +48,14 @@ public final class UnicodeFuzzer {
           "\uAC00\u11A8",
           "\u0600a");
 
-  private static final List<String> INDIC_CONJUNCT_REGEXES =
-      List.of("\\X", "\\X+", "\\X\\b{g}", "\\X\\X", "\\X{2}", "(?:\\X){2}", "(\\X)(\\X)");
+  private static final List<String> INDIC_CONJUNCT_JDK_REGEXES =
+      List.of("\\X", "\\X+", "\\X\\b{g}");
+
+  // Chained \X find() retries inside an Indic conjunct exercise Unicode 18 GB9c
+  // (InCB=Linker InCB=Extend* x InCB=Consonant), so verify them against pinned ICU4J
+  // rather than the runtime JDK when running on JDK 27 or earlier.
+  private static final List<String> INDIC_CONJUNCT_CHAINED_REGEXES =
+      List.of("\\X\\X", "\\X{2}", "(?:\\X){2}", "(\\X)(\\X)");
 
   private static final List<String> INDIC_CONJUNCT_INPUTS =
       List.of(
@@ -71,12 +80,36 @@ public final class UnicodeFuzzer {
         }
       }
     }
-    for (String regex : INDIC_CONJUNCT_REGEXES) {
+    for (String regex : INDIC_CONJUNCT_JDK_REGEXES) {
       FuzzSupport.CompiledPattern graphemePattern = FuzzSupport.compileOrSkip(regex, 0);
       for (String input : INDIC_CONJUNCT_INPUTS) {
         FuzzSupport.MatcherPair matcher = graphemePattern.matcher(input);
         while (matcher.find()) {
           // Continue through the sequence so group boundaries are compared at every cluster.
+        }
+      }
+    }
+    for (String input : INDIC_CONJUNCT_INPUTS) {
+      List<int[]> expectedPairs = icuGraphemePairs(input);
+      for (String regex : INDIC_CONJUNCT_CHAINED_REGEXES) {
+        Matcher matcher = Pattern.compile(regex).matcher(input);
+        for (int[] expected : expectedPairs) {
+          if (!matcher.find() || matcher.start() != expected[0] || matcher.end() != expected[2]) {
+            throw new AssertionError(
+                "Indic conjunct chained find mismatch for /" + regex + "/ on " + input);
+          }
+          if (matcher.groupCount() == 2
+              && (matcher.start(1) != expected[0]
+                  || matcher.end(1) != expected[1]
+                  || matcher.start(2) != expected[1]
+                  || matcher.end(2) != expected[2])) {
+            throw new AssertionError(
+                "Indic conjunct chained capture mismatch for /" + regex + "/ on " + input);
+          }
+        }
+        if (matcher.find()) {
+          throw new AssertionError(
+              "Unexpected extra Indic conjunct match for /" + regex + "/ on " + input);
         }
       }
     }
@@ -99,5 +132,29 @@ public final class UnicodeFuzzer {
     matcher.matches();
     matcher.reset();
     matcher.lookingAt();
+  }
+
+  private static List<int[]> icuGraphemePairs(String input) {
+    List<int[]> pairs = new ArrayList<>();
+    for (int start = 0; start < input.length(); ) {
+      List<String> first = IcuGraphemes.clusters(input.substring(start).codePoints().toArray());
+      if (first.isEmpty()) {
+        break;
+      }
+      int firstEnd = start + first.getFirst().length();
+      if (firstEnd >= input.length()) {
+        start = input.offsetByCodePoints(start, 1);
+        continue;
+      }
+      List<String> second = IcuGraphemes.clusters(input.substring(firstEnd).codePoints().toArray());
+      if (second.isEmpty()) {
+        start = input.offsetByCodePoints(start, 1);
+        continue;
+      }
+      int end = firstEnd + second.getFirst().length();
+      pairs.add(new int[] {start, firstEnd, end});
+      start = end;
+    }
+    return pairs;
   }
 }

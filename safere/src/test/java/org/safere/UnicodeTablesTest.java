@@ -293,6 +293,18 @@ class UnicodeTablesTest {
   }
 
   @Test
+  void simpleFold_unicode18Additions() {
+    // Unicode 18.0 adds U+1DF95 to the sharp-s orbit and new symmetric case pairs.
+    assertThat(Inst.simpleFold(0x00DF)).isEqualTo(0x1E9E);
+    assertThat(Inst.simpleFold(0x1E9E)).isEqualTo(0x1DF95);
+    assertThat(Inst.simpleFold(0x1DF95)).isEqualTo(0x00DF);
+    assertThat(Inst.simpleFold(0x0277)).isEqualTo(0xA7DD);
+    assertThat(Inst.simpleFold(0xA7DD)).isEqualTo(0x0277);
+    assertThat(Inst.simpleFold(0x1DF40)).isEqualTo(0x1DF41);
+    assertThat(Inst.simpleFold(0x1DF41)).isEqualTo(0x1DF40);
+  }
+
+  @Test
   void hasUnicodeCaseVariant_coversSimpleFoldAndExtraLinks() {
     assertThat(UnicodeCaseFolding.hasUnicodeCaseVariant('I')).isTrue();
     assertThat(UnicodeCaseFolding.hasUnicodeCaseVariant('i')).isTrue();

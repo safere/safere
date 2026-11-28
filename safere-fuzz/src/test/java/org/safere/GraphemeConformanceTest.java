@@ -26,8 +26,8 @@ import org.safere.fuzz.IcuGraphemes.Properties;
 /** Unicode property and boundary conformance against the pinned ICU4J version. */
 class GraphemeConformanceTest {
   @Test
-  void generatedPropertiesAgreeWithIcuUnicode17ForEveryCodePoint() {
-    assertThat(UnicodeGeneratedTables.UNICODE_DATA_VERSION).isEqualTo("17.0.0");
+  void generatedPropertiesAgreeWithIcuUnicode18ForEveryCodePoint() {
+    assertThat(UnicodeGeneratedTables.UNICODE_DATA_VERSION).isEqualTo("18.0.0");
     assertThat(UCharacter.getUnicodeVersion())
         .isEqualTo(VersionInfo.getInstance(UnicodeGeneratedTables.UNICODE_DATA_VERSION));
     for (Map.Entry<String, int[][]> entry : UnicodeGeneratedTables.GRAPHEME_PROPERTIES.entrySet()) {

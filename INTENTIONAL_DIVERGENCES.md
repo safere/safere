@@ -531,7 +531,7 @@ SafeRE's `\p{IsHex_Digit}` follows Unicode's `Hex_Digit` binary property:
 ASCII and fullwidth `0`–`9`, `A`–`F`, and `a`–`f`. The
 [JDK 26 `Pattern` specification](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/regex/Pattern.html#unicode)
 supports Unicode binary properties, and
-[Unicode's property data](https://www.unicode.org/Public/17.0.0/ucd/PropList.txt)
+[Unicode's property data](https://www.unicode.org/Public/18.0.0/ucd/PropList.txt)
 defines these ranges. OpenJDK 26 also matches every other decimal digit with
 `\p{IsHex_Digit}`, including U+0660 ARABIC-INDIC DIGIT ZERO and supplementary
 mathematical digits. SafeRE intentionally preserves the specified Unicode
@@ -553,29 +553,29 @@ Issue references: [#1144](https://github.com/safere/safere/issues/1144),
 `java.util.regex` defines the `\p{java...}` classes, such as
 `\p{javaLowerCase}` and `\p{javaJavaIdentifierStart}`, as equivalent to the
 corresponding `java.lang.Character` methods, so they follow the running JDK's
-Unicode version. SafeRE builds them from its bundled Unicode 17.0 tables, the
+Unicode version. SafeRE builds them from its bundled Unicode 18.0 tables, the
 same data as `\p{L}`, `\p{IsLowercase}`, and the other Unicode properties.
 A pattern therefore matches the same strings on every JDK, and a `java*` class
 can't disagree with the equivalent Unicode property in the same pattern.
 
-On JDKs whose Unicode version matches the bundled tables, the classes match
-`Character` exactly; `UnicodeJdkConsistencyTest` checks all of them over every
-code point when the assigned repertoire agrees. On other JDKs, they can disagree
-with `Character` about newly assigned code points and property changes, such as
-U+0295 LATIN LETTER PHARYNGEAL VOICED FRICATIVE, which Unicode 17.0 no longer
-treats as lowercase.
+On JDKs whose Unicode version matches the bundled tables (such as JDK 28), the
+classes match `Character` exactly; `UnicodeJdkConsistencyTest` checks all of
+them over every code point when the assigned repertoire agrees. On other JDKs,
+they can disagree with `Character` about newly assigned code points and property
+changes, such as U+0295 LATIN LETTER PHARYNGEAL VOICED FRICATIVE, which Unicode
+17.0 and later no longer treat as lowercase.
 
-JDK 28 EA introduces Unicode 18 scripts, case pairs, and a GB9c grapheme-rule
-change. These do not change SafeRE's pinned Unicode 17 behavior. For example,
-`\X\X` on `क्‍क` finds UTF-16 bounds `[1, 4)` in SafeRE and `[2, 4)` in
-that JDK. `BoundaryMatcherTest` derives expected bounds and captures from the
-pinned ICU4J character break iterator on every runtime. Script and symmetric
-case-pair canaries also use pinned ICU4J data on every runtime.
+JDK 27 and earlier use older Unicode versions (Unicode 17.0 on JDK 26–27) and
+therefore lack Unicode 18 scripts, case pairs, and the Unicode 18 GB9c
+grapheme-rule simplification (`InCB=Linker InCB=Extend* × InCB=Consonant`). For
+example, `\X\X` on `क्‍क` finds UTF-16 bounds `[2, 4)` in SafeRE (and JDK 28)
+and `[1, 4)` in JDK 26–27. `BoundaryMatcherTest` derives expected bounds and
+captures from the pinned ICU4J character break iterator on every runtime.
+Script and case-fold canaries also use pinned ICU4J data on every runtime.
 
-A Unicode 18 migration requires upgrading ICU4J, generated tables, and grapheme
-fixtures together, as described in the
-[Unicode generator guide](safere-unicode/README.md). Updating test oracles for
-JDK 28 does not perform that migration.
+Future Unicode migrations require upgrading ICU4J, generated tables, and
+grapheme fixtures together, as described in the
+[Unicode generator guide](safere-unicode/README.md).
 
 ## Unicode Case-Insensitive Range Closure
 
@@ -662,12 +662,12 @@ in generated JDK crosscheck tests.
 
 ## Ahom Vowel Signs and Grapheme Boundaries
 
-SafeRE pins its grapheme properties to Unicode 17.0. Unicode changed
+SafeRE pins its grapheme properties to Unicode 18.0. Unicode changed
 `Grapheme_Cluster_Break` for U+11720 and U+11721 (AHOM VOWEL SIGN A and AA)
 from `SpacingMark` to `Other` in Unicode 14. For example, `a` followed by
 either sign forms two `\X` clusters, while OpenJDK 26 forms one. The JDK's
-grapheme classifier still treats these signs as `SpacingMark`, despite its
-Unicode 17 support. SafeRE follows the [Unicode 17 grapheme property file](https://www.unicode.org/Public/17.0.0/ucd/auxiliary/GraphemeBreakProperty.txt)
+grapheme classifier still treats these signs as `SpacingMark`. SafeRE follows
+the [Unicode 18 grapheme property file](https://www.unicode.org/Public/18.0.0/ucd/auxiliary/GraphemeBreakProperty.txt)
 and the [Unicode committee's correction](https://www.unicode.org/L2/L2021/21126-utc168-properties-recs.pdf).
 
 This specification-based difference is independent of the GB11 difference described below.
@@ -708,7 +708,7 @@ computed in one linear pass, with constant-time queries afterward.
 `EmojiZwjGraphemeTest` covers interruptions, valid Extend prefixes, renewed
 pictograph chains, regions, boundaries, repeated matches, and UTF-8 input.
 `EmojiZwjGraphemeFuzzer` generates arbitrary sequences over representatives of
-every Unicode 17 grapheme-property combination and compares segmentation directly
+every Unicode 18 grapheme-property combination and compares segmentation directly
 with ICU4J's root-locale character break iterator.
 On JDK 28 and later,
 `EmojiZwjGraphemeJdkCompatibilityTest` also checks that SafeRE and the JDK agree
