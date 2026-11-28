@@ -66,10 +66,9 @@ the match wins. Greedy and reluctant quantifiers preserve that path priority.
 SafeRE supports Unicode 17.0 for Unicode regex properties such as `\p{L}`,
 `\p{IsHan}`, `\p{script=Latin}`, and `\p{block=BasicLatin}`. General categories,
 scripts, blocks, and binary-property membership use tables bundled with SafeRE.
-Unicode POSIX classes (with `UNICODE_CHARACTER_CLASS`) and the case-insensitive
-forms of cased properties such as `(?i)\p{IsLowercase}` are built from the same
-bundled tables. Not all Unicode behavior is independent of the runtime JDK:
-Unicode case-equivalence closure incorporates runtime Java case mappings.
+Unicode POSIX classes (with `UNICODE_CHARACTER_CLASS`), the case-insensitive
+forms of cased properties such as `(?i)\p{IsLowercase}`, and Unicode case
+folding and case-equivalence closure are built from the same bundled tables.
 
 The `java*` property family, such as `\p{javaLowerCase}` and
 `\p{javaJavaIdentifierStart}`, matches what the corresponding

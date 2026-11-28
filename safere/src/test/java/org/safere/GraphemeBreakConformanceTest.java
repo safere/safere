@@ -94,7 +94,7 @@ class GraphemeBreakConformanceTest {
   void assignedCodePointsMatchJdkAcrossGraphemeContexts() {
     assumeTrue(
         runtimeJdkUnicodeMatchesGeneratedTables(),
-        "Runtime JDK Unicode repertoire differs from the generator JDK");
+        "Runtime JDK Unicode repertoire differs from the bundled Unicode tables");
 
     String[][] contexts = {
       {"a", ""},

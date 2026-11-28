@@ -572,8 +572,8 @@ that JDK. `BoundaryMatcherTest` derives expected bounds and captures from the
 pinned ICU4J character break iterator on every runtime. Script and symmetric
 case-pair canaries also use pinned ICU4J data on every runtime.
 
-A Unicode 18 migration requires upgrading ICU4J, generated tables, grapheme
-fixtures, and the generator JDK together, as described in the
+A Unicode 18 migration requires upgrading ICU4J, generated tables, and grapheme
+fixtures together, as described in the
 [Unicode generator guide](safere-unicode/README.md). Updating test oracles for
 JDK 28 does not perform that migration.
 
@@ -582,11 +582,12 @@ JDK 28 does not perform that migration.
 Issue reference: #452.
 
 Issue #866 refines this rule. SafeRE builds one equivalence relation from Unicode
-**default simple case-fold** links and Java's single-code-point upper, lower,
-and title casing links. Each link is bidirectional, and transitive connections
-belong to the same family. For example, Java casing joins U+0130 and U+0131
-to the Unicode simple-fold family containing `I` and `i`. The rule is fixed
-when the Unicode closure index is initialized, outside matching.
+**default simple case-fold** links and Unicode single-code-point upper, lower,
+and title casing links bundled in its generated tables. Each link is
+bidirectional, and transitive connections belong to the same family. For
+example, single-code-point casing joins U+0130 and U+0131 to the Unicode
+simple-fold family containing `I` and `i`. The rule is fixed when the Unicode
+closure index is initialized, outside matching.
 
 Under `CASE_INSENSITIVE | UNICODE_CASE`, literals, singleton classes, and
 ranges match every member of each included family. A negated class complements

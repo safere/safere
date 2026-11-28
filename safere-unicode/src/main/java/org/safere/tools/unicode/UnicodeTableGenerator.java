@@ -9,8 +9,10 @@ import com.ibm.icu.lang.CharacterProperties;
 import com.ibm.icu.lang.UCharacter;
 import com.ibm.icu.lang.UCharacter.GraphemeClusterBreak;
 import com.ibm.icu.lang.UCharacter.IndicConjunctBreak;
+import com.ibm.icu.lang.UCharacter.UnicodeBlock;
 import com.ibm.icu.lang.UCharacterCategory;
 import com.ibm.icu.lang.UProperty;
+import com.ibm.icu.lang.UScript;
 import com.ibm.icu.text.UnicodeSet;
 import com.ibm.icu.util.VersionInfo;
 import java.io.IOException;
@@ -20,16 +22,21 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.EnumMap;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.IntPredicate;
 
-/** Generates checked-in Unicode tables from public JDK APIs and ICU4J Unicode data. */
+/** Generates checked-in Unicode tables from ICU4J Unicode data. */
 public final class UnicodeTableGenerator {
   private static final int MAX_CODE_POINT = Character.MAX_CODE_POINT;
+  static final int EVEN_ODD = 1;
+  static final int ODD_EVEN = -1;
   private static final String DEFAULT_OUTPUT =
       "safere/src/main/java/org/safere/UnicodeGeneratedTables.java";
   private static final Path DEFAULT_UNICODE_LICENSE =
@@ -43,22 +50,96 @@ public final class UnicodeTableGenerator {
       """
           .formatted(DEFAULT_UNICODE_LICENSE);
 
-  private static final String[] CATEGORY_ABBREVS = {
-    "Cn", "Lu", "Ll", "Lt", "Lm", "Lo", "Mn", "Me", "Mc", "Nd", "Nl", "No", "Zs", "Zl", "Zp", "Cc",
-    "Cf", null, "Co", "Cs", "Pd", "Ps", "Pe", "Pc", "Po", "Sm", "Sc", "Sk", "So", "Pi", "Pf"
-  };
+  private record CategorySpec(String abbrev, int icuType) {}
 
-  private static final int[][] MAJOR_CATEGORY_TYPES = {
-    {1, 2, 3, 4, 5},
-    {6, 7, 8},
-    {9, 10, 11},
-    {20, 21, 22, 23, 24, 29, 30},
-    {25, 26, 27, 28},
-    {12, 13, 14},
-    {0, 15, 16, 18, 19},
-  };
+  private record MajorCategorySpec(String name, List<Byte> icuTypes) {}
 
-  private static final String[] MAJOR_CATEGORY_NAMES = {"L", "M", "N", "P", "S", "Z", "C"};
+  private static final List<CategorySpec> LEAF_CATEGORIES =
+      List.of(
+          new CategorySpec("Cn", UCharacterCategory.UNASSIGNED),
+          new CategorySpec("Lu", UCharacterCategory.UPPERCASE_LETTER),
+          new CategorySpec("Ll", UCharacterCategory.LOWERCASE_LETTER),
+          new CategorySpec("Lt", UCharacterCategory.TITLECASE_LETTER),
+          new CategorySpec("Lm", UCharacterCategory.MODIFIER_LETTER),
+          new CategorySpec("Lo", UCharacterCategory.OTHER_LETTER),
+          new CategorySpec("Mn", UCharacterCategory.NON_SPACING_MARK),
+          new CategorySpec("Me", UCharacterCategory.ENCLOSING_MARK),
+          new CategorySpec("Mc", UCharacterCategory.COMBINING_SPACING_MARK),
+          new CategorySpec("Nd", UCharacterCategory.DECIMAL_DIGIT_NUMBER),
+          new CategorySpec("Nl", UCharacterCategory.LETTER_NUMBER),
+          new CategorySpec("No", UCharacterCategory.OTHER_NUMBER),
+          new CategorySpec("Zs", UCharacterCategory.SPACE_SEPARATOR),
+          new CategorySpec("Zl", UCharacterCategory.LINE_SEPARATOR),
+          new CategorySpec("Zp", UCharacterCategory.PARAGRAPH_SEPARATOR),
+          new CategorySpec("Cc", UCharacterCategory.CONTROL),
+          new CategorySpec("Cf", UCharacterCategory.FORMAT),
+          new CategorySpec("Co", UCharacterCategory.PRIVATE_USE),
+          new CategorySpec("Cs", UCharacterCategory.SURROGATE),
+          new CategorySpec("Pd", UCharacterCategory.DASH_PUNCTUATION),
+          new CategorySpec("Ps", UCharacterCategory.START_PUNCTUATION),
+          new CategorySpec("Pe", UCharacterCategory.END_PUNCTUATION),
+          new CategorySpec("Pc", UCharacterCategory.CONNECTOR_PUNCTUATION),
+          new CategorySpec("Po", UCharacterCategory.OTHER_PUNCTUATION),
+          new CategorySpec("Sm", UCharacterCategory.MATH_SYMBOL),
+          new CategorySpec("Sc", UCharacterCategory.CURRENCY_SYMBOL),
+          new CategorySpec("Sk", UCharacterCategory.MODIFIER_SYMBOL),
+          new CategorySpec("So", UCharacterCategory.OTHER_SYMBOL),
+          new CategorySpec("Pi", UCharacterCategory.INITIAL_PUNCTUATION),
+          new CategorySpec("Pf", UCharacterCategory.FINAL_PUNCTUATION));
+
+  private static final List<MajorCategorySpec> MAJOR_CATEGORIES =
+      List.of(
+          new MajorCategorySpec(
+              "L",
+              List.of(
+                  UCharacterCategory.UPPERCASE_LETTER,
+                  UCharacterCategory.LOWERCASE_LETTER,
+                  UCharacterCategory.TITLECASE_LETTER,
+                  UCharacterCategory.MODIFIER_LETTER,
+                  UCharacterCategory.OTHER_LETTER)),
+          new MajorCategorySpec(
+              "M",
+              List.of(
+                  UCharacterCategory.NON_SPACING_MARK,
+                  UCharacterCategory.ENCLOSING_MARK,
+                  UCharacterCategory.COMBINING_SPACING_MARK)),
+          new MajorCategorySpec(
+              "N",
+              List.of(
+                  UCharacterCategory.DECIMAL_DIGIT_NUMBER,
+                  UCharacterCategory.LETTER_NUMBER,
+                  UCharacterCategory.OTHER_NUMBER)),
+          new MajorCategorySpec(
+              "P",
+              List.of(
+                  UCharacterCategory.CONNECTOR_PUNCTUATION,
+                  UCharacterCategory.DASH_PUNCTUATION,
+                  UCharacterCategory.START_PUNCTUATION,
+                  UCharacterCategory.END_PUNCTUATION,
+                  UCharacterCategory.OTHER_PUNCTUATION,
+                  UCharacterCategory.INITIAL_PUNCTUATION,
+                  UCharacterCategory.FINAL_PUNCTUATION)),
+          new MajorCategorySpec(
+              "S",
+              List.of(
+                  UCharacterCategory.MATH_SYMBOL,
+                  UCharacterCategory.CURRENCY_SYMBOL,
+                  UCharacterCategory.MODIFIER_SYMBOL,
+                  UCharacterCategory.OTHER_SYMBOL)),
+          new MajorCategorySpec(
+              "Z",
+              List.of(
+                  UCharacterCategory.SPACE_SEPARATOR,
+                  UCharacterCategory.LINE_SEPARATOR,
+                  UCharacterCategory.PARAGRAPH_SEPARATOR)),
+          new MajorCategorySpec(
+              "C",
+              List.of(
+                  UCharacterCategory.UNASSIGNED,
+                  UCharacterCategory.CONTROL,
+                  UCharacterCategory.FORMAT,
+                  UCharacterCategory.PRIVATE_USE,
+                  UCharacterCategory.SURROGATE)));
 
   private UnicodeTableGenerator() {}
 
@@ -106,17 +187,17 @@ public final class UnicodeTableGenerator {
   private static GeneratedTables buildTables(Options options) throws IOException {
     int[][][] categoryTables = buildCategoryTables();
     Map<String, int[][]> categories = new LinkedHashMap<>();
-    for (int i = 0; i < CATEGORY_ABBREVS.length; i++) {
-      if (CATEGORY_ABBREVS[i] != null && categoryTables[i].length > 0) {
-        categories.put(CATEGORY_ABBREVS[i], categoryTables[i]);
+    for (CategorySpec spec : LEAF_CATEGORIES) {
+      if (categoryTables[spec.icuType()].length > 0) {
+        categories.put(spec.abbrev(), categoryTables[spec.icuType()]);
       }
     }
-    for (int i = 0; i < MAJOR_CATEGORY_NAMES.length; i++) {
-      categories.put(
-          MAJOR_CATEGORY_NAMES[i], mergeSubcategories(categoryTables, MAJOR_CATEGORY_TYPES[i]));
+    for (MajorCategorySpec spec : MAJOR_CATEGORIES) {
+      categories.put(spec.name(), mergeSubcategories(categoryTables, spec.icuTypes()));
     }
 
     return new GeneratedTables(
+        icuVersion(),
         unicodeDataVersion(),
         Files.readAllLines(options.unicodeLicense(), StandardCharsets.UTF_8),
         categories,
@@ -124,7 +205,18 @@ public final class UnicodeTableGenerator {
         buildBlockTables(),
         buildBinaryPropertyTables(),
         buildGraphemeTables(),
-        buildJavaClassTables());
+        buildJavaClassTables(),
+        List.of(buildCaseFoldTable()),
+        List.of(buildExtraCaseLinks()));
+  }
+
+  private static String icuVersion() {
+    VersionInfo version = VersionInfo.ICU_VERSION;
+    if (version.getMilli() == 0) {
+      return String.format(Locale.ROOT, "%d.%d", version.getMajor(), version.getMinor());
+    }
+    return String.format(
+        Locale.ROOT, "%d.%d.%d", version.getMajor(), version.getMinor(), version.getMilli());
   }
 
   private static String unicodeDataVersion() {
@@ -134,13 +226,13 @@ public final class UnicodeTableGenerator {
   }
 
   private static int[][][] buildCategoryTables() {
-    RangeBuilder[] builders = new RangeBuilder[CATEGORY_ABBREVS.length];
+    RangeBuilder[] builders = new RangeBuilder[UCharacterCategory.CHAR_CATEGORY_COUNT];
     for (int i = 0; i < builders.length; i++) {
       builders[i] = new RangeBuilder();
     }
 
     for (int cp = 0; cp <= MAX_CODE_POINT; cp++) {
-      int type = Character.getType(cp);
+      int type = UCharacter.getType(cp);
       if (type >= 0 && type < builders.length) {
         builders[type].add(cp);
       }
@@ -154,71 +246,79 @@ public final class UnicodeTableGenerator {
   }
 
   private static Map<String, int[][]> buildScriptTables() {
-    Map<Character.UnicodeScript, RangeBuilder> builders =
-        new EnumMap<>(Character.UnicodeScript.class);
+    Map<String, RangeBuilder> builders = new TreeMap<>();
     for (int cp = 0; cp <= MAX_CODE_POINT; cp++) {
-      Character.UnicodeScript script = Character.UnicodeScript.of(cp);
-      builders.computeIfAbsent(script, unused -> new RangeBuilder()).add(cp);
+      String name = UScript.getName(UScript.getScript(cp));
+      builders.computeIfAbsent(name, unused -> new RangeBuilder()).add(cp);
     }
 
     Map<String, int[][]> tables = new LinkedHashMap<>();
-    for (Character.UnicodeScript script : Character.UnicodeScript.values()) {
-      RangeBuilder builder = builders.get(script);
-      if (builder != null) {
-        tables.put(scriptName(script), builder.build());
-      }
+    for (Map.Entry<String, RangeBuilder> entry : builders.entrySet()) {
+      tables.put(entry.getKey(), entry.getValue().build());
     }
     return tables;
   }
 
   private static Map<String, int[][]> buildBlockTables() {
-    Map<Character.UnicodeBlock, RangeBuilder> builders = new LinkedHashMap<>();
+    Map<UnicodeBlock, RangeBuilder> builders = new LinkedHashMap<>();
     for (int cp = 0; cp <= MAX_CODE_POINT; cp++) {
-      Character.UnicodeBlock block = Character.UnicodeBlock.of(cp);
-      if (block != null) {
+      UnicodeBlock block = UnicodeBlock.of(cp);
+      if (block != null && !block.equals(UnicodeBlock.NO_BLOCK)) {
         builders.computeIfAbsent(block, unused -> new RangeBuilder()).add(cp);
       }
     }
 
     Map<String, int[][]> tables = new LinkedHashMap<>();
-    List<Character.UnicodeBlock> blocks = new ArrayList<>(builders.keySet());
-    blocks.sort((a, b) -> blockName(a).compareTo(blockName(b)));
-    for (Character.UnicodeBlock block : blocks) {
+    List<UnicodeBlock> blocks = new ArrayList<>(builders.keySet());
+    blocks.sort(Comparator.comparing(UnicodeTableGenerator::blockName));
+    for (UnicodeBlock block : blocks) {
       tables.put(blockName(block), builders.get(block).build());
     }
     return tables;
   }
 
   private static Map<String, int[][]> buildBinaryPropertyTables() {
-    Map<String, IntPredicate> predicates = new LinkedHashMap<>();
-    predicates.put("Alphabetic", Character::isAlphabetic);
-    predicates.put("Ideographic", Character::isIdeographic);
-    predicates.put("Letter", Character::isLetter);
-    predicates.put("Lowercase", Character::isLowerCase);
-    predicates.put("Uppercase", Character::isUpperCase);
-    predicates.put("Titlecase", Character::isTitleCase);
-    predicates.put("Punctuation", UnicodeTableGenerator::isPunctuation);
-    predicates.put("Control", cp -> Character.getType(cp) == Character.CONTROL);
-    // Use Unicode data rather than Java's differing whitespace definition.
-    predicates.put(
-        "White_Space", CharacterProperties.getBinaryPropertySet(UProperty.WHITE_SPACE)::contains);
-    predicates.put("Digit", Character::isDigit);
-    // JDK regex also accepts other decimal digits; preserve Unicode Hex_Digit.
-    predicates.put(
-        "Hex_Digit", CharacterProperties.getBinaryPropertySet(UProperty.HEX_DIGIT)::contains);
-    predicates.put("Join_Control", cp -> cp == 0x200C || cp == 0x200D);
-    predicates.put("Noncharacter_Code_Point", UnicodeTableGenerator::isNoncharacterCodePoint);
-    predicates.put("Assigned", Character::isDefined);
-    predicates.put("Emoji", Character::isEmoji);
-    predicates.put("Emoji_Presentation", Character::isEmojiPresentation);
-    predicates.put("Emoji_Modifier", Character::isEmojiModifier);
-    predicates.put("Emoji_Modifier_Base", Character::isEmojiModifierBase);
-    predicates.put("Emoji_Component", Character::isEmojiComponent);
-
     Map<String, int[][]> tables = new LinkedHashMap<>();
-    for (Map.Entry<String, IntPredicate> entry : predicates.entrySet()) {
-      tables.put(entry.getKey(), buildRanges(entry.getValue()));
-    }
+    tables.put(
+        "Alphabetic", toRanges(CharacterProperties.getBinaryPropertySet(UProperty.ALPHABETIC)));
+    tables.put(
+        "Ideographic", toRanges(CharacterProperties.getBinaryPropertySet(UProperty.IDEOGRAPHIC)));
+    tables.put("Letter", buildRanges(UCharacter::isLetter));
+    tables.put(
+        "Lowercase", toRanges(CharacterProperties.getBinaryPropertySet(UProperty.LOWERCASE)));
+    tables.put(
+        "Uppercase", toRanges(CharacterProperties.getBinaryPropertySet(UProperty.UPPERCASE)));
+    tables.put(
+        "Titlecase",
+        buildRanges(cp -> UCharacter.getType(cp) == UCharacterCategory.TITLECASE_LETTER));
+    tables.put("Punctuation", buildRanges(UnicodeTableGenerator::isPunctuation));
+    tables.put("Control", buildRanges(cp -> UCharacter.getType(cp) == UCharacterCategory.CONTROL));
+    // Use Unicode data rather than Java's differing whitespace definition.
+    tables.put(
+        "White_Space", toRanges(CharacterProperties.getBinaryPropertySet(UProperty.WHITE_SPACE)));
+    tables.put(
+        "Digit",
+        buildRanges(cp -> UCharacter.getType(cp) == UCharacterCategory.DECIMAL_DIGIT_NUMBER));
+    // JDK regex also accepts other decimal digits; preserve Unicode Hex_Digit.
+    tables.put(
+        "Hex_Digit", toRanges(CharacterProperties.getBinaryPropertySet(UProperty.HEX_DIGIT)));
+    tables.put("Join_Control", buildRanges(cp -> cp == 0x200C || cp == 0x200D));
+    tables.put(
+        "Noncharacter_Code_Point", buildRanges(UnicodeTableGenerator::isNoncharacterCodePoint));
+    tables.put("Assigned", buildRanges(UCharacter::isDefined));
+    tables.put("Emoji", toRanges(CharacterProperties.getBinaryPropertySet(UProperty.EMOJI)));
+    tables.put(
+        "Emoji_Presentation",
+        toRanges(CharacterProperties.getBinaryPropertySet(UProperty.EMOJI_PRESENTATION)));
+    tables.put(
+        "Emoji_Modifier",
+        toRanges(CharacterProperties.getBinaryPropertySet(UProperty.EMOJI_MODIFIER)));
+    tables.put(
+        "Emoji_Modifier_Base",
+        toRanges(CharacterProperties.getBinaryPropertySet(UProperty.EMOJI_MODIFIER_BASE)));
+    tables.put(
+        "Emoji_Component",
+        toRanges(CharacterProperties.getBinaryPropertySet(UProperty.EMOJI_COMPONENT)));
     tables.put(
         "Extended_Pictographic",
         toRanges(CharacterProperties.getBinaryPropertySet(UProperty.EXTENDED_PICTOGRAPHIC)));
@@ -232,7 +332,7 @@ public final class UnicodeTableGenerator {
   private static Map<String, int[][]> buildJavaClassTables() {
     Map<String, int[][]> tables = new LinkedHashMap<>();
     // Bidi_Mirrored isn't exposed as a binary property, since java.util.regex doesn't support it.
-    tables.put("javaMirrored", buildRanges(Character::isMirrored));
+    tables.put("javaMirrored", buildRanges(UCharacter::isMirrored));
     // Keep identifier exceptions in the generated data too: their membership can change when
     // Unicode changes categories. Subtract the categories already included by the Java rules.
     UnicodeSet idStart = CharacterProperties.getBinaryPropertySet(UProperty.ID_START);
@@ -285,6 +385,146 @@ public final class UnicodeTableGenerator {
     return tables;
   }
 
+  /**
+   * Builds the RE2-style compressed Unicode default simple case-fold table ({@code {lo, hi,
+   * delta}}) from ICU4J's default {@link UCharacter#foldCase(int, boolean)} equivalence orbits.
+   */
+  static int[][] buildCaseFoldTable() {
+    int[] next = new int[MAX_CODE_POINT + 1];
+    for (int cp = 0; cp <= MAX_CODE_POINT; cp++) {
+      next[cp] = cp;
+    }
+    for (List<Integer> orbit : buildSimpleFoldOrbits().values()) {
+      if (orbit.size() < 2) {
+        continue;
+      }
+      for (int i = 0; i < orbit.size(); i++) {
+        next[orbit.get(i)] = orbit.get((i + 1) % orbit.size());
+      }
+    }
+
+    List<int[]> entries = new ArrayList<>();
+    int cp = 0;
+    while (cp <= MAX_CODE_POINT) {
+      if (next[cp] == cp) {
+        cp++;
+        continue;
+      }
+      int delta = next[cp] - cp;
+      if (delta == 1 && cp + 1 <= MAX_CODE_POINT && next[cp + 1] == cp) {
+        // Coalesce adjacent alternating 2-cycles into an EVEN_ODD or ODD_EVEN range.
+        int sentinel = (cp % 2 == 0) ? EVEN_ODD : ODD_EVEN;
+        int end = cp + 1;
+        while (end + 2 <= MAX_CODE_POINT && next[end + 1] == end + 2 && next[end + 2] == end + 1) {
+          end += 2;
+        }
+        entries.add(new int[] {cp, end, sentinel});
+        cp = end + 1;
+        continue;
+      }
+      if (delta == 1 || delta == -1) {
+        // EVEN_ODD (+1) and ODD_EVEN (-1) occupy the +-1 delta slots, so encode isolated +-1 steps
+        // with the sentinel whose parity rule produces the desired direction at this code point.
+        int sentinel = ((delta == 1) == (cp % 2 == 0)) ? EVEN_ODD : ODD_EVEN;
+        entries.add(new int[] {cp, cp, sentinel});
+        cp++;
+        continue;
+      }
+      int end = cp;
+      while (end + 1 <= MAX_CODE_POINT
+          && next[end + 1] != end + 1
+          && next[end + 1] - (end + 1) == delta) {
+        end++;
+      }
+      entries.add(new int[] {cp, end, delta});
+      cp = end + 1;
+    }
+
+    int[][] table = entries.toArray(int[][]::new);
+    verifyCaseFoldRoundTrip(table, next);
+    return table;
+  }
+
+  /**
+   * Builds the single-code-point upper/lower/title casing links that connect code points outside
+   * the same Unicode default simple case-fold orbit (e.g., {@code I/i} with {@code U+0130} and
+   * {@code U+0131}).
+   */
+  static int[][] buildExtraCaseLinks() {
+    int[] orbitRoot = new int[MAX_CODE_POINT + 1];
+    for (int cp = 0; cp <= MAX_CODE_POINT; cp++) {
+      orbitRoot[cp] = cp;
+    }
+    for (List<Integer> orbit : buildSimpleFoldOrbits().values()) {
+      int rep = orbit.get(0);
+      for (int cp : orbit) {
+        orbitRoot[cp] = rep;
+      }
+    }
+
+    Set<Long> seen = new TreeSet<>();
+    for (int cp = 0; cp <= MAX_CODE_POINT; cp++) {
+      addExtraCaseLink(seen, orbitRoot, cp, UCharacter.toUpperCase(cp));
+      addExtraCaseLink(seen, orbitRoot, cp, UCharacter.toLowerCase(cp));
+      addExtraCaseLink(seen, orbitRoot, cp, UCharacter.toTitleCase(cp));
+    }
+
+    int[][] links = new int[seen.size()][];
+    int i = 0;
+    for (long packed : seen) {
+      links[i++] = new int[] {(int) (packed >>> Integer.SIZE), (int) packed};
+    }
+    return links;
+  }
+
+  private static void addExtraCaseLink(Set<Long> seen, int[] orbitRoot, int cp, int target) {
+    if (target != cp && orbitRoot[cp] != orbitRoot[target]) {
+      int lo = Math.min(cp, target);
+      int hi = Math.max(cp, target);
+      seen.add(((long) lo << Integer.SIZE) | Integer.toUnsignedLong(hi));
+    }
+  }
+
+  private static Map<Integer, List<Integer>> buildSimpleFoldOrbits() {
+    Map<Integer, List<Integer>> orbits = new LinkedHashMap<>();
+    for (int cp = 0; cp <= MAX_CODE_POINT; cp++) {
+      int folded = UCharacter.foldCase(cp, true);
+      orbits.computeIfAbsent(folded, unused -> new ArrayList<>()).add(cp);
+    }
+    return orbits;
+  }
+
+  private static void verifyCaseFoldRoundTrip(int[][] table, int[] expectedNext) {
+    int entryIndex = 0;
+    for (int cp = 0; cp <= MAX_CODE_POINT; cp++) {
+      while (entryIndex < table.length && table[entryIndex][1] < cp) {
+        entryIndex++;
+      }
+      int actual;
+      if (entryIndex < table.length && table[entryIndex][0] <= cp) {
+        int delta = table[entryIndex][2];
+        if (delta == EVEN_ODD) {
+          actual = (cp % 2 == 0) ? cp + 1 : cp - 1;
+        } else if (delta == ODD_EVEN) {
+          actual = (cp % 2 == 1) ? cp + 1 : cp - 1;
+        } else {
+          actual = cp + delta;
+        }
+      } else {
+        actual = cp;
+      }
+      if (actual != expectedNext[cp]) {
+        throw new IllegalStateException(
+            String.format(
+                Locale.ROOT,
+                "Case-fold compression mismatch at U+%04X: expected U+%04X, got U+%04X",
+                cp,
+                expectedNext[cp],
+                actual));
+      }
+    }
+  }
+
   private static int[][] graphemeBreakRanges(int value) {
     return toRanges(
         new UnicodeSet().applyIntPropertyValue(UProperty.GRAPHEME_CLUSTER_BREAK, value));
@@ -309,7 +549,7 @@ public final class UnicodeTableGenerator {
     return ranges.toArray(int[][]::new);
   }
 
-  private static void writeJava(PrintWriter out, GeneratedTables tables) throws IOException {
+  private static void writeJava(PrintWriter out, GeneratedTables tables) {
     String header =
         """
         // This file is part of a Java port of RE2 (https://github.com/google/re2).
@@ -318,24 +558,27 @@ public final class UnicodeTableGenerator {
         // Licensed under the BSD 3-Clause License (see LICENSE file).
         """;
     String declaration =
-        """
+        String.format(
+            Locale.ROOT,
+            """
 
-        // WARNING: This file is automatically generated. Do not edit by hand.
-        // To regenerate, run:
-        //   ./safere-unicode/generate-unicode-tables.sh
+            // WARNING: This file is automatically generated. Do not edit by hand.
+            // To regenerate, run:
+            //   ./safere-unicode/generate-unicode-tables.sh
 
-        package org.safere;
+            package org.safere;
 
-        import java.util.Collections;
-        import java.util.LinkedHashMap;
-        import java.util.Map;
+            import java.util.Collections;
+            import java.util.LinkedHashMap;
+            import java.util.Map;
 
-        /** Checked-in Unicode tables generated from public JDK APIs and pinned Unicode data. */
-        final class UnicodeGeneratedTables {
-          static final String GENERATOR_JAVA_VERSION = "%s";
-          static final String UNICODE_DATA_VERSION = "%s";
-        """
-            .formatted(javaVersion(), tables.unicodeDataVersion());
+            /** Checked-in Unicode tables generated from pinned ICU4J Unicode data. */
+            final class UnicodeGeneratedTables {
+              static final String GENERATOR_ICU_VERSION = "%s";
+              static final String UNICODE_DATA_VERSION = "%s";
+            """,
+            tables.generatorIcuVersion(),
+            tables.unicodeDataVersion());
     out.print(header);
     out.println("// Unicode data copyright and permission notice:");
     for (String line : tables.unicodeLicense()) {
@@ -344,6 +587,8 @@ public final class UnicodeTableGenerator {
     out.println();
     out.println(declaration);
     out.println();
+
+    writeCaseFoldHolder(out, tables.caseFold(), tables.extraCaseLinks());
 
     writeInlineMap(out, "CATEGORIES", tables.categories(), "category");
     writeInlineMap(out, "SCRIPTS", tables.scripts(), "script");
@@ -378,6 +623,49 @@ public final class UnicodeTableGenerator {
     writeTableMethods(out, "javaClass", tables.javaClasses());
 
     out.println("}");
+  }
+
+  private static void writeCaseFoldHolder(
+      PrintWriter out, List<int[]> caseFold, List<int[]> extraCaseLinks) {
+    out.println("  /**");
+    out.println(
+        "   * Case-folding tables in a separate holder class so case-insensitive patterns that do");
+    out.println(
+        "   * not use Unicode property escapes do not initialize {@link UnicodeGeneratedTables}.");
+    out.println("   */");
+    out.println("  static final class CaseFold {");
+    out.println("    static final int EVEN_ODD = 1;");
+    out.println("    static final int ODD_EVEN = -1;");
+    out.println();
+    out.println("    static final int[][] TABLE = initTable();");
+    out.println();
+    out.println(
+        "    // Single-code-point upper/lower/title casing links outside default simple-fold"
+            + " orbits.");
+    out.println("    static final int[][] EXTRA_LINKS = {");
+    for (int[] link : extraCaseLinks) {
+      out.println(String.format(Locale.ROOT, "      {0x%x, 0x%x},", link[0], link[1]));
+    }
+    out.println("    };");
+    out.println();
+    out.println("    private CaseFold() {}");
+    out.println();
+    out.println("    private static int[][] initTable() {");
+    out.println("      return new int[][] {");
+    for (int[] entry : caseFold) {
+      String delta =
+          switch (entry[2]) {
+            case EVEN_ODD -> "EVEN_ODD";
+            case ODD_EVEN -> "ODD_EVEN";
+            default -> Integer.toString(entry[2]);
+          };
+      out.println(
+          String.format(Locale.ROOT, "        {0x%x, 0x%x, %s},", entry[0], entry[1], delta));
+    }
+    out.println("      };");
+    out.println("    }");
+    out.println("  }");
+    out.println();
   }
 
   private static void writeInlineMap(
@@ -442,7 +730,7 @@ public final class UnicodeTableGenerator {
     return builder.build();
   }
 
-  private static int[][] mergeSubcategories(int[][][] allTables, int[] types) {
+  private static int[][] mergeSubcategories(int[][][] allTables, List<Byte> types) {
     List<int[]> ranges = new ArrayList<>();
     for (int type : types) {
       Collections.addAll(ranges, allTables[type]);
@@ -456,14 +744,14 @@ public final class UnicodeTableGenerator {
   }
 
   private static boolean isPunctuation(int cp) {
-    int type = Character.getType(cp);
-    return type == Character.CONNECTOR_PUNCTUATION
-        || type == Character.DASH_PUNCTUATION
-        || type == Character.START_PUNCTUATION
-        || type == Character.END_PUNCTUATION
-        || type == Character.OTHER_PUNCTUATION
-        || type == Character.INITIAL_QUOTE_PUNCTUATION
-        || type == Character.FINAL_QUOTE_PUNCTUATION;
+    int type = UCharacter.getType(cp);
+    return type == UCharacterCategory.CONNECTOR_PUNCTUATION
+        || type == UCharacterCategory.DASH_PUNCTUATION
+        || type == UCharacterCategory.START_PUNCTUATION
+        || type == UCharacterCategory.END_PUNCTUATION
+        || type == UCharacterCategory.OTHER_PUNCTUATION
+        || type == UCharacterCategory.INITIAL_PUNCTUATION
+        || type == UCharacterCategory.FINAL_PUNCTUATION;
   }
 
   private static boolean isNoncharacterCodePoint(int cp) {
@@ -471,14 +759,12 @@ public final class UnicodeTableGenerator {
         || ((cp & 0xFFFE) == 0xFFFE && cp <= Character.MAX_CODE_POINT);
   }
 
-  private static String scriptName(Character.UnicodeScript script) {
-    if (script == Character.UnicodeScript.SIGNWRITING) {
-      return "SignWriting";
+  private static String blockName(UnicodeBlock block) {
+    if (block.equals(UnicodeBlock.CYRILLIC_SUPPLEMENT)) {
+      // JDK's Character.UnicodeBlock retains the legacy Unicode 3.2 name CYRILLIC_SUPPLEMENTARY,
+      // and UnicodeProperties.lookupBlock falls back to Character.UnicodeBlock.forName(name).
+      return "Cyrillic_Supplementary";
     }
-    return toTitleSnake(script.name());
-  }
-
-  private static String blockName(Character.UnicodeBlock block) {
     return toTitleSnake(block.toString());
   }
 
@@ -496,11 +782,8 @@ public final class UnicodeTableGenerator {
     return result.toString();
   }
 
-  private static String javaVersion() {
-    return Runtime.version() + " (" + System.getProperty("java.vendor") + ")";
-  }
-
   private record GeneratedTables(
+      String generatorIcuVersion,
       String unicodeDataVersion,
       List<String> unicodeLicense,
       Map<String, int[][]> categories,
@@ -508,7 +791,9 @@ public final class UnicodeTableGenerator {
       Map<String, int[][]> blocks,
       Map<String, int[][]> binaryProperties,
       Map<String, int[][]> graphemeProperties,
-      Map<String, int[][]> javaClasses) {}
+      Map<String, int[][]> javaClasses,
+      List<int[]> caseFold,
+      List<int[]> extraCaseLinks) {}
 
   private static final class RangeBuilder {
     private final List<int[]> ranges = new ArrayList<>();
