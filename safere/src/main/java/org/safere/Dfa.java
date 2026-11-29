@@ -229,6 +229,12 @@ final class Dfa {
   private final int crLfCacheBit;
   private final boolean hasCrLfContext;
 
+  /**
+   * Whether a reverse transition on a line feed depends on the character before it (see {@link
+   * #reverseTransitionDependsOnPosition}).
+   */
+  private final boolean lineFeedFollowsContext;
+
   /** Sorted code point boundaries defining equivalence classes. */
   private final int[] boundaries;
 
@@ -522,6 +528,7 @@ final class Dfa {
     this.hasStartAcceleration = utf8StartAccelerator != null || stringStartAccelerator != null;
     this.hasGraphemeSemantics = prog.hasGraphemeSemantics();
     this.hasCrLfContext = hasStandardLineBoundary(prog);
+    this.lineFeedFollowsContext = prog.reversed() && hasCrLfContext;
     this.fastStartStates =
         !hasGraphemeSemantics && !prog.hasTextAnchor() && !hasCrLfContext
             ? new State[prog.hasWordBoundary() ? 64 : 4]
@@ -1134,7 +1141,7 @@ final class Dfa {
     int[] asciiClassMap = this.asciiClassMap;
     while (pos > limit) {
       int ch = text.asciiAt(pos - 1);
-      if (ch < 0 || transitionDependsOnPosition(ch, pos - 1, posDepThreshold)) {
+      if (ch < 0 || reverseTransitionDependsOnPosition(text, ch, pos - 1, posDepThreshold)) {
         break;
       }
       int next = transitions[stateOffset + asciiClassMap[ch]];
@@ -1179,7 +1186,7 @@ final class Dfa {
         WorkCounter.record();
       }
       int ch = text.asciiAt(pos - 1);
-      if (ch < 0 || transitionDependsOnPosition(ch, pos - 1, posDepThreshold)) {
+      if (ch < 0 || reverseTransitionDependsOnPosition(text, ch, pos - 1, posDepThreshold)) {
         break;
       }
       int next = transitions[stateOffset + asciiClassMap[ch]];
@@ -1345,7 +1352,7 @@ final class Dfa {
    * it; see {@link #resetCache}.
    */
   private State computeNextOrReset(State s, int cp, InputScanner text, int nextPos, int pos) {
-    State ns = computeNext(s, cp, text, nextPos);
+    State ns = computeNext(s, cp, text, nextPos, pos);
     if (ns != null) {
       return ns;
     }
@@ -1353,7 +1360,7 @@ final class Dfa {
       return null;
     }
     State recreated = recreateAfterReset(s);
-    State next = recreated == null ? null : computeNext(recreated, cp, text, nextPos);
+    State next = recreated == null ? null : computeNext(recreated, cp, text, nextPos, pos);
     return next == null ? budgetExhausted() : next;
   }
 
@@ -1364,7 +1371,7 @@ final class Dfa {
    */
   private State transitionOrReset(
       State s, int cls, int cp, InputScanner text, int nextPos, int pos) {
-    State ns = computeNext(s, cp, text, nextPos);
+    State ns = computeNext(s, cp, text, nextPos, pos);
     if (ns == null) {
       if (!resetCache(pos)) {
         return null;
@@ -1373,7 +1380,7 @@ final class Dfa {
       if (s == null) {
         return budgetExhausted();
       }
-      ns = computeNext(s, cp, text, nextPos);
+      ns = computeNext(s, cp, text, nextPos, pos);
       if (ns == null) {
         return budgetExhausted();
       }
@@ -1747,6 +1754,20 @@ final class Dfa {
     return position >= threshold || cp == '\r';
   }
 
+  /**
+   * As {@link #transitionDependsOnPosition}, for a reverse scan. In reverse, the destination of a
+   * line feed also resolves the original END_LINE before it, which is false after a carriage
+   * return.
+   */
+  private boolean reverseTransitionDependsOnPosition(
+      InputScanner text, int cp, int position, int threshold) {
+    return transitionDependsOnPosition(cp, position, threshold)
+        || (cp == '\n'
+            && lineFeedFollowsContext
+            && position > 0
+            && text.asciiAt(position - 1) == '\r');
+  }
+
   private boolean hasSurrogateWordContext(int cp) {
     return cp >= Character.MIN_SURROGATE && cp <= Character.MAX_SURROGATE && prog.hasWordBoundary();
   }
@@ -1757,8 +1778,13 @@ final class Dfa {
    * <p>For each CHAR_RANGE instruction in the current state, checks if it matches the code point.
    * Collects the successor instructions, expands them through empty transitions, and returns the
    * resulting state.
+   *
+   * @param nextPos the position after consuming {@code cp}: its end in a forward search and its
+   *     start in a reverse search
+   * @param scanPos the position before consuming {@code cp}; in a reverse search, the end of {@code
+   *     cp}, or the start limit when {@code cp} only supplies context before it
    */
-  private State computeNext(State s, int cp, InputScanner text, int nextPos) {
+  private State computeNext(State s, int cp, InputScanner text, int nextPos, int scanPos) {
     // At end of text, re-expand the current instruction set with end-of-text empty flags.
     // This allows empty-width assertions like $ and \b to fire.
     if (cp < 0) {
@@ -1855,6 +1881,11 @@ final class Dfa {
     if ((s.flags & FLAG_CRLF_CONTEXT) != 0 && cp == (prog.reversed() ? '\r' : '\n')) {
       endLineHere = false;
     }
+    // In reverse, END_LINE and UNIX_END_LINE represent the original line starts after cp, and a
+    // final line terminator starts no line (see Nfa.emptyFlags). The transition that consumes it
+    // starts at or after the position-dependent threshold, so it is not cached.
+    boolean reverseLineStartAllowed = !prog.reversed() || scanPos < text.length();
+    endLineHere &= reverseLineStartAllowed;
 
     // In reverse, END_LINE represents an original BEGIN_LINE assertion: after a CR is a
     // line start only when the character to its right (already scanned) is not LF.
@@ -1865,7 +1896,7 @@ final class Dfa {
     if (endLineHere) {
       reExpandEmptyFlags |= EmptyOp.END_LINE;
     }
-    if (cp == '\n') {
+    if (cp == '\n' && reverseLineStartAllowed) {
       reExpandEmptyFlags |= EmptyOp.UNIX_END_LINE;
     }
     int[] instsWithoutMatch = stripMatch(s.insts);
@@ -1988,6 +2019,12 @@ final class Dfa {
     // These transitions bypass the cache because their destination is position dependent.
     if (matchEndAssertion == 0 || (emptyFlags & matchEndAssertion) == 0) {
       emptyFlags &= ~(EmptyOp.WORD_BOUNDARIES | EmptyOp.END_LINE | EmptyOp.UNIX_END_LINE);
+    }
+    if (prog.reversed()) {
+      // In reverse, END_TEXT represents the original BEGIN_TEXT at position 0. Transitions are
+      // cached by (state, class), so a destination at position 0 must not resolve it: the cached
+      // state would accept an interior \A. The end-of-text step at position 0 resolves it.
+      emptyFlags &= ~EmptyOp.END_TEXT;
     }
 
     int[] nextInsts = expand(computeBuf, successorCount, emptyFlags);
@@ -2880,7 +2917,7 @@ final class Dfa {
         WorkCounter.record();
       }
       int ch = text.asciiAt(pos - 1);
-      if (ch < 0 || transitionDependsOnPosition(ch, pos - 1, posDepThreshold)) {
+      if (ch < 0 || reverseTransitionDependsOnPosition(text, ch, pos - 1, posDepThreshold)) {
         break; // fall back
       }
       int cls = asciiClassMap[ch];
@@ -2976,12 +3013,14 @@ final class Dfa {
         cls = numClasses - 1;
       }
 
-      // Bypass cache for position-dependent transitions (same invariant as doSearch).
-      int effectivePrevPos = Math.max(prevPos, startLimit);
+      // Bypass cache for position-dependent transitions (same invariant as doSearch). A code point
+      // that only supplies context before startLimit still ends its transition at its own start:
+      // the transition is cached, so its destination must not depend on startLimit.
+      int effectivePrevPos = cp < 0 ? startLimit : prevPos;
       State ns;
       if ((hasSurrogateWordContext(cp)
               && !(text.isCodePointBoundary(pos) && text.isCodePointBoundary(effectivePrevPos)))
-          || transitionDependsOnPosition(cp, effectivePrevPos, posDepThreshold)) {
+          || reverseTransitionDependsOnPosition(text, cp, effectivePrevPos, posDepThreshold)) {
         ns = computeNextOrReset(s, cp, text, effectivePrevPos, pos);
         if (ns == null) {
           return completeSearch(null, pos); // budget exceeded
@@ -3122,7 +3161,7 @@ final class Dfa {
           State ns = s.next[cls];
           if (ns == null) {
             int effectiveNextPos = pos + 1;
-            ns = computeNext(s, ch, text, effectiveNextPos);
+            ns = computeNext(s, ch, text, effectiveNextPos, pos);
             if (ns == null) {
               // This loop is the only one that carries a state offset across iterations, and a
               // reset renumbers every state, so re-derive sId from the re-created state.
@@ -3135,7 +3174,7 @@ final class Dfa {
                 return completeSearch(null, pos); // budget exceeded
               }
               sId = s.id * numClasses;
-              ns = computeNext(s, ch, text, effectiveNextPos);
+              ns = computeNext(s, ch, text, effectiveNextPos, pos);
               if (ns == null) {
                 budgetExhausted();
                 return completeSearch(null, pos); // budget exceeded
