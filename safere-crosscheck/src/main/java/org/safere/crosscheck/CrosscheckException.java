@@ -33,6 +33,13 @@ public class CrosscheckException extends RuntimeException {
     this(method, args, "SafeRE", safereResult, "JDK", jdkResult, trace);
   }
 
+  /** Reports a divergence between SafeRE and the selected {@link Oracle}. */
+  static CrosscheckException oracleDivergence(
+      String method, String args, String safereResult, String oracleResult, String trace) {
+    return new CrosscheckException(
+        method, args, "SafeRE", safereResult, Oracle.selected().label(), oracleResult, trace);
+  }
+
   static CrosscheckException comparison(
       String method,
       String args,
