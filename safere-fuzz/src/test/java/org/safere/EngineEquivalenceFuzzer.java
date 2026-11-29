@@ -11,13 +11,16 @@ import com.code_intelligence.jazzer.api.FuzzedDataProvider;
 import com.code_intelligence.jazzer.junit.FuzzTest;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.function.Supplier;
 
 /** Engine equivalence over a small grammar, Unicode subjects and bounded find sequences. */
 public final class EngineEquivalenceFuzzer {
-  private static final List<EnginePathOptions> PATHS =
+  static final List<EnginePathOptions> PATHS =
       List.of(
           EnginePathOptions.allEnabled(),
+          EnginePathOptions.builder().startRegister(false).build(),
           EnginePathOptions.builder().startAcceleration(false).build(),
           options(true, true, true),
           options(false, true, false),
@@ -117,53 +120,171 @@ public final class EngineEquivalenceFuzzer {
     String regex = "([^" + delimiter + "]" + repetition + ")" + literal + "\\X";
     String input = "p".repeat(data.consumeInt(256, 320)) + delimiter + literal + cluster;
     // String grapheme programs can start at a low surrogate; UTF-8 cannot represent that start.
-    List<String> expected = trace(Pattern.compile(regex, 0, PATHS.getLast()), input, 0);
+    EnginePathOptions canonical = PATHS.getLast();
+    List<String> expected = trace(coldCaptureIsolatedSupplier(regex, canonical), input, 0);
     for (EnginePathOptions path : PATHS) {
-      assertThat(trace(Pattern.compile(regex, 0, path), input, 0)).isEqualTo(expected);
+      Supplier<Pattern> cold = coldCaptureIsolatedSupplier(regex, path);
+      assertThat(trace(cold, input, 0)).isEqualTo(expected);
+      Pattern warm = cold.get();
+      if (warm.numGroups() > 0) {
+        warmUp(warm, input);
+        assertThat(trace(() -> warm, input, 0)).isEqualTo(expected);
+      }
     }
   }
 
   static void check(String regex, String input, int start) {
-    List<String> expected = trace(Pattern.compile(regex, 0, PATHS.getLast()), input, start);
-    List<String> expectedUtf8 =
-        validScalars(input) ? utf8Trace(Pattern.compile(regex, 0, PATHS.getLast()), input) : null;
+    EnginePathOptions canonical = PATHS.getLast();
+    Supplier<Pattern> canonicalCold = coldCaptureIsolatedSupplier(regex, canonical);
+    List<String> expected = trace(canonicalCold, input, start);
+    List<String> expectedGroupZero = groupZeroFindTrace(canonicalCold.get(), input, start);
+    List<List<String>> expectedSplits = splitTrace(canonicalCold, input);
+    List<String> expectedUtf8 = validScalars(input) ? utf8Trace(canonicalCold, input) : null;
+    List<String> expectedUtf8GroupZero =
+        expectedUtf8 == null ? null : utf8GroupZeroFindTrace(canonicalCold.get(), input);
     Utf8Input utf8Input =
         expectedUtf8 == null ? null : Utf8Input.validated(input.getBytes(StandardCharsets.UTF_8));
-    boolean expectedUtf8Find =
-        utf8Input != null && Pattern.compile(regex, 0, PATHS.getLast()).matcher(utf8Input).find();
+    boolean expectedUtf8Find = utf8Input != null && canonicalCold.get().matcher(utf8Input).find();
     for (EnginePathOptions path : PATHS) {
-      Pattern pattern = Pattern.compile(regex, 0, path);
-      assertThat(trace(pattern, input, start))
-          .as("%s on %s at %s via %s", regex, escaped(input), start, path)
-          .isEqualTo(expected);
-      if (expectedUtf8 != null) {
-        assertThat(pattern.find(utf8Input))
-            .as("UTF-8 existence /%s/ on %s via %s", regex, escaped(input), path)
-            .isEqualTo(expectedUtf8Find);
-        List<String> utf8 = utf8Trace(pattern, input);
-        assertThat(utf8)
-            .as("UTF-8 %s on %s via %s", regex, escaped(input), path)
-            .isEqualTo(expectedUtf8);
-        // Empty-match continuation advances by UTF-16 unit versus UTF-8 code point.
-        // Fresh matches/lookingAt and the first find start at equivalent positions.
-        assertThat(utf8.subList(0, 3)).isEqualTo(trace(pattern, input, 0).subList(0, 3));
+      Pattern[] latest = {null};
+      Supplier<Pattern> cold = coldCaptureIsolatedSupplier(regex, path, latest);
+      checkWithPatterns(
+          "cold",
+          regex,
+          input,
+          start,
+          path,
+          cold,
+          expected,
+          expectedGroupZero,
+          expectedSplits,
+          expectedUtf8,
+          expectedUtf8GroupZero,
+          utf8Input,
+          expectedUtf8Find);
+
+      Pattern warm = latest[0];
+      if (warm.numGroups() > 0) {
+        warmUp(warm, input);
+        checkWithPatterns(
+            "warm",
+            regex,
+            input,
+            start,
+            path,
+            () -> warm,
+            expected,
+            expectedGroupZero,
+            expectedSplits,
+            expectedUtf8,
+            expectedUtf8GroupZero,
+            utf8Input,
+            expectedUtf8Find);
       }
+    }
+  }
+
+  private static void checkWithPatterns(
+      String mode,
+      String regex,
+      String input,
+      int start,
+      EnginePathOptions path,
+      Supplier<Pattern> patterns,
+      List<String> expected,
+      List<String> expectedGroupZero,
+      List<List<String>> expectedSplits,
+      List<String> expectedUtf8,
+      List<String> expectedUtf8GroupZero,
+      Utf8Input utf8Input,
+      boolean expectedUtf8Find) {
+    assertThat(trace(patterns, input, start))
+        .as("[%s] %s on %s at %s via %s", mode, regex, escaped(input), start, path)
+        .isEqualTo(expected);
+    assertThat(groupZeroFindTrace(patterns.get(), input, start))
+        .as("[%s] group-0 %s on %s at %s via %s", mode, regex, escaped(input), start, path)
+        .isEqualTo(expectedGroupZero);
+    assertThat(splitTrace(patterns, input))
+        .as("[%s] split %s on %s via %s", mode, regex, escaped(input), path)
+        .isEqualTo(expectedSplits);
+    if (expectedUtf8 != null) {
+      assertThat(patterns.get().find(utf8Input))
+          .as("[%s] UTF-8 existence /%s/ on %s via %s", mode, regex, escaped(input), path)
+          .isEqualTo(expectedUtf8Find);
+      assertThat(utf8GroupZeroFindTrace(patterns.get(), input))
+          .as("[%s] UTF-8 group-0 %s on %s via %s", mode, regex, escaped(input), path)
+          .isEqualTo(expectedUtf8GroupZero);
+      List<String> utf8 = utf8Trace(patterns, input);
+      assertThat(utf8)
+          .as("[%s] UTF-8 %s on %s via %s", mode, regex, escaped(input), path)
+          .isEqualTo(expectedUtf8);
+      // Empty-match continuation advances by UTF-16 unit versus UTF-8 code point.
+      // Fresh matches/lookingAt and the first find start at equivalent positions.
+      assertThat(utf8.subList(0, 3)).isEqualTo(trace(patterns, input, 0).subList(0, 3));
     }
   }
 
   static void checkRegion(
       String regex, String input, int start, int end, boolean transparent, boolean anchoring) {
+    EnginePathOptions canonical = PATHS.getLast();
     List<String> expected =
         regionTrace(
-            Pattern.compile(regex, 0, PATHS.getLast()), input, start, end, transparent, anchoring);
+            coldCaptureIsolatedSupplier(regex, canonical),
+            input,
+            start,
+            end,
+            transparent,
+            anchoring);
     for (EnginePathOptions path : PATHS) {
+      Pattern[] latest = {null};
       assertThat(
               regionTrace(
-                  Pattern.compile(regex, 0, path), input, start, end, transparent, anchoring))
+                  coldCaptureIsolatedSupplier(regex, path, latest),
+                  input,
+                  start,
+                  end,
+                  transparent,
+                  anchoring))
           .as(
-              "%s on %s region [%s,%s), transparent=%s, anchoring=%s via %s",
+              "[cold] %s on %s region [%s,%s), transparent=%s, anchoring=%s via %s",
               regex, escaped(input), start, end, transparent, anchoring, path)
           .isEqualTo(expected);
+      Pattern warm = latest[0];
+      if (warm.numGroups() > 0) {
+        warm.recordInnerCaptureAccess();
+        assertThat(regionTrace(() -> warm, input, start, end, transparent, anchoring))
+            .as(
+                "[warm] %s on %s region [%s,%s), transparent=%s, anchoring=%s via %s",
+                regex, escaped(input), start, end, transparent, anchoring, path)
+            .isEqualTo(expected);
+      }
+    }
+  }
+
+  private static Supplier<Pattern> coldCaptureIsolatedSupplier(
+      String regex, EnginePathOptions path) {
+    return coldCaptureIsolatedSupplier(regex, path, new Pattern[] {null});
+  }
+
+  private static Supplier<Pattern> coldCaptureIsolatedSupplier(
+      String regex, EnginePathOptions path, Pattern[] current) {
+    return () -> {
+      if (current[0] == null || current[0].innerCapturesObserved()) {
+        current[0] = Pattern.compile(regex, 0, path);
+      }
+      return current[0];
+    };
+  }
+
+  private static void warmUp(Pattern pattern, String input) {
+    if (pattern.numGroups() > 0) {
+      Matcher matcher = pattern.matcher(input);
+      if (matcher.find()) {
+        matcher.group(1);
+      }
+      if (!pattern.innerCapturesObserved()) {
+        pattern.recordInnerCaptureAccess();
+      }
     }
   }
 
@@ -180,22 +301,51 @@ public final class EngineEquivalenceFuzzer {
         .build();
   }
 
-  private static List<String> trace(Pattern pattern, String input, int start) {
+  private static List<String> trace(Supplier<Pattern> patterns, String input, int start) {
+    List<String> result = new ArrayList<>();
+    Matcher matchesMatcher = patterns.get().matcher(input);
+    result.add(snapshot(matchesMatcher.matches(), matchesMatcher));
+    Matcher lookingAtMatcher = patterns.get().matcher(input);
+    result.add(snapshot(lookingAtMatcher.lookingAt(), lookingAtMatcher));
+    Matcher findMatcher = patterns.get().matcher(input);
+    boolean found = findMatcher.find(start);
+    for (int count = 0; count <= input.length() + 1; count++) {
+      result.add(snapshot(found, findMatcher));
+      if (!found) {
+        return result;
+      }
+      found = findMatcher.find();
+    }
+    throw new AssertionError("unbounded find sequence");
+  }
+
+  private static List<String> groupZeroFindTrace(Pattern pattern, String input, int start) {
     Matcher matcher = pattern.matcher(input);
     List<String> result = new ArrayList<>();
-    result.add(snapshot(matcher.matches(), matcher));
-    matcher.reset();
-    result.add(snapshot(matcher.lookingAt(), matcher));
-    matcher.reset();
     boolean found = matcher.find(start);
     for (int count = 0; count <= input.length() + 1; count++) {
-      result.add(snapshot(found, matcher));
+      result.add(groupZeroSnapshot(found, matcher));
       if (!found) {
         return result;
       }
       found = matcher.find();
     }
-    throw new AssertionError("unbounded find sequence");
+    throw new AssertionError("unbounded group-0 find sequence");
+  }
+
+  private static List<List<String>> splitTrace(Supplier<Pattern> patterns, String input) {
+    return List.of(
+        Arrays.asList(patterns.get().split(input)),
+        Arrays.asList(patterns.get().split(input, -1)),
+        Arrays.asList(patterns.get().splitWithDelimiters(input, -1)),
+        patterns.get().splitAsStream(input).toList());
+  }
+
+  private static String groupZeroSnapshot(boolean found, Matcher matcher) {
+    if (!found) {
+      return "false";
+    }
+    return "true|" + matcher.start() + ":" + matcher.end() + ":" + escaped(matcher.group());
   }
 
   private static String snapshot(boolean found, Matcher matcher) {
@@ -214,18 +364,39 @@ public final class EngineEquivalenceFuzzer {
   }
 
   private static List<String> regionTrace(
-      Pattern pattern, String input, int start, int end, boolean transparent, boolean anchoring) {
-    Matcher matcher =
-        pattern.matcher(input).useTransparentBounds(transparent).useAnchoringBounds(anchoring);
+      Supplier<Pattern> patterns,
+      String input,
+      int start,
+      int end,
+      boolean transparent,
+      boolean anchoring) {
     List<String> result = new ArrayList<>();
-    matcher.region(start, end);
-    result.add(snapshot(matcher.matches(), matcher));
-    matcher.region(start, end);
-    result.add(snapshot(matcher.lookingAt(), matcher));
-    matcher.region(start, end);
+    Matcher matchesMatcher =
+        patterns
+            .get()
+            .matcher(input)
+            .useTransparentBounds(transparent)
+            .useAnchoringBounds(anchoring)
+            .region(start, end);
+    result.add(snapshot(matchesMatcher.matches(), matchesMatcher));
+    Matcher lookingAtMatcher =
+        patterns
+            .get()
+            .matcher(input)
+            .useTransparentBounds(transparent)
+            .useAnchoringBounds(anchoring)
+            .region(start, end);
+    result.add(snapshot(lookingAtMatcher.lookingAt(), lookingAtMatcher));
+    Matcher findMatcher =
+        patterns
+            .get()
+            .matcher(input)
+            .useTransparentBounds(transparent)
+            .useAnchoringBounds(anchoring)
+            .region(start, end);
     for (int count = 0; count <= input.length() + 1; count++) {
-      boolean found = matcher.find();
-      result.add(snapshot(found, matcher));
+      boolean found = findMatcher.find();
+      result.add(snapshot(found, findMatcher));
       if (!found) {
         return result;
       }
@@ -233,20 +404,44 @@ public final class EngineEquivalenceFuzzer {
     throw new AssertionError("unbounded region find sequence");
   }
 
-  private static List<String> utf8Trace(Pattern pattern, String input) {
+  private static List<String> utf8Trace(Supplier<Pattern> patterns, String input) {
     byte[] bytes = input.getBytes(StandardCharsets.UTF_8);
-    Utf8Matcher matcher = pattern.matcher(Utf8Input.validated(bytes));
+    Utf8Input utf8Input = Utf8Input.validated(bytes);
     List<String> result = new ArrayList<>();
-    result.add(utf8Snapshot(matcher.matches(), matcher, bytes));
-    matcher.reset();
-    result.add(utf8Snapshot(matcher.lookingAt(), matcher, bytes));
-    matcher.reset();
+    Utf8Matcher matchesMatcher = patterns.get().matcher(utf8Input);
+    result.add(utf8Snapshot(matchesMatcher.matches(), matchesMatcher, bytes));
+    Utf8Matcher lookingAtMatcher = patterns.get().matcher(utf8Input);
+    result.add(utf8Snapshot(lookingAtMatcher.lookingAt(), lookingAtMatcher, bytes));
+    Utf8Matcher findMatcher = patterns.get().matcher(utf8Input);
     for (int count = 0; count <= bytes.length + 1; count++) {
-      boolean found = matcher.find();
-      result.add(utf8Snapshot(found, matcher, bytes));
+      boolean found = findMatcher.find();
+      result.add(utf8Snapshot(found, findMatcher, bytes));
       if (!found) return result;
     }
     throw new AssertionError("unbounded UTF-8 find sequence");
+  }
+
+  private static List<String> utf8GroupZeroFindTrace(Pattern pattern, String input) {
+    byte[] bytes = input.getBytes(StandardCharsets.UTF_8);
+    Utf8Matcher matcher = pattern.matcher(Utf8Input.validated(bytes));
+    List<String> result = new ArrayList<>();
+    for (int count = 0; count <= bytes.length + 1; count++) {
+      boolean found = matcher.find();
+      if (!found) {
+        result.add("false");
+        return result;
+      }
+      int start = matcher.start();
+      int end = matcher.end();
+      result.add(
+          "true|"
+              + utf16Offset(bytes, start)
+              + ":"
+              + utf16Offset(bytes, end)
+              + ":"
+              + escaped(new String(bytes, start, end - start, StandardCharsets.UTF_8)));
+    }
+    throw new AssertionError("unbounded UTF-8 group-0 find sequence");
   }
 
   private static String utf8Snapshot(boolean found, Utf8Matcher matcher, byte[] bytes) {

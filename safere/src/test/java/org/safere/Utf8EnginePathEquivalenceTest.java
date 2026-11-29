@@ -12,6 +12,7 @@ import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -40,22 +41,45 @@ class Utf8EnginePathEquivalenceTest {
         "a*$"
       })
   void repeatedClassSearchAndReplacementAgreeWithGenericUtf8Engines(String regex) {
-    Pattern canonical = Pattern.compile(regex);
-    Pattern generic =
-        Pattern.compile(
-            regex, 0, EnginePathOptions.builder().charClassMatchFastPaths(false).build());
+    EnginePathOptions genericOptions =
+        EnginePathOptions.builder().charClassMatchFastPaths(false).build();
+    Pattern warmCanonical = Pattern.compile(regex);
+    Pattern warmGeneric = Pattern.compile(regex, 0, genericOptions);
+    warmCaptureDemand(warmCanonical);
+    warmCaptureDemand(warmGeneric);
     for (String source : List.of("", "abc", "aaaa", "é😀aé", "Éé\na", "👩‍💻a")) {
       byte[] bytes = ("prefix" + source + "suffix").getBytes(UTF_8);
       Utf8Input input = Utf8Input.validated(bytes, 6, source.getBytes(UTF_8).length);
-      assertThat(trace(canonical, input))
-          .as("/%s/ on %s", regex, source)
-          .isEqualTo(trace(generic, input));
-      for (String replacement : List.of("x", "<$0>", "\\$", "前😀後", "")) {
-        for (boolean all : new boolean[] {false, true}) {
-          assertThat(replacement(canonical, input, replacement, all))
-              .as("/%s/ on %s replacing with %s, all=%s", regex, source, replacement, all)
-              .isEqualTo(replacement(generic, input, replacement, all));
-        }
+      assertRepeatedClassEquivalent(
+          "cold",
+          regex,
+          source,
+          input,
+          () -> Pattern.compile(regex),
+          () -> Pattern.compile(regex, 0, genericOptions));
+      assertRepeatedClassEquivalent(
+          "warm", regex, source, input, () -> warmCanonical, () -> warmGeneric);
+    }
+  }
+
+  private static void assertRepeatedClassEquivalent(
+      String mode,
+      String regex,
+      String source,
+      Utf8Input input,
+      Supplier<Pattern> canonical,
+      Supplier<Pattern> generic) {
+    assertThat(groupZeroTrace(canonical.get(), input))
+        .as("[%s] group-0 /%s/ on %s", mode, regex, source)
+        .isEqualTo(groupZeroTrace(generic.get(), input));
+    assertThat(trace(canonical.get(), input))
+        .as("[%s] /%s/ on %s", mode, regex, source)
+        .isEqualTo(trace(generic.get(), input));
+    for (String replacement : List.of("x", "<$0>", "\\$", "前😀後", "")) {
+      for (boolean all : new boolean[] {false, true}) {
+        assertThat(replacement(canonical.get(), input, replacement, all))
+            .as("[%s] /%s/ on %s replacing with %s, all=%s", mode, regex, source, replacement, all)
+            .isEqualTo(replacement(generic.get(), input, replacement, all));
       }
     }
   }
@@ -78,15 +102,46 @@ class Utf8EnginePathEquivalenceTest {
   @DisplayName("forced UTF-8 engine paths preserve byte-coordinate find traces")
   void forcedEnginePathsPreserveFindTraces(
       String description, String regex, String input, EnginePathOptions forced) {
-    Pattern canonical = Pattern.compile(regex);
-    Pattern forcedPattern = Pattern.compile(regex, 0, forced);
+    // Cold mode: isolate each trace on a fresh Pattern so innerCapturesObserved stays false.
+    assertForcedUtf8TraceEquivalent(
+        "cold",
+        description,
+        regex,
+        input,
+        () -> Pattern.compile(regex),
+        () -> Pattern.compile(regex, 0, forced));
 
-    assertThat(trace(forcedPattern, input))
-        .as("%s: /%s/ on %s", description, regex, input)
-        .isEqualTo(trace(canonical, input));
-    assertThat(trace(canonical, input))
-        .as("String/UTF-8 oracle: /%s/ on %s", regex, input)
-        .isEqualTo(stringOracleTrace(canonical, input));
+    // Warm mode: reuse one Pattern after observing inner captures (when present).
+    Pattern warmCanonical = Pattern.compile(regex);
+    Pattern warmForced = Pattern.compile(regex, 0, forced);
+    warmCaptureDemand(warmCanonical);
+    warmCaptureDemand(warmForced);
+    assertForcedUtf8TraceEquivalent(
+        "warm", description, regex, input, () -> warmCanonical, () -> warmForced);
+  }
+
+  private static void assertForcedUtf8TraceEquivalent(
+      String mode,
+      String description,
+      String regex,
+      String input,
+      Supplier<Pattern> canonical,
+      Supplier<Pattern> forced) {
+    assertThat(groupZeroTrace(forced.get(), input))
+        .as("[%s] group-0 %s: /%s/ on %s", mode, description, regex, input)
+        .isEqualTo(groupZeroTrace(canonical.get(), input));
+    assertThat(trace(forced.get(), input))
+        .as("[%s] %s: /%s/ on %s", mode, description, regex, input)
+        .isEqualTo(trace(canonical.get(), input));
+    assertThat(trace(canonical.get(), input))
+        .as("[%s] String/UTF-8 oracle: /%s/ on %s", mode, regex, input)
+        .isEqualTo(stringOracleTrace(canonical.get(), input));
+  }
+
+  private static void warmCaptureDemand(Pattern pattern) {
+    if (pattern.numGroups() > 0) {
+      pattern.recordInnerCaptureAccess();
+    }
   }
 
   private static Stream<Arguments> forcedPaths() {
@@ -343,6 +398,24 @@ class Utf8EnginePathEquivalenceTest {
         .bitState(false)
         .lazyCaptureExtraction(false)
         .build();
+  }
+
+  private static List<MatchTrace> groupZeroTrace(Pattern pattern, String input) {
+    return groupZeroTrace(pattern, Utf8Input.validated(input.getBytes(UTF_8)));
+  }
+
+  private static List<MatchTrace> groupZeroTrace(Pattern pattern, Utf8Input input) {
+    ArrayUtf8Input array = (ArrayUtf8Input) input;
+    Utf8Matcher matcher = pattern.matcher(input);
+    List<MatchTrace> matches = new ArrayList<>();
+    while (matcher.find()) {
+      int start = matcher.start();
+      int end = matcher.end();
+      String value =
+          new String(array.scanner().bytes(), array.scanner().offset() + start, end - start, UTF_8);
+      matches.add(new MatchTrace(List.of(group(value, start, end))));
+    }
+    return matches;
   }
 
   private static List<MatchTrace> trace(Pattern pattern, String input) {

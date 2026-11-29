@@ -7,18 +7,26 @@ package org.safere;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /** Forced-path equivalence coverage for package-private engine-path controls. */
 @DisabledForCrosscheck("uses package-private engine-path controls to compare SafeRE internals")
 class EnginePathEquivalenceTest {
+
+  private static final int SMALL_DFA_MAX_STATES = 3;
+  private static final Field INNER_LITERAL_SEARCH_FIELD =
+      declaredField(Pattern.class, "innerLiteralSearch");
+  private static final Field DEFERRED_FIND_FIELD = declaredField(Matcher.class, "deferredFind");
+  private static final Field DFA_STATES_BY_ID_FIELD = declaredField(Dfa.class, "statesById");
 
   @Test
   @DisplayName("every forced engine path has a machine-readable contract")
@@ -363,31 +371,215 @@ class EnginePathEquivalenceTest {
         EnginePathOptions.builder().lazyCaptureExtraction(false).build());
   }
 
-  private static void assertEquivalent(String regex, String input, EnginePathOptions options) {
-    Pattern defaultPattern = Pattern.compile(regex);
-    Pattern forcedPattern = Pattern.compile(regex, 0, options);
+  @Test
+  @DisplayName("cold and warm harness modes exercise deferred-find, lazy-capture, and reset paths")
+  void coldAndWarmHarnessModesExerciseDistinctRoutingPaths() {
+    // Cold nullable-loop find enters deferredFind and keeps innerCapturesObserved false until an
+    // inner capture group is read.
+    Pattern coldLoop = Pattern.compile("(a?\\b?)*X");
+    Matcher coldLoopMatcher = coldLoop.matcher("aaX zz aX");
+    assertThat(coldLoopMatcher.find()).isTrue();
+    assertThat(isDeferredFind(coldLoopMatcher)).isTrue();
+    assertThat(coldLoopMatcher.capturesResolved()).isFalse();
+    assertThat(coldLoop.innerCapturesObserved()).isFalse();
+    assertThat(coldLoopMatcher.group()).isEqualTo("aaX");
+    assertThat(isDeferredFind(coldLoopMatcher)).isFalse();
+    assertThat(coldLoopMatcher.capturesResolved()).isFalse();
+    assertThat(coldLoop.innerCapturesObserved()).isFalse();
+    assertThat(coldLoopMatcher.group(1)).isEmpty();
+    assertThat(coldLoop.innerCapturesObserved()).isTrue();
 
-    assertThat(operationTrace(defaultPattern.matcher(input), Operation.MATCHES))
-        .as("matches trace for /%s/ on %s", regex, input)
-        .isEqualTo(operationTrace(forcedPattern.matcher(input), Operation.MATCHES));
-    assertThat(operationTrace(defaultPattern.matcher(input), Operation.LOOKING_AT))
-        .as("lookingAt trace for /%s/ on %s", regex, input)
-        .isEqualTo(operationTrace(forcedPattern.matcher(input), Operation.LOOKING_AT));
-    assertThat(findTrace(defaultPattern.matcher(input)))
-        .as("find trace for /%s/ on %s", regex, input)
-        .isEqualTo(findTrace(forcedPattern.matcher(input)));
-    assertThat(defaultPattern.matcher(input).replaceAll("<$0>"))
-        .as("replaceAll trace for /%s/ on %s", regex, input)
-        .isEqualTo(forcedPattern.matcher(input).replaceAll("<$0>"));
-    assertThat(defaultPattern.matcher(input).replaceFirst("<$0>"))
-        .as("replaceFirst trace for /%s/ on %s", regex, input)
-        .isEqualTo(forcedPattern.matcher(input).replaceFirst("<$0>"));
-    assertThat(defaultPattern.matcher(input).replaceAll(match -> "<" + match.group() + ">"))
-        .as("functional replaceAll trace for /%s/ on %s", regex, input)
-        .isEqualTo(forcedPattern.matcher(input).replaceAll(match -> "<" + match.group() + ">"));
-    assertThat(appendReplacementTrace(defaultPattern.matcher(input)))
-        .as("appendReplacement trace for /%s/ on %s", regex, input)
-        .isEqualTo(appendReplacementTrace(forcedPattern.matcher(input)));
+    // Warm nullable-loop find skips deferredFind and resolves captures eagerly.
+    Pattern warmLoop = Pattern.compile("(a?\\b?)*X");
+    warmUp(warmLoop, "aaX zz aX");
+    assertThat(warmLoop.innerCapturesObserved()).isTrue();
+    Matcher warmLoopMatcher = warmLoop.matcher("aaX zz aX");
+    assertThat(warmLoopMatcher.find()).isTrue();
+    assertThat(isDeferredFind(warmLoopMatcher)).isFalse();
+    assertThat(warmLoopMatcher.capturesResolved()).isTrue();
+
+    // Cold exact-engine fallback keeps lazyFallbackCaptures active across multi-match group-0
+    // loops, whereas warm runs extract captures eagerly.
+    EnginePathOptions noDfa = EnginePathOptions.builder().dfa(false).onePass(false).build();
+    Pattern coldFallback = Pattern.compile("([a-z]+)([0-9]+)", 0, noDfa);
+    Matcher coldFallbackMatcher = coldFallback.matcher("xxabc123yydef45");
+    int matches = 0;
+    while (coldFallbackMatcher.find()) {
+      assertThat(coldFallbackMatcher.capturesResolved()).isFalse();
+      assertThat(coldFallbackMatcher.group()).isNotEmpty();
+      matches++;
+    }
+    assertThat(matches).isEqualTo(2);
+    assertThat(coldFallback.innerCapturesObserved()).isFalse();
+
+    Pattern warmFallback = Pattern.compile("([a-z]+)([0-9]+)", 0, noDfa);
+    warmUp(warmFallback, "xxabc123yydef45");
+    Matcher warmFallbackMatcher = warmFallback.matcher("xxabc123yydef45");
+    assertThat(warmFallbackMatcher.find()).isTrue();
+    assertThat(warmFallbackMatcher.capturesResolved()).isTrue();
+
+    // Warm small-maxStates run actually hits DFA cache resets (recreating state id 1).
+    Pattern smallBudget =
+        withSmallDfaCacheBudget(Pattern.compile("\\b[a-z]+ing\\b"), SMALL_DFA_MAX_STATES);
+    Dfa forwardFirst = smallBudget.getOrCreateThreadCache().forwardFirstMatchDfa;
+    assertThat(forwardFirst).isNotNull();
+    assertThat(smallBudget.matcher("x1ing").lookingAt()).isFalse();
+    Object initialStateOne = firstCachedDfaState(forwardFirst);
+    assertThat(initialStateOne).isNotNull();
+    String prose = "walking past a thing while talking and singing";
+    assertThat(smallBudget.split(prose)).containsExactly("", " past a ", " while ", " and ");
+    Object afterResetStateOne = firstCachedDfaState(forwardFirst);
+    assertThat(afterResetStateOne).isNotNull().isNotSameAs(initialStateOne);
+  }
+
+  private static void assertEquivalent(String regex, String input, EnginePathOptions options) {
+    // Cold mode: fresh Pattern per operation so innerCapturesObserved stays false and caches start
+    // empty for every operation.
+    assertOperationsEquivalent(
+        "cold",
+        regex,
+        input,
+        () -> Pattern.compile(regex),
+        () -> Pattern.compile(regex, 0, options));
+
+    // Warm mode: reuse one Pattern across all operations after observing inner captures (when
+    // present) to exercise capture-observed routing and warm caches.
+    Pattern defaultWarm = Pattern.compile(regex);
+    Pattern forcedWarm = Pattern.compile(regex, 0, options);
+    warmUp(defaultWarm, input);
+    warmUp(forcedWarm, input);
+    assertOperationsEquivalent("warm", regex, input, () -> defaultWarm, () -> forcedWarm);
+
+    // Warm small-budget mode: reuse one Pattern whose DFAs have a tight state budget so cache
+    // resets and budget-exhaustion fallbacks are exercised.
+    Pattern defaultSmallDfa = withSmallDfaCacheBudget(Pattern.compile(regex), SMALL_DFA_MAX_STATES);
+    Pattern forcedSmallDfa =
+        withSmallDfaCacheBudget(Pattern.compile(regex, 0, options), SMALL_DFA_MAX_STATES);
+    warmUp(defaultSmallDfa, input);
+    warmUp(forcedSmallDfa, input);
+    assertOperationsEquivalent(
+        "warm-small-dfa", regex, input, () -> defaultSmallDfa, () -> forcedSmallDfa);
+  }
+
+  private static void assertOperationsEquivalent(
+      String mode,
+      String regex,
+      String input,
+      Supplier<Pattern> defaultPatterns,
+      Supplier<Pattern> forcedPatterns) {
+    assertThat(operationTrace(defaultPatterns.get().matcher(input), Operation.MATCHES))
+        .as("[%s] matches trace for /%s/ on %s", mode, regex, input)
+        .isEqualTo(operationTrace(forcedPatterns.get().matcher(input), Operation.MATCHES));
+    assertThat(operationTrace(defaultPatterns.get().matcher(input), Operation.LOOKING_AT))
+        .as("[%s] lookingAt trace for /%s/ on %s", mode, regex, input)
+        .isEqualTo(operationTrace(forcedPatterns.get().matcher(input), Operation.LOOKING_AT));
+    assertThat(groupZeroFindTrace(defaultPatterns.get().matcher(input)))
+        .as("[%s] group-0 find trace for /%s/ on %s", mode, regex, input)
+        .isEqualTo(groupZeroFindTrace(forcedPatterns.get().matcher(input)));
+    assertThat(findTrace(defaultPatterns.get().matcher(input)))
+        .as("[%s] find trace for /%s/ on %s", mode, regex, input)
+        .isEqualTo(findTrace(forcedPatterns.get().matcher(input)));
+    assertThat(defaultPatterns.get().matcher(input).replaceAll("<$0>"))
+        .as("[%s] replaceAll trace for /%s/ on %s", mode, regex, input)
+        .isEqualTo(forcedPatterns.get().matcher(input).replaceAll("<$0>"));
+    assertThat(defaultPatterns.get().matcher(input).replaceFirst("<$0>"))
+        .as("[%s] replaceFirst trace for /%s/ on %s", mode, regex, input)
+        .isEqualTo(forcedPatterns.get().matcher(input).replaceFirst("<$0>"));
+    assertThat(defaultPatterns.get().matcher(input).replaceAll(match -> "<" + match.group() + ">"))
+        .as("[%s] functional replaceAll trace for /%s/ on %s", mode, regex, input)
+        .isEqualTo(
+            forcedPatterns.get().matcher(input).replaceAll(match -> "<" + match.group() + ">"));
+    assertThat(appendReplacementTrace(defaultPatterns.get().matcher(input)))
+        .as("[%s] appendReplacement trace for /%s/ on %s", mode, regex, input)
+        .isEqualTo(appendReplacementTrace(forcedPatterns.get().matcher(input)));
+    for (int limit : new int[] {0, -1, 2}) {
+      assertThat(defaultPatterns.get().split(input, limit))
+          .as("[%s] split(limit=%s) for /%s/ on %s", mode, limit, regex, input)
+          .containsExactly(forcedPatterns.get().split(input, limit));
+      assertThat(defaultPatterns.get().splitWithDelimiters(input, limit))
+          .as("[%s] splitWithDelimiters(limit=%s) for /%s/ on %s", mode, limit, regex, input)
+          .containsExactly(forcedPatterns.get().splitWithDelimiters(input, limit));
+    }
+    assertThat(defaultPatterns.get().splitAsStream(input).toList())
+        .as("[%s] splitAsStream for /%s/ on %s", mode, regex, input)
+        .containsExactlyElementsOf(forcedPatterns.get().splitAsStream(input).toList());
+    assertThat(defaultPatterns.get().splitAsStream(input).limit(2).toList())
+        .as("[%s] splitAsStream(limit=2) for /%s/ on %s", mode, regex, input)
+        .containsExactlyElementsOf(forcedPatterns.get().splitAsStream(input).limit(2).toList());
+  }
+
+  private static void warmUp(Pattern pattern, String input) {
+    if (pattern.numGroups() > 0) {
+      Matcher matcher = pattern.matcher(input);
+      if (matcher.find()) {
+        matcher.group(1);
+      }
+      if (!pattern.innerCapturesObserved()) {
+        pattern.recordInnerCaptureAccess();
+      }
+    }
+  }
+
+  private static Pattern withSmallDfaCacheBudget(Pattern pattern, int maxStates) {
+    EnginePathOptions options = pattern.enginePathOptions();
+    if (!options.dfa() || !pattern.forwardDfaSupported()) {
+      return pattern;
+    }
+    Pattern.ThreadCache cache = pattern.getOrCreateThreadCache();
+    Prog flatDfaProg = pattern.flatDfaProg();
+    Dfa.Setup forwardSetup = pattern.forwardDfaSetup();
+    boolean accel = options.startAcceleration() && pattern.findPlan().dfaStartAcceleration();
+    Utf8StartAccelerator utf8Accel = accel ? pattern.utf8StartAccelerator() : null;
+    StringStartAccelerator stringAccel = accel ? pattern.stringStartAccelerator() : null;
+    InnerLiteralSearch ils = innerLiteralSearch(pattern);
+    cache.forwardExistenceDfa =
+        new Dfa(flatDfaProg, maxStates, forwardSetup, false, utf8Accel, stringAccel, ils, true);
+    cache.forwardFirstMatchDfa =
+        new Dfa(flatDfaProg, maxStates, forwardSetup, false, utf8Accel, stringAccel, ils);
+    cache.forwardLongestMatchDfa =
+        new Dfa(flatDfaProg, maxStates, forwardSetup, true, utf8Accel, stringAccel);
+    if (options.reverseDfa()) {
+      Prog reverseProg = pattern.flatReverseDfaProg();
+      if (reverseProg != null) {
+        cache.reverseDfa = new Dfa(reverseProg, maxStates, pattern.reverseDfaSetup(), true);
+      }
+    }
+    return pattern;
+  }
+
+  private static InnerLiteralSearch innerLiteralSearch(Pattern pattern) {
+    try {
+      return (InnerLiteralSearch) INNER_LITERAL_SEARCH_FIELD.get(pattern);
+    } catch (IllegalAccessException e) {
+      throw new AssertionError(e);
+    }
+  }
+
+  private static boolean isDeferredFind(Matcher matcher) {
+    try {
+      return DEFERRED_FIND_FIELD.getBoolean(matcher);
+    } catch (IllegalAccessException e) {
+      throw new AssertionError(e);
+    }
+  }
+
+  private static Object firstCachedDfaState(Dfa dfa) {
+    try {
+      Object[] states = (Object[]) DFA_STATES_BY_ID_FIELD.get(dfa);
+      return states.length > 1 ? states[1] : null;
+    } catch (IllegalAccessException e) {
+      throw new AssertionError(e);
+    }
+  }
+
+  private static Field declaredField(Class<?> owner, String name) {
+    try {
+      Field field = owner.getDeclaredField(name);
+      field.setAccessible(true);
+      return field;
+    } catch (NoSuchFieldException e) {
+      throw new ExceptionInInitializerError(e);
+    }
   }
 
   private static void assertUnguardedDfaFindEquivalent(String regex, String input) {
@@ -474,12 +666,20 @@ class EnginePathEquivalenceTest {
   void nestedNullableLoopsDfaEquivalence() {
     EnginePathOptions forcedDfa =
         EnginePathOptions.builder().onePass(false).bitState(false).build();
+    EnginePathOptions eagerCaptures =
+        EnginePathOptions.builder().lazyCaptureExtraction(false).build();
 
     // Case A: Alternation matching bug from dfa_nullable_loop_analysis.md
     assertEquivalent("(?:a?\\b?)*X|(?:a?b)*c", "bc", forcedDfa);
 
     // Case B: Greedy optional-matching bug from dfa_nullable_loop_analysis.md
     assertEquivalent("(?:a?\\b?)*X", "aaX", forcedDfa);
+
+    // Capturing nullable loops exercise deferredFind and lazyFallbackCaptures when cold.
+    assertEquivalent("(a?\\b?)*X", "aaX zz aX", forcedDfa);
+    assertEquivalent("(a?\\b?)*X", "aaX zz aX", eagerCaptures);
+    assertEquivalent("((?:a?)*b)", "aab xx ab", forcedDfa);
+    assertEquivalent("(?:(a?)|b)*c", "abac xx bc", forcedDfa);
   }
 
   @Test
@@ -591,6 +791,17 @@ class EnginePathEquivalenceTest {
           case LOOKING_AT -> matcher.lookingAt();
         };
     return snapshot(matcher, matched);
+  }
+
+  private static List<MatchTrace> groupZeroFindTrace(Matcher matcher) {
+    List<MatchTrace> traces = new ArrayList<>();
+    while (matcher.find()) {
+      traces.add(
+          new MatchTrace(
+              true, List.of(new GroupTrace(matcher.group(), matcher.start(), matcher.end()))));
+    }
+    traces.add(new MatchTrace(false, List.of()));
+    return traces;
   }
 
   private static List<MatchTrace> findTrace(Matcher matcher) {
