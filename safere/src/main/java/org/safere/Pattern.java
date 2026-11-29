@@ -187,9 +187,9 @@ public final class Pattern implements Serializable {
   private transient volatile boolean innerCapturesObserved;
 
   /**
-   * DFA equivalence-class setup for the forward program, shared across all Matcher instances. Built
-   * during construction unless the default {@code find()} runner is a literal runner; then built on
-   * first request.
+   * DFA equivalence-class setup for the forward DFA program ({@link #flatDfaProg()}), shared across
+   * all Matcher instances. Built during construction unless the default {@code find()} runner is a
+   * literal runner; then built on first request.
    */
   private transient volatile Dfa.Setup forwardDfaSetup;
 
@@ -199,6 +199,13 @@ public final class Pattern implements Serializable {
    * inputs, need it.
    */
   private transient volatile Prog flatReverseDfaProg;
+
+  /**
+   * Whether reverse DFA compilation has been attempted, including failed compilations. Written last
+   * inside {@link #flatReverseDfaProg()} so a {@code true} read publishes {@link
+   * #flatReverseDfaProg}, {@link #reverseDfaSetup}, and {@link #contextFreeReverseLanguage}.
+   */
+  private transient volatile boolean reverseDfaPrepared;
 
   /**
    * Set before publishing the volatile reverse DFA program. Readers that have not acquired the
@@ -1783,9 +1790,8 @@ public final class Pattern implements Serializable {
   static final int MAX_DFA_STATES = 10_000;
 
   /**
-   * Returns the thread-local cached forward DFA, creating it on first access. The DFA state cache
-   * persists across Matcher instances, so repeated {@code pattern.matcher(t).find()} calls benefit
-   * from warm DFA transitions.
+   * Returns the flattened copy of {@link #prog}, building it lazily on first access when DFA
+   * execution is enabled. Returns {@code null} when DFA execution is disabled.
    */
   Prog flatProg() {
     Prog p = flatProg;
@@ -1814,10 +1820,16 @@ public final class Pattern implements Serializable {
     return prepared != null ? prepared : source;
   }
 
+  /**
+   * Returns the flattened program executed by forward DFAs and {@link StartRegisterSearch},
+   * building it lazily when the pattern has no loop registers. Returns {@code null} when DFA
+   * execution is disabled.
+   */
   Prog flatDfaProg() {
     Prog p = flatDfaProg;
     if (p == null && enginePathOptions.dfa()) {
       // Only reached without loop registers, where the DFA program is the flattened program.
+      // Unsynchronized publication is benign because flatProg() returns one shared instance.
       p = flatProg();
       flatDfaProg = p;
     }
@@ -2243,11 +2255,14 @@ public final class Pattern implements Serializable {
 
   Prog flatReverseDfaProg() {
     Prog frp = flatReverseDfaProg;
-    if (frp == null) {
-      // Build once, so that reverseDfaSetup always describes the published flatReverseDfaProg.
+    if (frp != null) {
+      return frp;
+    }
+    if (!reverseDfaPrepared) {
+      // Build once, so that reverseDfaSetup always describes the published flatReverseDfaProg
+      // and a failed reverse compile is not retried on every call.
       synchronized (this) {
-        frp = flatReverseDfaProg;
-        if (frp == null) {
+        if (!reverseDfaPrepared) {
           Compiler.Prepared prepared = Compiler.prepare(ast);
           Prog graph = Compiler.compile(prepared, true);
           if (graph != null) {
@@ -2264,10 +2279,11 @@ public final class Pattern implements Serializable {
                 hasContextFreeLanguage(prog) && hasContextFreeLanguage(frp);
             flatReverseDfaProg = frp;
           }
+          reverseDfaPrepared = true;
         }
       }
     }
-    return frp;
+    return flatReverseDfaProg;
   }
 
   Dfa.Setup forwardDfaSetup() {
@@ -2276,8 +2292,8 @@ public final class Pattern implements Serializable {
       synchronized (this) {
         setup = forwardDfaSetup;
         if (setup == null) {
-          Prog flat = flatProg();
-          setup = Dfa.buildSetup(flat != null ? flat : prog);
+          Prog dfaProg = flatDfaProg();
+          setup = Dfa.buildSetup(dfaProg != null ? dfaProg : prog);
           forwardDfaSetup = setup;
         }
       }

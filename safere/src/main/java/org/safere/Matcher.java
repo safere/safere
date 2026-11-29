@@ -1029,18 +1029,6 @@ public final class Matcher implements MatchResult {
     return applyGroupZeroMatchResult(start, end);
   }
 
-  /**
-   * Checks if the remaining input from {@code offset} is a prefix of the literal pattern but
-   * shorter than it, meaning more input could potentially result in a match.
-   */
-  private boolean isPartialLiteralMatch(String literal, int offset) {
-    int remainingLen = text.length() - offset;
-    if (remainingLen >= literal.length()) {
-      return false;
-    }
-    return literalRegionMatches(literal, offset, remainingLen);
-  }
-
   private boolean literalRegionMatches(String literal, int offset, int length) {
     if (parentPattern.literalFoldCase() || parentPattern.prefixFoldCase()) {
       return Ascii.regionMatchesIgnoreCase(text, offset, literal, length);
@@ -3008,10 +2996,7 @@ public final class Matcher implements MatchResult {
     // eligible searches; a successful window or a reset/pattern/region change clears the delay.
     int maxBitStateLen = BitState.maxTextSize(prog);
     boolean canUseBitState =
-        enginePathOptions().bitState()
-            && !fullTextRegionContext
-            && !(prog.hasGraphemeSemantics() && !anchored)
-            && !prog.hasGraphemeSemantics();
+        enginePathOptions().bitState() && !fullTextRegionContext && !prog.hasGraphemeSemantics();
     int searchRange = endPos - startPos;
     boolean windowEligible =
         canUseBitState
@@ -5925,7 +5910,6 @@ public final class Matcher implements MatchResult {
           matcher.applyFullMatchResult(
               new int[] {0, fullMatch ? matcher.text.length() : matchLengthChars});
         } else {
-          if (matcher.isPartialLiteralMatch(literal, 0)) {}
           matcher.applyFailedMatchResult();
         }
         return matcher.hasMatch;

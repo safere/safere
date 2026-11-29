@@ -52,18 +52,12 @@ sealed interface Utf8StartAccelerator {
         }
         if (VectorScanProviders.vectorProviderAvailable()) {
           MultiLiteralInfo info = MultiLiteralInfo.create(ml.literals());
+          TeddyModel teddy = TeddyModel.compileForSelectedProvider(ml.literals());
           if (info != null) {
-            TeddyModel teddy =
-                VectorScanProviders.vectorProviderAvailable()
-                    ? TeddyModel.compileForSelectedProvider(ml.literals())
-                    : null;
             yield new MultiLiteral(info, teddy);
           }
-        }
-        if (VectorScanProviders.vectorProviderAvailable()) {
-          TeddyModel model = TeddyModel.compileForSelectedProvider(ml.literals());
-          if (model != null) {
-            yield new Teddy(model);
+          if (teddy != null) {
+            yield new Teddy(teddy);
           }
         }
         if (ml.fallbackClass() != null && ml.fallbackClass().isSelective()) {

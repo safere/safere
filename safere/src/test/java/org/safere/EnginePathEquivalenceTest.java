@@ -60,6 +60,27 @@ class EnginePathEquivalenceTest {
   }
 
   @Test
+  @DisplayName("start-register contract reflects deferred capture support")
+  void startRegisterContractReflectsDeferredCaptures() {
+    EnginePathContract contract =
+        EnginePathContract.all().stream()
+            .filter(entry -> entry.path() == EnginePath.START_REGISTER)
+            .findFirst()
+            .orElseThrow();
+    assertThat(contract.authorities())
+        .containsExactlyInAnyOrder(
+            ResultAuthority.NO_MATCH,
+            ResultAuthority.GROUP_ZERO,
+            ResultAuthority.DEFERRED_CAPTURES);
+    assertThat(contract.guards())
+        .containsExactlyInAnyOrder(
+            SemanticGuard.GROUP_ZERO_EQUIVALENT,
+            SemanticGuard.BOUNDED_STATE,
+            SemanticGuard.CAPTURE_DEFERABLE)
+        .doesNotContain(SemanticGuard.NO_USER_CAPTURES);
+  }
+
+  @Test
   @DisplayName("engine path options disable only their declared path")
   void enginePathOptionsDisableDeclaredPath() {
     EnginePathOptions allEnabled = EnginePathOptions.allEnabled();
