@@ -125,6 +125,7 @@ Accepted implementations illustrate the boundaries:
 | [#982: reverse DFA](https://github.com/safere/safere/pull/982#pullrequestreview-5497761816) | Conditional reverse preparation can be lazy; measure first searches that need it and those that do not. |
 | [#987: literal runners](https://github.com/safere/safere/pull/987#pullrequestreview-5481319501) | Defer forward preparation bypassed by the literal search runner while preserving other operations and concurrency. |
 | [#1011: ShiftDfa](https://github.com/safere/safere/pull/1011#pullrequestreview-5677115296) | Whole-input-only preparation can be lazy; preserve other APIs' fallbacks and check compile-plus-first-`matches()` and repeated `matches()`. |
+| Reverse-inner search | Compile the reversed prefix program eagerly to enforce `MAX_PREFIX_PROGRAM_SIZE`, and defer `Dfa.Setup` and per-thread DFA lookup until the first DFA-mode literal hit needs them. Scope v1 to patterns whose start plan has no inner-literal accelerator (`None` and `CharClass`), leaving `LeadingExpansion` and `FixedOffset` on their existing paths, and isolate execution in `Matcher.ReverseInnerPreparedRunner` so `Matcher.doFindCore` stays unchanged. |
 
 The [ShiftDfa follow-up](https://github.com/safere/safere/pull/1011#issuecomment-6439548353) removed
 measured steady-state overhead by replacing the lazy runner after resolution, including failed
@@ -142,6 +143,7 @@ choices in the code, not API guarantees.
 |---|---|
 | Literal, character-class, and keyword paths | Execute recognized pattern shapes directly |
 | Prefix/start acceleration | Skip positions that cannot start a match |
+| Reverse-inner search | Scan for a required inner literal, locate the prefix start backward, and confirm with the forward DFA |
 | OnePass | Match an unambiguous program with captures in one pass |
 | Forward DFA | Reject impossible matches and, when eligible, establish bounds |
 | Reverse DFA | Narrow candidate starts or reject end-constrained searches |
@@ -176,6 +178,23 @@ ahead of DFA rejection. The history still enables capture collection during an
 already-required exact fallback; anchored operations retain their capture preference.
 If an optimization cannot establish the required semantics, dispatch uses an
 eligible exact path. See [engine invariants](INVARIANTS.md#engines-agree-on-public-observations).
+
+For unanchored `String` `find()` calls without an active region or diagnostics,
+patterns with an exact required inner literal that satisfies the leftmost-first
+witness condition (see [semantic invariants](INVARIANTS.md#engines-agree-on-public-observations))
+and no inner-literal start plan (`None` or `CharClass`) can use
+`ReverseInnerSearch` behind `Matcher.ReverseInnerPreparedRunner`. The wrapper
+wraps only the default prepared match runner, preserving lazy `ShiftDfa`
+resolution for `matches()` and leaving `Matcher.doFindCore` untouched. From each
+literal hit, it finds the leftmost prefix start either by walking backward over
+a single repeated class or literal (`Mode.WALK`) or by running a bounded per-thread
+reverse prefix DFA (`Mode.DFA`), then confirms with the anchored forward DFA.
+When a search from index 0 hits within `START_MATCH_WINDOW` units, it tries an
+anchored match at 0 first and reuses a failed scan if the hit's prefix starts at 0.
+Remaining composite reject filters not covered by the literal scan run at the
+first hit. On any watermark, DFA-budget, ambiguity, or `AdaptiveBackoff`
+hand-over, `ReverseInnerPreparedRunner` continues the fallback runner on the same
+matcher from the first unrefuted position and restores `searchFrom`.
 
 Use [diagnostics](DIAGNOSTICS.md) to observe actual execution. Static pattern
 capabilities alone do not predict which path an operation will take.
@@ -238,7 +257,7 @@ Library sources are under [org/safere](../safere/src/main/java/org/safere/).
 |---|---|
 | Public API | `Pattern`, `Matcher`, `PatternSet`, `Utf8Input`, `Utf8Matcher`, `Utf8Sink` |
 | Compilation | `Parser`, `Regexp`, `Simplifier`, `Compiler`, `Prog`, `Inst` |
-| Execution | `Dfa`, `OnePass`, `BitState`, `Nfa` |
+| Execution | `Dfa`, `OnePass`, `BitState`, `Nfa`, `ReverseInnerSearch` |
 | Representation and boundaries | `InputScanner`, `EngineContext`, `GraphemeSupport` |
 | Character semantics | `CharClass`, `UnicodeTables`, `UnicodeProperties`, `UnicodeCaseFolding` |
 | Engine equivalence | `EnginePathContract`, `EnginePathOptions` |

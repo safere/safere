@@ -40,6 +40,29 @@ tails retain the original filter. Several consecutive fresh leading scans with
 short skips disable the filter for the rest of the call. Reusing the cached
 candidate does not count as a scan. The filter supplies only a lower bound.
 
+A reverse-inner literal search (`ReverseInnerSearch`) keeps both single-call and
+repeated `find()` work linear through four guards:
+
+- **Forward watermark:** after a failed forward confirmation scan stops at `stop`,
+  any later literal hit strictly before `stop` hands over to the ordinary path
+  instead of rescanning `[start, stop)`.
+- **Reverse watermark:** after a refuted hit at `lastHit`, a later hit's backward
+  prefix scan hands over if it would step left of `lastHit`. In DFA mode, the
+  reverse prefix scan allows one extra unit of slack so a prefix boundary assertion
+  can observe the unit at `lastHit` and terminate on the literal's witness.
+- **Pause bound (`Matcher.reverseInnerResume`):** after any hand-over — including
+  one triggered by a start-of-input confirmation bailout or an ambiguous prefix
+  start — the search records the furthest position it read (`maxTouched`, folding
+  in any start-of-input confirmation stop) and does not run again until a later
+  `find()` starts at or past that position. After a successful match whose forward
+  confirmation scan read more than `OVERSHOOT_SLACK` units past the match end, the
+  search pauses until that scan's stop position.
+- **Adaptive backoff hand-over:** `AdaptiveBackoff` (`AcceleratorPolicy.REVERSE_INNER`)
+  quarantines dense or mostly refuted literal hits back to the ordinary path.
+  Selection only decides whether reverse-inner runs; it cannot change match results.
+  Dense single-unit pivots start with a reduced initial strike budget (`InitialState.NEUTRAL`)
+  so three consecutive refuted hits hand over on a fresh matcher.
+
 ## Captures survive compilation
 
 Two patterns recognizing the same language can have different captures.
@@ -124,6 +147,38 @@ frontier and no assertion or progress state depends on the skipped context.
 Derived language-proof flags must be excluded from semantic state-cache keys and
 regenerated with states after a cache reset. Skipped input must not count as
 scanned progress toward a DFA cache-reset budget.
+
+A reverse-inner literal search (`ReverseInnerSearch`) is sound for leftmost-first
+semantics only when its top-level decomposition `P · L · S` satisfies the
+leftmost-first witness condition (`ReverseInnerSearch.Rejection.C1`): `L` is an
+exact non-surrogate literal (no case-fold expansion beyond each rune itself, and
+no surrogate runes in the AST), and some code point `w` of `L` cannot be matched
+by any consuming leaf of `P`. This is the condition `rust-lang/regex` uses in
+`has_no_earlier_match` (PR #1364), checked exactly on code points.
+
+*Proof sketch.* Let `k` be the smallest offset in `L` where `w` occurs. For any
+two occurrences of `L` at `h < p`, we must have `p > h + k`: otherwise
+`0 <= (h + k) - p < k` would force `L[(h + k) - p] = text[h + k] = w`,
+contradicting minimality of `k`. Now let `h` be the first occurrence of `L` at or
+after `from`, and consider any match `[s, e)` of `P · L · S` with `s >= from`
+whose `P` part spans `[s, p)` and whose `L` part starts at `p >= h`. If `p > h`,
+then `p > h + k`; since `P` cannot consume `text[h + k] = w`, the match must start
+at `s > h + k >= h`. Every match using `p = h` starts at `s <= h`, strictly left
+of every match using a later occurrence. Because `P` and `L · S` are concatenated
+without backreferences and prefix assertions depend only on input text, the
+leftmost start `s_min >= from` of `P` ending at `h` matches the whole pattern if
+and only if `L · S` matches from `h`. Thus a confirmed match from `s_min` is the
+exact leftmost-first match, and a refuted hit (no prefix start, or failed forward
+confirmation from `s_min`) proves no match starts in `[from, h]`. When handing
+over after a refuted hit at `h`, the ordinary path resumes at `h + firstUnits`
+(the UTF-16 width of `L`'s first code point), so an astral literal never resumes
+at an interior low surrogate.
+
+Without this condition, reverse-inner can return a non-leftmost match. For
+example, `(?:xaab|a)ab` on `"xaabab"` finds the first occurrence of `"ab"` at
+index 2, walks backward to index 1 via `a`, and returns `"aab"` (`[1, 4)`),
+missing the true leftmost match `"xaabab"` (`[0, 6)`), whose prefix `xaab`
+contains the earlier `"ab"` hit.
 
 Disabling an optimization must preserve the observable API trace: booleans,
 bounds, captures, snapshots, replacement output, and later searches.

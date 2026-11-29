@@ -14,6 +14,7 @@ import java.lang.invoke.MutableCallSite;
 import java.lang.ref.SoftReference;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Deque;
 import java.util.EnumSet;
@@ -150,6 +151,14 @@ public final class Pattern implements Serializable {
   private final transient EnginePathOptions enginePathOptions;
   private final transient LiteralAlternation literalAlternation;
   private final transient InnerLiteralSearch innerLiteralSearch;
+
+  /**
+   * Reverse-inner literal search plan, or null. Built after the find plan, from the same simplified
+   * AST the start plan comes from. It leaves the start plan and the find plan unchanged; when set,
+   * the default prepared runner is wrapped in a {@link Matcher.ReverseInnerPreparedRunner}.
+   */
+  private final transient ReverseInnerSearch reverseInnerSearch;
+
   // Not final: a lazy ShiftDfa runner replaces itself once its analysis resolves. Volatile because
   // that replacement happens on whichever thread first calls matches(). Every runner has only final
   // fields, so a racy read was already safe, but volatile makes the publication explicit.
@@ -238,6 +247,7 @@ public final class Pattern implements Serializable {
     Dfa forwardExistenceDfa;
     Dfa forwardLongestMatchDfa;
     Dfa reverseDfa;
+    Dfa reverseInnerDfa;
     StartRegisterSearch startRegister;
     boolean startRegisterLookedUp;
   }
@@ -318,7 +328,8 @@ public final class Pattern implements Serializable {
       boolean startsWithGraphemeClusterBoundary,
       boolean hasInternalGraphemeClusterBoundary,
       MultiAnchorDescriptor multiAnchor,
-      EnginePathOptions enginePathOptions) {
+      EnginePathOptions enginePathOptions,
+      int reverseInnerMinInputUnits) {
     this.patternId = nextPatternId();
     this.pattern = pattern;
     this.flags = flags;
@@ -445,6 +456,23 @@ public final class Pattern implements Serializable {
                 && !prog.anchorStart()
                 && stringStartAccelerator != null
                 && utf8StartAccelerator != null);
+    this.reverseInnerSearch =
+        ReverseInnerSearch.compile(
+            prepared.simplifiedSource(),
+            this.multiAnchor.startPlan(),
+            reverseInnerPatternRejection(),
+            reverseInnerMinInputUnits);
+    if (reverseInnerSearch != null) {
+      // Only the default runner gets the search: regions keep the ordinary path.
+      RejectPrefilter reject = findPlan.reject(false);
+      this.defaultPreparedMatchRunner =
+          new Matcher.ReverseInnerPreparedRunner(
+              reverseInnerSearch,
+              defaultPreparedMatchRunner,
+              reverseInnerReject(reverseInnerSearch, reject),
+              reverseInnerTailReject(reverseInnerSearch, reject),
+              prog.numCaptures());
+    }
 
     SafeReMatchDiagnostics listener = diagnostics();
     if (SafeReMatchDiagnostics.isEnabled(listener)) {
@@ -548,6 +576,19 @@ public final class Pattern implements Serializable {
   }
 
   static Pattern compile(String regex, int flags, EnginePathOptions enginePathOptions) {
+    return compile(regex, flags, enginePathOptions, ReverseInnerSearch.RI_MIN_INPUT);
+  }
+
+  /**
+   * Compiles with a different minimum remaining input, in UTF-16 units, for the reverse-inner
+   * search (see {@link ReverseInnerSearch#minInputUnits()}), for tests and benchmarks.
+   */
+  static Pattern compileWithReverseInnerMinInput(String regex, int flags, int minInputUnits) {
+    return compile(regex, flags, EnginePathOptions.allEnabled(), minInputUnits);
+  }
+
+  private static Pattern compile(
+      String regex, int flags, EnginePathOptions enginePathOptions, int reverseInnerMinInputUnits) {
     validateFlags(flags);
     Objects.requireNonNull(enginePathOptions, "enginePathOptions");
     int effectiveFlags = effectiveFlags(flags);
@@ -588,7 +629,8 @@ public final class Pattern implements Serializable {
         startsWithGcb,
         hasInternalGcb,
         multiAnchor,
-        enginePathOptions);
+        enginePathOptions,
+        reverseInnerMinInputUnits);
   }
 
   /**
@@ -1602,8 +1644,13 @@ public final class Pattern implements Serializable {
    */
   void replacePreparedMatchRunner(
       Matcher.PreparedMatchRunner lazy, Matcher.PreparedMatchRunner resolved) {
-    if (defaultPreparedMatchRunner == lazy) {
+    Matcher.PreparedMatchRunner current = defaultPreparedMatchRunner;
+    if (current == lazy) {
       defaultPreparedMatchRunner = resolved;
+    } else if (current instanceof Matcher.ReverseInnerPreparedRunner reverseInner
+        && reverseInner.fallback() == lazy) {
+      // Keep the reverse-inner wrapper, but let matches() reach the resolved runner directly.
+      defaultPreparedMatchRunner = reverseInner.withFallback(resolved);
     }
   }
 
@@ -2186,6 +2233,109 @@ public final class Pattern implements Serializable {
   /** Returns AST metadata for start-position acceleration. */
   MultiAnchorDescriptor.StartPlan startPlan() {
     return multiAnchor.startPlan();
+  }
+
+  /** Returns the reverse-inner literal search plan, or {@code null}. */
+  ReverseInnerSearch reverseInnerSearch() {
+    return reverseInnerSearch;
+  }
+
+  /**
+   * Returns this thread's reverse prefix DFA for the reverse-inner search, creating it on first
+   * access; null in WALK mode or without a plan.
+   */
+  Dfa reverseInnerDfa(ThreadCache cache) {
+    Dfa dfa = cache.reverseInnerDfa;
+    if (dfa == null && reverseInnerSearch != null && reverseInnerSearch.usesPrefixDfa()) {
+      dfa =
+          new Dfa(
+              reverseInnerSearch.reversePrefixProg(),
+              MAX_DFA_STATES,
+              reverseInnerSearch.reversePrefixSetup(),
+              true);
+      cache.reverseInnerDfa = dfa;
+    }
+    return dfa;
+  }
+
+  /** Returns the current thread's reverse prefix DFA without creating it, for tests. */
+  Dfa cachedReverseInnerDfa() {
+    ThreadCache cache = existingThreadCache();
+    return cache != null ? cache.reverseInnerDfa : null;
+  }
+
+  /**
+   * Returns the reject prefilter a reverse-inner search runs before scanning, or null.
+   *
+   * <p>A search that finds no literal hit has to be no slower than the ordinary path's reject. When
+   * the reject starts with a scan for the same literal, the search's own literal scan uses the same
+   * kernel ({@link StringLiteralSearch#indexOf} or a single-character scan), so it needs no reject.
+   * A multi-unit literal that the reject doesn't scan for could be slower to scan for than what the
+   * reject scans, for example a required character class, so the search runs the reject first.
+   */
+  private static RejectPrefilter reverseInnerReject(
+      ReverseInnerSearch search, RejectPrefilter reject) {
+    if (reject == null || search.literalUnits() == 1) {
+      return null;
+    }
+    RejectPrefilter first =
+        reject instanceof RejectPrefilter.Composite composite ? composite.filters()[0] : reject;
+    return first instanceof RejectPrefilter.Literal literal
+            && literal.literal().equals(search.literal())
+        ? null
+        : reject;
+  }
+
+  /**
+   * Returns the filters of a composite reject prefilter that the search's literal scan doesn't
+   * cover, or null.
+   *
+   * <p>When the reject isn't run first (see {@link #reverseInnerReject}), the literal scan stands
+   * in for it. A composite reject can also require, say, a character class that the literal doesn't
+   * contain, and reject an input where the literal occurs but the class doesn't, which the ordinary
+   * path does in two scans while the search would process every literal hit until its selection
+   * policy hands over. The search runs these filters at its first hit (see {@link
+   * ReverseInnerSearch#find}). Filters that any occurrence of the literal satisfies are left out.
+   */
+  private static RejectPrefilter reverseInnerTailReject(
+      ReverseInnerSearch search, RejectPrefilter reject) {
+    if (!(reject instanceof RejectPrefilter.Composite composite)
+        || reverseInnerReject(search, reject) != null) {
+      return null;
+    }
+    List<RejectPrefilter> tail = new ArrayList<>();
+    for (RejectPrefilter filter : composite.filters()) {
+      if ((filter instanceof RejectPrefilter.Literal || filter instanceof RejectPrefilter.CharClass)
+          && filter.canReject(search.literal(), null, 0, EnginePathOptions.allEnabled())) {
+        tail.add(filter);
+      }
+    }
+    return switch (tail.size()) {
+      case 0 -> null;
+      case 1 -> tail.get(0);
+      default -> new RejectPrefilter.Composite(tail.toArray(new RejectPrefilter[0]));
+    };
+  }
+
+  /** Returns the first pattern-level reverse-inner gate that fails, or {@code null}. */
+  private ReverseInnerSearch.Rejection reverseInnerPatternRejection() {
+    if (!enginePathOptions.dfa()
+        || !enginePathOptions.reverseDfa()
+        || !enginePathOptions.startAcceleration()
+        || !enginePathOptions.literalFastPaths()) {
+      return ReverseInnerSearch.Rejection.ENGINE_OPTIONS;
+    }
+    // The forward and reverse DFA bounds must be authoritative for group zero, as for the sandwich.
+    if (!forwardDfaSupported || !dfaGroupZeroReliable() || !canUseReverseDfa()) {
+      return ReverseInnerSearch.Rejection.DFA_TRUST;
+    }
+    return null;
+  }
+
+  /** Re-runs the reverse-inner analysis with every gate's outcome, for tests. */
+  ReverseInnerSearch.Analysis reverseInnerAnalysis() {
+    return ReverseInnerSearch.analyze(
+        Compiler.prepare(ast).simplifiedSource(), startPlan(), reverseInnerPatternRejection());
   }
 
   /** Returns whole-input rejection prefilter, or {@code null}. */

@@ -1330,6 +1330,14 @@ final class Dfa {
   }
 
   /**
+   * Returns the input position at which the most recent search stopped: how far right a forward
+   * search read, or how far left a reverse search read.
+   */
+  int lastSearchStop() {
+    return progressAnchor;
+  }
+
+  /**
    * Re-creates {@code s} in a freshly reset cache. The result is a distinct object with a different
    * id, so callers must adopt it in place of {@code s}.
    */

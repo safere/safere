@@ -612,7 +612,9 @@ class StartRegisterSearchTest {
   private static void assertAgrees(String regex, int flags, String input, Tally tally) {
     Pattern pattern;
     try {
-      pattern = Pattern.compile(regex, flags);
+      // Pin the ordinary path, so String find() runs the start-register search on long inputs too
+      // when the pattern has a reverse-inner plan.
+      pattern = Pattern.compileWithReverseInnerMinInput(regex, flags, Integer.MAX_VALUE);
     } catch (PatternSyntaxException e) {
       return;
     }

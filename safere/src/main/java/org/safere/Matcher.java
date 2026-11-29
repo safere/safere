@@ -543,6 +543,16 @@ public final class Matcher implements MatchResult {
   private int literalSetResume;
   private int literalSetWindow = LITERAL_SET_INITIAL_WINDOW;
 
+  /**
+   * Reverse-inner search state carried across one sequence of {@code find()} calls (see {@link
+   * ReverseInnerSearch#find}): the position before which the search doesn't run, and its selection
+   * state XORed with the pattern's initial state, so that zero stands for a fresh matcher. Cleared
+   * where {@link #startBackoff} is. Like that state, these only decide whether the search runs.
+   */
+  int reverseInnerResume;
+
+  long reverseInnerSelection;
+
   private InputScanner graphemeContextInput;
   private int graphemeContextStart;
   private int graphemeContextEnd;
@@ -674,6 +684,8 @@ public final class Matcher implements MatchResult {
     startBackoff = AdaptiveBackoff.NEUTRAL;
     literalDenseHint = false;
     resetLiteralSetFallback();
+    reverseInnerResume = 0;
+    reverseInnerSelection = 0;
   }
 
   private void resetSearchStateForRegionStart() {
@@ -684,6 +696,8 @@ public final class Matcher implements MatchResult {
     startBackoff = AdaptiveBackoff.NEUTRAL;
     literalDenseHint = false;
     resetLiteralSetFallback();
+    reverseInnerResume = 0;
+    reverseInnerSelection = 0;
   }
 
   private void rememberPreviousMatchEnd() {
@@ -743,6 +757,8 @@ public final class Matcher implements MatchResult {
     startBackoff = AdaptiveBackoff.NEUTRAL;
     literalDenseHint = false;
     resetLiteralSetFallback();
+    reverseInnerResume = 0;
+    reverseInnerSelection = 0;
     if (bitStateBorrowed && cachedBitState != null) {
       bitStateBorrowed = false;
       cachedBitState = null;
@@ -907,6 +923,25 @@ public final class Matcher implements MatchResult {
     }
     applyDeferredMatchResult((int) (result >>> 32), (int) result, prog.numCaptures(), true, false);
     return REGISTER_MATCH;
+  }
+
+  /**
+   * Returns this thread's reverse prefix DFA for the pattern's reverse-inner search. It comes from
+   * {@link #threadCache()} on every call, so a matcher handed to another thread uses that thread's
+   * DFA.
+   */
+  Dfa reverseInnerDfa() {
+    return parentPattern.reverseInnerDfa(threadCache());
+  }
+
+  /** Returns whether {@code reject} rejects the current String input from {@code from}. */
+  boolean rejectsFrom(RejectPrefilter reject, int from) {
+    return reject.canReject(text, activeScanner(), from, enginePathOptions());
+  }
+
+  /** Returns the forward first-match DFA for the pattern's reverse-inner search. */
+  Dfa reverseInnerForwardDfa() {
+    return dfa(false);
   }
 
   /** Returns the Pattern's thread-local cached reverse DFA (or null), caching it for reuse. */
@@ -2138,6 +2173,12 @@ public final class Matcher implements MatchResult {
    * Core find logic. Independent region views retain their scanner for deferred capture extraction
    * so assertions are replayed against the same bounded input.
    */
+  @MaxBytecodeSize(
+      value = 1301,
+      reason =
+          "The shared find() core for every pattern. Small changes here moved unrelated find()"
+              + " benchmarks (dfaLongFind, wordProse); new strategies go in prepared runners."
+              + " A/B the find() benchmarks before changing its size.")
   private boolean doFindCore(boolean regionActive) {
     InputScanner scanner = activeScanner();
     boolean independentRegion = regionActive && scanner instanceof StringRegionInputScanner;
@@ -5751,6 +5792,7 @@ public final class Matcher implements MatchResult {
           LazyShiftDfaPreparedRunner,
           ShiftDfaPreparedRunner,
           OnePassAnchoredPreparedRunner,
+          ReverseInnerPreparedRunner,
           FallbackPreparedRunner {
     boolean find(Matcher matcher, boolean regionActive);
 
@@ -6341,6 +6383,110 @@ public final class Matcher implements MatchResult {
         return matcher.applyFullMatchResult(result);
       }
       return matcher.lookingAtCore();
+    }
+  }
+
+  /**
+   * Runs a pattern's {@link ReverseInnerSearch} for String {@code find()} without a region, and
+   * {@code fallback} for everything else: regions, UTF-8 input, diagnostics, short remaining input,
+   * and searches the reverse-inner state pauses or quarantines. When the search hands over, {@code
+   * fallback} continues on the same matcher from the hand-over position; no match starts before it,
+   * so the fallback's result is the result of the whole search.
+   */
+  static final class ReverseInnerPreparedRunner implements PreparedMatchRunner {
+    private final ReverseInnerSearch search;
+    private final PreparedMatchRunner fallback;
+    private final RejectPrefilter reject;
+    private final RejectPrefilter tailReject;
+    private final int numCaptures;
+
+    /**
+     * @param reject a reject prefilter to run before each search, or null; see {@code
+     *     Pattern.reverseInnerReject}
+     * @param tailReject a reject prefilter the search runs from the search start at its first hit,
+     *     or null; see {@code Pattern.reverseInnerTailReject}
+     */
+    ReverseInnerPreparedRunner(
+        ReverseInnerSearch search,
+        PreparedMatchRunner fallback,
+        RejectPrefilter reject,
+        RejectPrefilter tailReject,
+        int numCaptures) {
+      this.search = search;
+      this.fallback = fallback;
+      this.reject = reject;
+      this.tailReject = tailReject;
+      this.numCaptures = numCaptures;
+    }
+
+    PreparedMatchRunner fallback() {
+      return fallback;
+    }
+
+    ReverseInnerPreparedRunner withFallback(PreparedMatchRunner fallback) {
+      return new ReverseInnerPreparedRunner(search, fallback, reject, tailReject, numCaptures);
+    }
+
+    @Override
+    @MaxBytecodeSize(
+        value = 120,
+        reason =
+            "Every String find() of a pattern with a reverse-inner plan dispatches here, including"
+                + " the ones that keep the ordinary path. Keep the search in search() and"
+                + " ReverseInnerSearch.find. A/B single find() at 128 B and 1 KiB before raising"
+                + " this.")
+    public boolean find(Matcher matcher, boolean regionActive) {
+      String text = matcher.text;
+      int from = matcher.searchFrom;
+      if (regionActive
+          || text == null
+          || matcher.diagnosticOperation != null
+          || text.length() - from < search.minInputUnits()
+          || from < matcher.reverseInnerResume
+          || !search.selected(matcher.reverseInnerSelection, from)) {
+        return fallback.find(matcher, regionActive);
+      }
+      return search(matcher, text, from);
+    }
+
+    @MaxBytecodeSize(
+        value = 200,
+        reason =
+            "Runs once per find() that the reverse-inner search answers or hands over. Keep the"
+                + " search loop in ReverseInnerSearch.find.")
+    private boolean search(Matcher matcher, String text, int from) {
+      if (!(matcher.activeScanner() instanceof StringInputScanner scanner)) {
+        return fallback.find(matcher, false);
+      }
+      if (reject != null && reject.canReject(text, scanner, from, matcher.enginePathOptions())) {
+        return matcher.applyFailedMatchResult();
+      }
+      long result = search.find(matcher, text, scanner, from, tailReject);
+      if (result >= 0) {
+        matcher.clearDeferredCaptureState();
+        return matcher.applyDeferredMatchResult(
+            (int) (result >>> 32), (int) result, numCaptures, true, false);
+      }
+      if (result == ReverseInnerSearch.NO_MATCH) {
+        return matcher.applyFailedMatchResult();
+      }
+      // No match starts before the hand-over position: continue the ordinary search from there.
+      matcher.searchFrom = (int) result;
+      try {
+        return fallback.find(matcher, false);
+      } finally {
+        matcher.searchFrom = from;
+      }
+    }
+
+    @Override
+    public boolean matches(Matcher matcher) {
+      return fallback.matches(matcher);
+    }
+
+    @Override
+    public boolean lookingAt(Matcher matcher) {
+      return fallback.lookingAt(matcher);
     }
   }
 

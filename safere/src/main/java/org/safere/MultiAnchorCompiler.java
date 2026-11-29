@@ -2735,7 +2735,7 @@ final class MultiAnchorCompiler {
     return false;
   }
 
-  private static CharClass literalCharClass(int cp, int flags) {
+  static CharClass literalCharClass(int cp, int flags) {
     CharClassBuilder ccb = new CharClassBuilder();
     if ((flags & ParseFlags.FOLD_CASE) == 0) {
       ccb.addRange(cp, cp);
