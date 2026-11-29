@@ -80,6 +80,47 @@ class PatternSetTest {
           .isInstanceOf(IllegalStateException.class)
           .hasMessageContaining("already been called");
     }
+
+    @Test
+    void compileRejectsCombinedProgramExceedingMaxInst() {
+      for (PatternSet.Anchor anchor : PatternSet.Anchor.values()) {
+        PatternSet.Builder baselineBuilder = new PatternSet.Builder(anchor);
+        baselineBuilder.add("abcd");
+        baselineBuilder.add("efgh");
+        int exactSize = baselineBuilder.compile().prog().size();
+
+        PatternSet.Builder exactBuilder = new PatternSet.Builder(anchor);
+        exactBuilder.add("abcd");
+        exactBuilder.add("efgh");
+        PatternSet exact = exactBuilder.compile(PatternSet.DEFAULT_MAX_DFA_STATES, exactSize);
+        assertThat(exact.match("abcd")).containsExactly(0);
+        assertThat(exact.match("efgh")).containsExactly(1);
+
+        // Hit the limit in dotStar() (ALT / ANY) and inside the alternation body.
+        for (int maxInst : new int[] {exactSize - 1, exactSize - 2, exactSize / 2}) {
+          PatternSet.Builder overLimit = new PatternSet.Builder(anchor);
+          overLimit.add("abcd");
+          overLimit.add("efgh");
+          assertThatThrownBy(() -> overLimit.compile(PatternSet.DEFAULT_MAX_DFA_STATES, maxInst))
+              .isInstanceOf(IllegalArgumentException.class)
+              .hasMessage("compiled pattern set too large");
+        }
+      }
+    }
+
+    @Test
+    void compileRejectsCombinedProgramExceedingDefaultInstructionLimit() {
+      String p0 = "[ab]" + "c".repeat(550_000);
+      String p1 = "[de]" + "f".repeat(550_000);
+      for (PatternSet.Anchor anchor : PatternSet.Anchor.values()) {
+        PatternSet.Builder b = new PatternSet.Builder(anchor);
+        b.add(p0);
+        b.add(p1);
+        assertThatThrownBy(b::compile)
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("compiled pattern set too large");
+      }
+    }
   }
 
   // ---------------------------------------------------------------------------

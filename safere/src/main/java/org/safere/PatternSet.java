@@ -312,6 +312,8 @@ public final class PatternSet {
      *
      * @return the compiled {@link PatternSet}
      * @throws IllegalStateException if no patterns have been added or if already compiled
+     * @throws IllegalArgumentException if the compiled pattern set exceeds the compiler instruction
+     *     limit
      */
     public PatternSet compile() {
       return compile(DEFAULT_MAX_DFA_STATES);
@@ -324,6 +326,18 @@ public final class PatternSet {
      * @return the compiled {@link PatternSet}
      */
     PatternSet compile(int maxDfaStates) {
+      return compile(maxDfaStates, Compiler.DEFAULT_MAX_INST);
+    }
+
+    /**
+     * Compiles all added patterns with custom DFA state and compiler instruction budgets.
+     * Package-private for testing.
+     *
+     * @param maxDfaStates maximum number of DFA states before falling back to NFA
+     * @param maxInst maximum number of compiled instructions allowed for the combined automaton
+     * @return the compiled {@link PatternSet}
+     */
+    PatternSet compile(int maxDfaStates, int maxInst) {
       if (compiled) {
         throw new IllegalStateException("compile() has already been called");
       }
@@ -352,7 +366,10 @@ public final class PatternSet {
         combined = Regexp.alternate(tagged, parseFlags);
       }
 
-      Prog prog = Compiler.compile(combined);
+      Prog prog = Compiler.compile(Compiler.prepare(combined), false, false, maxInst);
+      if (prog == null) {
+        throw new IllegalArgumentException("compiled pattern set too large");
+      }
 
       if (anchor == Anchor.ANCHOR_START || anchor == Anchor.ANCHOR_BOTH) {
         prog.setAnchorStart(true);
