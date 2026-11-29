@@ -52,10 +52,16 @@ public final class Pattern implements Serializable {
 
   private final org.safere.Pattern saferePattern;
   private final java.util.regex.Pattern jdkPattern;
+  // Serialized through writeReplace, which recompiles every side.
+  private final transient OraclePattern oraclePattern;
 
-  private Pattern(org.safere.Pattern saferePattern, java.util.regex.Pattern jdkPattern) {
+  private Pattern(
+      org.safere.Pattern saferePattern,
+      java.util.regex.Pattern jdkPattern,
+      OraclePattern oraclePattern) {
     this.saferePattern = saferePattern;
     this.jdkPattern = jdkPattern;
+    this.oraclePattern = oraclePattern;
   }
 
   /**
@@ -95,7 +101,7 @@ public final class Pattern implements Serializable {
 
     if (sp != null && jp != null) {
       // Both compiled successfully.
-      return new Pattern(sp, jp);
+      return new Pattern(sp, jp, Oracle.selected().compile(regex, flags, jp));
     } else if (safereEx != null && jdkEx != null) {
       // Both rejected — rethrow SafeRE's exception.
       throw safereEx;
@@ -119,9 +125,9 @@ public final class Pattern implements Serializable {
    */
   public static boolean matches(String regex, CharSequence input) {
     boolean sr = org.safere.Pattern.matches(regex, input);
-    boolean jr = java.util.regex.Pattern.matches(regex, input.toString());
+    boolean jr = Oracle.selected().matches(regex, input);
     if (sr != jr) {
-      throw new CrosscheckException(
+      throw CrosscheckException.oracleDivergence(
           "Pattern.matches",
           quote(regex) + ", " + quote(input),
           String.valueOf(sr),
@@ -181,9 +187,9 @@ public final class Pattern implements Serializable {
    */
   public String[] split(CharSequence input, int limit) {
     String[] sr = saferePattern.split(input, limit);
-    String[] jr = jdkPattern.split(input, limit);
+    String[] jr = oraclePattern.split(input, limit);
     if (!Arrays.equals(sr, jr)) {
-      throw new CrosscheckException(
+      throw CrosscheckException.oracleDivergence(
           "Pattern.split",
           quote(input) + ", " + limit,
           Arrays.toString(sr),
@@ -211,9 +217,9 @@ public final class Pattern implements Serializable {
    */
   public String[] splitWithDelimiters(CharSequence input, int limit) {
     String[] sr = saferePattern.splitWithDelimiters(input, limit);
-    String[] jr = jdkPattern.splitWithDelimiters(input, limit);
+    String[] jr = oraclePattern.splitWithDelimiters(input, limit);
     if (!Arrays.equals(sr, jr)) {
-      throw new CrosscheckException(
+      throw CrosscheckException.oracleDivergence(
           "Pattern.splitWithDelimiters",
           quote(input) + ", " + limit,
           Arrays.toString(sr),
@@ -285,6 +291,11 @@ public final class Pattern implements Serializable {
     return jdkPattern;
   }
 
+  /** Returns the pattern for the selected {@link Oracle} (package-private, used by Matcher). */
+  OraclePattern oraclePattern() {
+    return oraclePattern;
+  }
+
   private static String quote(CharSequence s) {
     return "\"" + s + "\"";
   }
@@ -293,7 +304,7 @@ public final class Pattern implements Serializable {
 
     private final CharSequence input;
     private Stream<String> safereStream;
-    private Stream<String> jdkStream;
+    private Stream<String> oracleStream;
 
     private SplitAsStreamBridge(CharSequence input) {
       this.input = input;
@@ -301,17 +312,17 @@ public final class Pattern implements Serializable {
 
     private Spliterator<String> createSpliterator() {
       safereStream = saferePattern.splitAsStream(input);
-      jdkStream = jdkPattern.splitAsStream(input);
+      oracleStream = oraclePattern.splitAsStream(input);
       Iterator<String> safereIterator = safereStream.iterator();
-      Iterator<String> jdkIterator = jdkStream.iterator();
+      Iterator<String> oracleIterator = oracleStream.iterator();
       return new Spliterator<>() {
         @Override
         public boolean tryAdvance(Consumer<? super String> action) {
           Objects.requireNonNull(action);
           boolean srHasNext = safereIterator.hasNext();
-          boolean jrHasNext = jdkIterator.hasNext();
+          boolean jrHasNext = oracleIterator.hasNext();
           if (srHasNext != jrHasNext) {
-            throw new CrosscheckException(
+            throw CrosscheckException.oracleDivergence(
                 "Pattern.splitAsStream.hasNext",
                 quote(input),
                 String.valueOf(srHasNext),
@@ -322,9 +333,9 @@ public final class Pattern implements Serializable {
             return false;
           }
           String sr = safereIterator.next();
-          String jr = jdkIterator.next();
+          String jr = oracleIterator.next();
           if (!Objects.equals(sr, jr)) {
-            throw new CrosscheckException(
+            throw CrosscheckException.oracleDivergence(
                 "Pattern.splitAsStream.next",
                 quote(input),
                 sr == null ? "null" : quote(sr),
@@ -362,9 +373,9 @@ public final class Pattern implements Serializable {
           failure = e;
         }
       }
-      if (jdkStream != null) {
+      if (oracleStream != null) {
         try {
-          jdkStream.close();
+          oracleStream.close();
         } catch (RuntimeException e) {
           if (failure == null) {
             failure = e;

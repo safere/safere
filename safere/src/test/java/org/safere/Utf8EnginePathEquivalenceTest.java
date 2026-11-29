@@ -11,6 +11,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
@@ -142,6 +143,74 @@ class Utf8EnginePathEquivalenceTest {
     if (pattern.numGroups() > 0) {
       pattern.recordInnerCaptureAccess();
     }
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("forcedPaths")
+  @DisplayName("forced UTF-8 engine paths preserve byte-coordinate region traces")
+  void forcedEnginePathsPreserveRegionTraces(
+      String description, String regex, String input, EnginePathOptions forced) {
+    Pattern canonical = Pattern.compile(regex);
+    Pattern forcedPattern = Pattern.compile(regex, 0, forced);
+    // Frame the view so that the bytes around it are never part of the region's context.
+    String before = "é\n";
+    String after = "\n😀";
+    byte[] framed = (before + input + after).getBytes(UTF_8);
+    byte[] bytes = input.getBytes(UTF_8);
+    Utf8Input view = Utf8Input.validated(framed, before.getBytes(UTF_8).length, bytes.length);
+    List<Integer> boundaries = regionBoundaries(input);
+    for (int start : boundaries) {
+      for (int end : boundaries) {
+        if (end < start) {
+          continue;
+        }
+        RegionTrace expected = regionTrace(canonical, view, start, end);
+        assertThat(regionTrace(forcedPattern, view, start, end))
+            .as("%s: /%s/ on %s, region [%s, %s)", description, regex, input, start, end)
+            .isEqualTo(expected);
+        // Opaque UTF-8 regions behave like matching the region's bytes as an independent input.
+        Utf8Input substring = Utf8Input.validated(Arrays.copyOfRange(bytes, start, end));
+        assertThat(expected)
+            .as("substring oracle: /%s/ on %s, region [%s, %s)", regex, input, start, end)
+            .isEqualTo(regionTrace(canonical, substring, 0, end - start).shift(start));
+      }
+    }
+  }
+
+  /** All UTF-8 code point boundaries of short inputs, or a sample around the ends of long ones. */
+  private static List<Integer> regionBoundaries(String input) {
+    List<Integer> all = new ArrayList<>();
+    for (int i = 0; ; i = input.offsetByCodePoints(i, 1)) {
+      all.add(utf8Offset(input, i));
+      if (i == input.length()) {
+        break;
+      }
+    }
+    if (all.size() <= 24) {
+      return all;
+    }
+    int n = all.size();
+    return List.of(
+        all.get(0),
+        all.get(1),
+        all.get(2),
+        all.get(n / 2),
+        all.get(n - 3),
+        all.get(n - 2),
+        all.get(n - 1));
+  }
+
+  private static RegionTrace regionTrace(Pattern pattern, Utf8Input input, int start, int end) {
+    Utf8Matcher matcher = pattern.matcher(input).region(start, end);
+    MatchTrace matches = matcher.matches() ? currentMatch(matcher, input) : null;
+    matcher.region(start, end);
+    MatchTrace lookingAt = matcher.lookingAt() ? currentMatch(matcher, input) : null;
+    matcher.region(start, end);
+    List<MatchTrace> finds = new ArrayList<>();
+    while (matcher.find()) {
+      finds.add(currentMatch(matcher, input));
+    }
+    return new RegionTrace(matches, lookingAt, finds);
   }
 
   private static Stream<Arguments> forcedPaths() {
@@ -481,24 +550,28 @@ class Utf8EnginePathEquivalenceTest {
   }
 
   private static List<MatchTrace> trace(Pattern pattern, Utf8Input input) {
-    ArrayUtf8Input array = (ArrayUtf8Input) input;
     Utf8Matcher matcher = pattern.matcher(input);
     List<MatchTrace> matches = new ArrayList<>();
     while (matcher.find()) {
-      List<GroupTrace> groups = new ArrayList<>();
-      for (int group = 0; group <= matcher.groupCount(); group++) {
-        int start = matcher.start(group);
-        int end = matcher.end(group);
-        String value =
-            start < 0
-                ? null
-                : new String(
-                    array.scanner().bytes(), array.scanner().offset() + start, end - start, UTF_8);
-        groups.add(group(value, start, end));
-      }
-      matches.add(new MatchTrace(groups));
+      matches.add(currentMatch(matcher, input));
     }
     return matches;
+  }
+
+  private static MatchTrace currentMatch(Utf8Matcher matcher, Utf8Input input) {
+    ArrayUtf8Input array = (ArrayUtf8Input) input;
+    List<GroupTrace> groups = new ArrayList<>();
+    for (int group = 0; group <= matcher.groupCount(); group++) {
+      int start = matcher.start(group);
+      int end = matcher.end(group);
+      String value =
+          start < 0
+              ? null
+              : new String(
+                  array.scanner().bytes(), array.scanner().offset() + start, end - start, UTF_8);
+      groups.add(group(value, start, end));
+    }
+    return new MatchTrace(groups);
   }
 
   private static List<MatchTrace> stringOracleTrace(Pattern pattern, String input) {
@@ -528,7 +601,24 @@ class Utf8EnginePathEquivalenceTest {
     return new GroupTrace(value, start, end);
   }
 
-  private record MatchTrace(List<GroupTrace> groups) {}
+  private record RegionTrace(MatchTrace matches, MatchTrace lookingAt, List<MatchTrace> finds) {
+    RegionTrace shift(int delta) {
+      return new RegionTrace(
+          matches == null ? null : matches.shift(delta),
+          lookingAt == null ? null : lookingAt.shift(delta),
+          finds.stream().map(match -> match.shift(delta)).toList());
+    }
+  }
 
-  private record GroupTrace(String value, int start, int end) {}
+  private record MatchTrace(List<GroupTrace> groups) {
+    MatchTrace shift(int delta) {
+      return new MatchTrace(groups.stream().map(group -> group.shift(delta)).toList());
+    }
+  }
+
+  private record GroupTrace(String value, int start, int end) {
+    GroupTrace shift(int delta) {
+      return start < 0 ? this : new GroupTrace(value, start + delta, end + delta);
+    }
+  }
 }
