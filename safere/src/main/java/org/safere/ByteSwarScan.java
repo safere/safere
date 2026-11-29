@@ -405,9 +405,7 @@ abstract class ByteSwarScan {
         }
       }
       long ascii = ~word & BYTE_HIGH_BITS;
-      int bit =
-          LITTLE_ENDIAN ? Long.numberOfTrailingZeros(ascii) : Long.numberOfLeadingZeros(ascii);
-      position += bit >>> 3;
+      position += firstAsciiByteInWord(ascii);
       byte value = bytes[offset + position];
       if (value == first || value == second) {
         return position;
