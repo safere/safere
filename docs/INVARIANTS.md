@@ -151,8 +151,8 @@ scanned progress toward a DFA cache-reset budget.
 A reverse-inner literal search (`ReverseInnerSearch`) is sound for leftmost-first
 semantics only when its top-level decomposition `P · L · S` satisfies the
 leftmost-first witness condition (`ReverseInnerSearch.Rejection.C1`): `L` is an
-exact non-surrogate literal (no case-fold expansion beyond each rune itself, and
-no surrogate runes in the AST), and some code point `w` of `L` cannot be matched
+exact literal made of Unicode scalar values (no case-fold expansion beyond each
+rune itself), and some code point `w` of `L` cannot be matched
 by any consuming leaf of `P`. This is the condition `rust-lang/regex` uses in
 `has_no_earlier_match` (PR #1364), checked exactly on code points.
 

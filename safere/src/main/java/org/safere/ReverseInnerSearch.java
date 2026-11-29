@@ -5,6 +5,7 @@
 
 package org.safere;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -241,14 +242,7 @@ final class ReverseInnerSearch {
     if (patternRejection != null) {
       return Analysis.rejected(patternRejection, startPlanKind);
     }
-    if (containsOp(
-        simplified,
-        RegexpOp.END_TEXT,
-        RegexpOp.END_LINE,
-        RegexpOp.BEGIN_TEXT,
-        RegexpOp.PREVIOUS_MATCH_END,
-        RegexpOp.GRAPHEME_CLUSTER,
-        RegexpOp.GRAPHEME_CLUSTER_BOUNDARY)) {
+    if (hasUnsupportedAssertion(simplified)) {
       return Analysis.rejected(Rejection.PROGRAM_ASSERTION, startPlanKind);
     }
     List<Regexp> elements = flatten(simplified);
@@ -257,10 +251,8 @@ final class ReverseInnerSearch {
     if (pivot == null) {
       return Analysis.rejected(sawCandidate[0] ? Rejection.C1 : Rejection.NO_PIVOT, startPlanKind);
     }
-    for (Regexp element : pivot.prefix) {
-      if (!supportedPrefixNode(element)) {
-        return pivot.analysis(Rejection.PREFIX_OPS, startPlanKind, null);
-      }
+    if (!supportedPrefix(pivot.prefix)) {
+      return pivot.analysis(Rejection.PREFIX_OPS, startPlanKind, null);
     }
     if (startPlanKind != StartPlanKind.UNACCELERATED) {
       return pivot.analysis(Rejection.INNER_LITERAL_PLAN, startPlanKind, null);
@@ -765,9 +757,19 @@ final class ReverseInnerSearch {
    */
   private static Pivot choosePivot(
       List<Regexp> elements, String planLiteral, boolean[] sawCandidate) {
+    if (elements.size() < 2) {
+      return null;
+    }
     Pivot best = null;
-    for (int i = 1; i < elements.size(); i++) {
+    // Each candidate extends the previous prefix. Carry its consuming union and assertion
+    // status forward instead of copying and walking every prefix separately.
+    int analyzed = 0;
+    CharClassBuilder consumed = new CharClassBuilder();
+    ArrayDeque<Regexp> pending = new ArrayDeque<>();
+    boolean prefixAssertion = false;
+    for (int i = 1; i < elements.size(); ) {
       if (!exactLiteral(elements.get(i)) || exactLiteral(elements.get(i - 1))) {
+        i++;
         continue;
       }
       StringBuilder run = new StringBuilder();
@@ -776,27 +778,26 @@ final class ReverseInnerSearch {
       while (end < elements.size() && exactLiteral(elements.get(end))) {
         scalar &= appendLiteral(run, elements.get(end++));
       }
+      int pivotIndex = i;
+      i = end;
       // Checked on the runes: adjacent surrogate runes would pair up in the string.
       if (!scalar || run.isEmpty()) {
         continue;
       }
       String candidate = run.toString();
       sawCandidate[0] = true;
-      List<Regexp> prefix = List.copyOf(elements.subList(0, i));
-      int witness = witness(candidate, prefix);
+      while (analyzed < pivotIndex) {
+        prefixAssertion |= addConsumed(elements.get(analyzed++), consumed, pending);
+      }
+      int witness = witness(candidate, consumed);
       if (witness < 0) {
         continue;
       }
-      boolean prefixAssertion = false;
-      for (Regexp element : prefix) {
-        prefixAssertion |=
-            containsOp(
-                element, RegexpOp.WORD_BOUNDARY, RegexpOp.NO_WORD_BOUNDARY, RegexpOp.BEGIN_LINE);
-      }
+      List<Regexp> prefix = elements.subList(0, pivotIndex);
       int[] walk = prefixAssertion ? null : walkBounds(prefix);
       Pivot pivot =
           new Pivot(
-              i,
+              pivotIndex,
               candidate,
               prefix,
               witness,
@@ -816,11 +817,7 @@ final class ReverseInnerSearch {
    * Returns a code point of {@code literal} that no consuming leaf of {@code prefix} can match, or
    * -1 when the prefix can consume every code point of the literal.
    */
-  private static int witness(String literal, List<Regexp> prefix) {
-    CharClassBuilder consumed = new CharClassBuilder();
-    for (Regexp element : prefix) {
-      addConsumed(element, consumed);
-    }
+  private static int witness(String literal, CharClassBuilder consumed) {
     for (int i = 0; i < literal.length(); ) {
       int cp = literal.codePointAt(i);
       if (!consumed.contains(cp)) {
@@ -833,32 +830,34 @@ final class ReverseInnerSearch {
 
   /**
    * Adds the code points any consuming leaf of {@code re} can match. Zero-width nodes add nothing;
-   * a repetition counts its operand even when it can repeat zero times.
+   * a repetition counts its operand even when it can repeat zero times. Returns whether the subtree
+   * contains a supported prefix assertion.
    */
-  private static void addConsumed(Regexp re, CharClassBuilder consumed) {
-    switch (re.op) {
-      case LITERAL -> addClass(consumed, MultiAnchorCompiler.literalCharClass(re.rune, re.flags));
-      case LITERAL_STRING -> {
-        for (int rune : re.runes) {
-          addClass(consumed, MultiAnchorCompiler.literalCharClass(rune, re.flags));
+  private static boolean addConsumed(
+      Regexp root, CharClassBuilder consumed, ArrayDeque<Regexp> pending) {
+    boolean assertion = false;
+    pending.push(root);
+    while (!pending.isEmpty()) {
+      Regexp re = pending.pop();
+      switch (re.op) {
+        case LITERAL ->
+            consumed.addCharClass(MultiAnchorCompiler.literalCharClass(re.rune, re.flags));
+        case LITERAL_STRING -> {
+          for (int rune : re.runes) {
+            consumed.addCharClass(MultiAnchorCompiler.literalCharClass(rune, re.flags));
+          }
         }
-      }
-      case CHAR_CLASS -> addClass(consumed, re.charClass);
-      case ANY_CHAR, ANY_BYTE -> consumed.addRange(0, Character.MAX_CODE_POINT);
-      default -> {
-        if (re.subs != null) {
-          for (Regexp sub : re.subs) {
-            addConsumed(sub, consumed);
+        case CHAR_CLASS -> consumed.addCharClass(re.charClass);
+        case ANY_CHAR, ANY_BYTE -> consumed.addRange(0, Character.MAX_CODE_POINT);
+        case WORD_BOUNDARY, NO_WORD_BOUNDARY, BEGIN_LINE -> assertion = true;
+        default -> {
+          if (re.subs != null) {
+            pushChildren(re, pending);
           }
         }
       }
     }
-  }
-
-  private static void addClass(CharClassBuilder builder, CharClass cc) {
-    for (int i = 0; i < cc.numRanges(); i++) {
-      builder.addRange(cc.lo(i), cc.hi(i));
-    }
+    return assertion;
   }
 
   /**
@@ -883,22 +882,27 @@ final class ReverseInnerSearch {
    */
   static List<Regexp> flatten(Regexp re) {
     List<Regexp> out = new ArrayList<>();
-    flattenInto(re, out);
+    Regexp node = unwrap(re);
+    if (node.op != RegexpOp.CONCAT) {
+      return List.of(re);
+    }
+    ArrayDeque<Regexp> pending = new ArrayDeque<>();
+    pushChildren(node, pending);
+    while (!pending.isEmpty()) {
+      Regexp child = pending.pop();
+      node = unwrap(child);
+      if (node.op == RegexpOp.CONCAT) {
+        pushChildren(node, pending);
+      } else {
+        out.add(child);
+      }
+    }
     return out;
   }
 
-  private static void flattenInto(Regexp re, List<Regexp> out) {
-    Regexp node = unwrap(re);
-    if (node.op != RegexpOp.CONCAT) {
-      out.add(re);
-      return;
-    }
-    for (Regexp sub : node.subs) {
-      if (unwrap(sub).op == RegexpOp.CONCAT) {
-        flattenInto(sub, out);
-      } else {
-        out.add(sub);
-      }
+  private static void pushChildren(Regexp node, ArrayDeque<Regexp> pending) {
+    for (int i = node.subs.size() - 1; i >= 0; i--) {
+      pending.push(node.subs.get(i));
     }
   }
 
@@ -955,52 +959,59 @@ final class ReverseInnerSearch {
     return rune >= Character.MIN_SURROGATE && rune <= Character.MAX_SURROGATE;
   }
 
-  private static boolean containsOp(Regexp re, RegexpOp... ops) {
-    for (RegexpOp op : ops) {
-      if (re.op == op) {
-        return true;
-      }
-    }
-    if (re.subs != null) {
-      for (Regexp sub : re.subs) {
-        if (containsOp(sub, ops)) {
+  private static boolean hasUnsupportedAssertion(Regexp root) {
+    ArrayDeque<Regexp> pending = new ArrayDeque<>();
+    pending.push(root);
+    while (!pending.isEmpty()) {
+      Regexp re = pending.pop();
+      switch (re.op) {
+        case END_TEXT,
+            END_LINE,
+            BEGIN_TEXT,
+            PREVIOUS_MATCH_END,
+            GRAPHEME_CLUSTER,
+            GRAPHEME_CLUSTER_BOUNDARY -> {
           return true;
         }
+        default -> {}
+      }
+      if (re.subs != null) {
+        pushChildren(re, pending);
       }
     }
     return false;
   }
 
-  private static boolean supportedPrefixNode(Regexp re) {
-    boolean supported =
-        switch (re.op) {
-          case LITERAL,
-              LITERAL_STRING,
-              CHAR_CLASS,
-              ANY_CHAR,
-              STAR,
-              PLUS,
-              QUEST,
-              REPEAT,
-              CONCAT,
-              ALTERNATE,
-              CAPTURE,
-              NON_CAPTURE,
-              EMPTY_MATCH,
-              WORD_BOUNDARY,
-              NO_WORD_BOUNDARY,
-              BEGIN_LINE ->
-              true;
-          default -> false;
-        };
-    if (!supported) {
-      return false;
-    }
-    if (re.subs != null) {
-      for (Regexp sub : re.subs) {
-        if (!supportedPrefixNode(sub)) {
-          return false;
-        }
+  private static boolean supportedPrefix(List<Regexp> prefix) {
+    ArrayDeque<Regexp> pending = new ArrayDeque<>(prefix);
+    while (!pending.isEmpty()) {
+      Regexp re = pending.pop();
+      boolean supported =
+          switch (re.op) {
+            case LITERAL,
+                LITERAL_STRING,
+                CHAR_CLASS,
+                ANY_CHAR,
+                STAR,
+                PLUS,
+                QUEST,
+                REPEAT,
+                CONCAT,
+                ALTERNATE,
+                CAPTURE,
+                NON_CAPTURE,
+                EMPTY_MATCH,
+                WORD_BOUNDARY,
+                NO_WORD_BOUNDARY,
+                BEGIN_LINE ->
+                true;
+            default -> false;
+          };
+      if (!supported) {
+        return false;
+      }
+      if (re.subs != null) {
+        pushChildren(re, pending);
       }
     }
     return true;
@@ -1123,22 +1134,26 @@ final class ReverseInnerSearch {
    * leaf {@code X} ({@code leaf}, or the chain's first leaf when null), or 0.
    */
   private static int questChainDepth(Regexp quest, Regexp leaf) {
-    Regexp sub = onlySub(quest);
-    if (sub == null) {
-      return 0;
-    }
-    if (isLeaf(sub)) {
-      return leaf == null || sameLeaf(sub, leaf) ? 1 : 0;
-    }
-    if (sub.op == RegexpOp.CONCAT && sub.subs.size() == 2) {
+    int depth = 0;
+    while (true) {
+      Regexp sub = onlySub(quest);
+      if (sub == null) {
+        return 0;
+      }
+      if (isLeaf(sub)) {
+        return leaf == null || sameLeaf(sub, leaf) ? depth + 1 : 0;
+      }
+      if (sub.op != RegexpOp.CONCAT || sub.subs.size() != 2) {
+        return 0;
+      }
       Regexp head = unwrap(sub.subs.get(0));
       Regexp tail = unwrap(sub.subs.get(1));
       if (!isLeaf(head) || (leaf != null && !sameLeaf(head, leaf)) || tail.op != RegexpOp.QUEST) {
         return 0;
       }
-      int depth = questChainDepth(tail, head);
-      return depth > 0 ? depth + 1 : 0;
+      leaf = head;
+      quest = tail;
+      depth++;
     }
-    return 0;
   }
 }

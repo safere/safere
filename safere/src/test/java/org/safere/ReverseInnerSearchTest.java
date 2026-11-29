@@ -26,6 +26,19 @@ import org.safere.ReverseInnerSearch.Rejection;
 class ReverseInnerSearchTest {
   private static final String EMOJI = "\uD83D\uDE00";
 
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void deeplyNestedCapturesAroundThePivotCompileAndFind(boolean beforePivot) {
+    int depth = 12_000;
+    String capture = "(".repeat(depth) + (beforePivot ? "\\w+" : "a") + ")".repeat(depth);
+    String regex = beforePivot ? capture + "\\s*=" : "\\w+\\s*=" + capture;
+    Matcher matcher = Pattern.compile(regex).matcher(" ".repeat(300) + "key=a");
+
+    assertThat(matcher.find()).isTrue();
+    assertThat(matcher.group()).isEqualTo(beforePivot ? "key=" : "key=a");
+    assertThat(matcher.group(depth)).isEqualTo(beforePivot ? "key" : "a");
+  }
+
   /**
    * One row per pattern: the start plan on main, the pivot literal and mode ({@code WALK{min,max}},
    * {@code DFA} or {@code DFA(assert)}; null when no pivot is reported), and the expected rejection
