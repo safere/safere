@@ -456,6 +456,20 @@ class CrosscheckTest {
           .isInstanceOf(CrosscheckException.class)
           .hasMessageContaining("Pattern.splitAsStream.hasNext");
     }
+
+    @Test
+    void splitAsStreamOnlyCrosschecksTheConsumedPrefix() {
+      // The engines agree on the first token and disagree about a delimiter in the unread tail.
+      Pattern p = Pattern.compile(",|a\\r\\b{g}\\n");
+      String input = "first,second a\r\nlast";
+
+      assertThat(p.splitAsStream(input).findFirst()).contains("first");
+      assertThatThrownBy(() -> p.splitAsStream(input).toList())
+          .isInstanceOf(CrosscheckException.class)
+          .hasMessageContaining("Pattern.splitAsStream.next");
+      assertThat(p.splitAsStream(input).parallel().findFirst()).contains("first");
+      assertThat(p.splitAsStream(input).parallel().limit(1).toList()).containsExactly("first");
+    }
   }
 
   // ---------------------------------------------------------------------------

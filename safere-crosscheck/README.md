@@ -119,7 +119,7 @@ The crosscheck facade covers:
 | **Matching** | `Matcher.matches()`, `lookingAt()`, `find()`, `find(int)` |
 | **Groups** | `group()`, `group(int)`, `group(String)`, `start()`, `end()`, `groupCount()` |
 | **Replace** | `replaceAll(String/Function)`, `replaceFirst(String/Function)`, `appendReplacement()`, `appendTail()` |
-| **Split** | `Pattern.split()`, `Pattern.splitWithDelimiters()` |
+| **Split** | `Pattern.split()`, `Pattern.splitWithDelimiters()`, `Pattern.splitAsStream()` |
 | **State** | `reset()`, `region()`, `usePattern()`, `useTransparentBounds()`, `useAnchoringBounds()` |
 | **Other** | `results()`, `namedGroups()`, `asPredicate()`, `asMatchPredicate()` |
 
@@ -161,10 +161,11 @@ helpers must be available on the processing classpath; use the reactor command a
 
 ### Delegated methods and callback behavior
 
-`Pattern.quote()`, `splitAsStream()`, and `Matcher.toMatchResult()` delegate to
-SafeRE without an independent JDK comparison. `Matcher.quoteReplacement()`
-delegates to the JDK. `results()` compares streamed match snapshots, and the
-predicate APIs use crosschecked matching.
+`Pattern.quote()` and `Matcher.toMatchResult()` delegate to SafeRE without an
+independent JDK comparison. `Matcher.quoteReplacement()` delegates to the JDK.
+`splitAsStream()` compares tokens as the stream is consumed. `results()`
+compares streamed match snapshots, and the predicate APIs use crosschecked
+matching.
 
 Functional replacements execute the callback separately for each engine. Use
 callbacks whose results depend only on the supplied match, rather than shared

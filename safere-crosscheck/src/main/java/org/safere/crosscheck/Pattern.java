@@ -10,7 +10,6 @@ import java.util.Iterator;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Spliterator;
-import java.util.Spliterators;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.regex.PatternSyntaxException;
@@ -39,6 +38,7 @@ import java.util.stream.StreamSupport;
 public final class Pattern implements Serializable {
 
   private static final long serialVersionUID = 1L;
+  private static final int SPLIT_STREAM_CHARACTERISTICS = Spliterator.ORDERED | Spliterator.NONNULL;
 
   // Flag constants — identical to java.util.regex.Pattern and org.safere.Pattern.
   public static final int UNIX_LINES = java.util.regex.Pattern.UNIX_LINES;
@@ -231,8 +231,7 @@ public final class Pattern implements Serializable {
    */
   public Stream<String> splitAsStream(CharSequence input) {
     SplitAsStreamBridge bridge = new SplitAsStreamBridge(input);
-    return StreamSupport.stream(
-            bridge::createSpliterator, Spliterator.ORDERED | Spliterator.NONNULL, false)
+    return StreamSupport.stream(bridge::createSpliterator, SPLIT_STREAM_CHARACTERISTICS, false)
         .onClose(bridge::close);
   }
 
@@ -305,10 +304,10 @@ public final class Pattern implements Serializable {
       jdkStream = jdkPattern.splitAsStream(input);
       Iterator<String> safereIterator = safereStream.iterator();
       Iterator<String> jdkIterator = jdkStream.iterator();
-      return new Spliterators.AbstractSpliterator<>(
-          Long.MAX_VALUE, Spliterator.ORDERED | Spliterator.NONNULL) {
+      return new Spliterator<>() {
         @Override
         public boolean tryAdvance(Consumer<? super String> action) {
+          Objects.requireNonNull(action);
           boolean srHasNext = safereIterator.hasNext();
           boolean jrHasNext = jdkIterator.hasNext();
           if (srHasNext != jrHasNext) {
@@ -334,6 +333,22 @@ public final class Pattern implements Serializable {
           }
           action.accept(sr);
           return true;
+        }
+
+        @Override
+        public Spliterator<String> trySplit() {
+          // Batching would compare tokens ahead of demand in parallel short-circuit operations.
+          return null;
+        }
+
+        @Override
+        public long estimateSize() {
+          return Long.MAX_VALUE;
+        }
+
+        @Override
+        public int characteristics() {
+          return SPLIT_STREAM_CHARACTERISTICS;
         }
       };
     }
