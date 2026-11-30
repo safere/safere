@@ -897,41 +897,63 @@ sealed interface StringStartAccelerator {
     }
 
     int findCandidate(CharSequence text, int fromIndex, boolean unixLines) {
-      int searchPos = Math.max(0, fromIndex);
+      return findCandidate(text, fromIndex, unixLines, null);
+    }
+
+    int findCandidate(
+        CharSequence text, int fromIndex, boolean unixLines, LeadingExpansionCursor cursor) {
+      int floor = Math.max(0, fromIndex);
       int textLen = text.length();
       // A wide class's walk covers the rest of the line, so a skip shorter than
       // MIN_WIDE_LEADING_SKIP saves less than the literal scan and the walk cost. Such searches
       // start at the search start, as they would with no start plan.
-      if (wideLeadingClass && textLen - searchPos < MultiAnchorCompiler.MIN_WIDE_LEADING_SKIP) {
-        return searchPos;
+      if (wideLeadingClass && textLen - floor < MultiAnchorCompiler.MIN_WIDE_LEADING_SKIP) {
+        return floor;
+      }
+      // Skip the watermark for an explicit mid-surrogate cursor: backward decoding from a full code
+      // point boundary decodes the surrogate pair rather than a lone low surrogate.
+      boolean useCursor = cursor != null && isCodePointBoundary(text, floor, textLen);
+      int searchPos = floor;
+      if (useCursor) {
+        int cached = cursor.cachedCandidate(floor);
+        if (cached != LeadingExpansionCursor.CACHE_MISS) {
+          if (WorkCounterConfig.ENABLED) {
+            WorkCounter.record();
+          }
+          return cached;
+        }
+        searchPos = cursor.nextInnerSearchPos(floor);
       }
       while (searchPos < textLen) {
         int innerMatch = findInnerCandidate(text, searchPos, unixLines);
         if (innerMatch < 0) {
+          if (useCursor) {
+            cursor.recordExhausted(floor);
+          }
           return -1;
         }
-        if (wideLeadingClass
-            && innerMatch - fromIndex < MultiAnchorCompiler.MIN_WIDE_LEADING_SKIP) {
-          return Math.max(0, fromIndex);
+        if (wideLeadingClass && innerMatch - floor < MultiAnchorCompiler.MIN_WIDE_LEADING_SKIP) {
+          return floor;
         }
         // A forward scan can show that the walk would reach the search start. Probe only the
         // first hit: an excluded code point before it will also precede every later hit.
         if (excludedChars != null
-            && searchPos == fromIndex
-            && innerMatch > fromIndex
+            && searchPos == floor
+            && innerMatch > floor
             && text instanceof String string
-            && !containsExcluded(string, fromIndex, innerMatch)) {
-          return fromIndex;
+            && !containsExcluded(string, floor, innerMatch)) {
+          return floor;
         }
         int start = innerMatch;
         int count = 0;
-        while (start > fromIndex) {
+        int latestStart = minRepetition == 0 ? innerMatch : -1;
+        while (start > floor) {
           int cp = Character.codePointBefore(text, start);
           int cpStart = start - Character.charCount(cp);
-          if (cpStart < fromIndex) {
+          if (cpStart < floor) {
             // Preserve an explicit low-surrogate cursor when its high surrogate precedes fromIndex.
-            cp = text.charAt(fromIndex);
-            cpStart = fromIndex;
+            cp = text.charAt(floor);
+            cpStart = floor;
           }
           if (!leadingClass.contains(cp)) {
             break;
@@ -941,16 +963,32 @@ sealed interface StringStartAccelerator {
           }
           count++;
           start = cpStart;
+          if (count == minRepetition) {
+            latestStart = start;
+          }
         }
         if (WorkCounterConfig.ENABLED) {
           WorkCounter.record(innerMatch - start + 1);
         }
         if (count >= minRepetition) {
+          if (useCursor) {
+            cursor.record(floor, start, latestStart, innerMatch);
+          }
           return start;
         }
         searchPos = innerMatch + 1;
       }
+      if (useCursor) {
+        cursor.recordExhausted(floor);
+      }
       return -1;
+    }
+
+    private static boolean isCodePointBoundary(CharSequence text, int index, int textLen) {
+      return index <= 0
+          || index >= textLen
+          || !Character.isLowSurrogate(text.charAt(index))
+          || !Character.isHighSurrogate(text.charAt(index - 1));
     }
   }
 }

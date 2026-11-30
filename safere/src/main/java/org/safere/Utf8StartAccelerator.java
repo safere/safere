@@ -1004,34 +1004,57 @@ sealed interface Utf8StartAccelerator {
     }
 
     int findCandidate(Utf8InputScanner scanner, int fromIndex) {
-      int searchPos = Math.max(0, fromIndex);
+      return findCandidate(scanner, fromIndex, null);
+    }
+
+    int findCandidate(Utf8InputScanner scanner, int fromIndex, LeadingExpansionCursor cursor) {
+      int floor = Math.max(0, fromIndex);
       int textLen = scanner.length();
       // A wide class's walk covers the rest of the line, so a skip shorter than
       // MIN_WIDE_LEADING_SKIP saves less than the literal scan and the walk cost. Such searches
       // start at the search start, as they would with no start plan.
-      if (wideLeadingClass && textLen - searchPos < MultiAnchorCompiler.MIN_WIDE_LEADING_SKIP) {
-        return searchPos;
+      if (wideLeadingClass && textLen - floor < MultiAnchorCompiler.MIN_WIDE_LEADING_SKIP) {
+        return floor;
+      }
+      boolean useCursor =
+          cursor != null
+              && (floor >= textLen
+                  || scanner.singleUnitCodePointAt(floor) >= 0
+                  || scanner.isCodePointBoundary(floor));
+      int searchPos = floor;
+      if (useCursor) {
+        int cached = cursor.cachedCandidate(floor);
+        if (cached != LeadingExpansionCursor.CACHE_MISS) {
+          if (WorkCounterConfig.ENABLED) {
+            WorkCounter.record();
+          }
+          return cached;
+        }
+        searchPos = cursor.nextInnerSearchPos(floor);
       }
       while (searchPos < textLen) {
         int innerMatch = findInnerCandidate(scanner, searchPos);
         if (innerMatch < 0) {
+          if (useCursor) {
+            cursor.recordExhausted(floor);
+          }
           return -1;
         }
-        if (wideLeadingClass
-            && innerMatch - fromIndex < MultiAnchorCompiler.MIN_WIDE_LEADING_SKIP) {
-          return Math.max(0, fromIndex);
+        if (wideLeadingClass && innerMatch - floor < MultiAnchorCompiler.MIN_WIDE_LEADING_SKIP) {
+          return floor;
         }
         // A forward scan can show that the walk would reach the search start. Probe only the
         // first hit: an excluded code point before it will also precede every later hit.
         if (excludedSet != null
-            && searchPos == fromIndex
-            && innerMatch > fromIndex
-            && !excludedSet.mayContain(scanner, fromIndex, innerMatch)) {
-          return fromIndex;
+            && searchPos == floor
+            && innerMatch > floor
+            && !excludedSet.mayContain(scanner, floor, innerMatch)) {
+          return floor;
         }
         int start = innerMatch;
         int count = 0;
-        while (start > fromIndex) {
+        int latestStart = minRepetition == 0 ? innerMatch : -1;
+        while (start > floor) {
           int cp = scanner.singleUnitCodePointBefore(start);
           int prevPos;
           if (cp >= 0) {
@@ -1049,14 +1072,23 @@ sealed interface Utf8StartAccelerator {
           }
           count++;
           start = prevPos;
+          if (count == minRepetition) {
+            latestStart = start;
+          }
         }
         if (WorkCounterConfig.ENABLED) {
           WorkCounter.record(innerMatch - start + 1);
         }
         if (count >= minRepetition) {
+          if (useCursor) {
+            cursor.record(floor, start, latestStart, innerMatch);
+          }
           return start;
         }
         searchPos = innerMatch + 1;
+      }
+      if (useCursor) {
+        cursor.recordExhausted(floor);
       }
       return -1;
     }

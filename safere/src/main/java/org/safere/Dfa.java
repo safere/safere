@@ -392,6 +392,7 @@ final class Dfa {
 
   private final Utf8StartAccelerator utf8StartAccelerator;
   private final StringStartAccelerator stringStartAccelerator;
+  private final LeadingExpansionCursor leadingExpansionCursor;
   private final InnerLiteralSearch innerLiteralSearch;
   private final boolean hasStartAcceleration;
 
@@ -518,6 +519,11 @@ final class Dfa {
     this.longest = longest;
     this.utf8StartAccelerator = utf8StartAccelerator;
     this.stringStartAccelerator = stringStartAccelerator;
+    this.leadingExpansionCursor =
+        utf8StartAccelerator instanceof Utf8StartAccelerator.LeadingExpansion
+                || stringStartAccelerator instanceof StringStartAccelerator.LeadingExpansion
+            ? new LeadingExpansionCursor()
+            : null;
     this.innerLiteralSearch = innerLiteralSearch;
     this.hasStartAcceleration = utf8StartAccelerator != null || stringStartAccelerator != null;
     this.hasGraphemeSemantics = prog.hasGraphemeSemantics();
@@ -1103,6 +1109,9 @@ final class Dfa {
     }
     progressAnchor = anchorPos;
     hasProgressAnchor = true;
+    if (leadingExpansionCursor != null) {
+      leadingExpansionCursor.reset();
+    }
   }
 
   /** Credits only the span reached while the current DFA search was active. */
@@ -2206,16 +2215,23 @@ final class Dfa {
       int idx =
           utf8Cursor != null
               ? utf8Cursor.findCandidate(utf8Scanner, pos)
-              : Utf8StartAccelerator.findNextCandidate(utf8StartAccelerator, utf8Scanner, pos);
+              : utf8StartAccelerator instanceof Utf8StartAccelerator.LeadingExpansion le
+                  ? le.findCandidate(utf8Scanner, pos, leadingExpansionCursor)
+                  : Utf8StartAccelerator.findNextCandidate(utf8StartAccelerator, utf8Scanner, pos);
       return idx >= 0 ? Math.min(idx, startSkipLimit) : -1;
     }
     if (text instanceof StringInputScanner stringScanner && stringStartAccelerator != null) {
-      return StringStartAccelerator.findNextCandidate(
-          stringStartAccelerator, stringScanner.text(), pos, prog.lineStartUnixLines());
+      return stringStartAccelerator instanceof StringStartAccelerator.LeadingExpansion le
+          ? le.findCandidate(
+              stringScanner.text(), pos, prog.lineStartUnixLines(), leadingExpansionCursor)
+          : StringStartAccelerator.findNextCandidate(
+              stringStartAccelerator, stringScanner.text(), pos, prog.lineStartUnixLines());
     }
     if (text instanceof StringRegionInputScanner region && stringStartAccelerator != null) {
-      return StringStartAccelerator.findNextCandidate(
-          stringStartAccelerator, region, pos, prog.lineStartUnixLines());
+      return stringStartAccelerator instanceof StringStartAccelerator.LeadingExpansion le
+          ? le.findCandidate(region, pos, prog.lineStartUnixLines(), leadingExpansionCursor)
+          : StringStartAccelerator.findNextCandidate(
+              stringStartAccelerator, region, pos, prog.lineStartUnixLines());
     }
     return fastForwardStartState(text, pos, startSkipLimit, startState);
   }

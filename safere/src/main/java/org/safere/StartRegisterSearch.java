@@ -161,6 +161,7 @@ final class StartRegisterSearch {
   private final Prog prog;
   private final StringStartAccelerator stringAccelerator;
   private final Utf8StartAccelerator utf8Accelerator;
+  private final LeadingExpansionCursor leadingExpansionCursor;
   private final boolean flat;
   private final int unanchoredStart;
   private final boolean hasWordBoundary;
@@ -222,6 +223,11 @@ final class StartRegisterSearch {
     this.prog = prog;
     this.stringAccelerator = stringAccelerator;
     this.utf8Accelerator = utf8Accelerator;
+    this.leadingExpansionCursor =
+        stringAccelerator instanceof StringStartAccelerator.LeadingExpansion
+                || utf8Accelerator instanceof Utf8StartAccelerator.LeadingExpansion
+            ? new LeadingExpansionCursor()
+            : null;
     this.flat = prog.didFlatten();
     this.unanchoredStart = prog.startUnanchored();
     this.hasWordBoundary = prog.hasWordBoundary();
@@ -311,6 +317,9 @@ final class StartRegisterSearch {
       }
       clearCache();
     }
+    if (leadingExpansionCursor != null) {
+      leadingExpansionCursor.reset();
+    }
     long result = text.isCodePointBoundary(startPos) ? search(text, startPos) : FALLBACK;
     if (result == FALLBACK) {
       credit -= FALLBACK_COST;
@@ -345,6 +354,9 @@ final class StartRegisterSearch {
     startBackoff = AdaptiveBackoff.NEUTRAL;
     if (overflowed) {
       clearCache();
+    }
+    if (leadingExpansionCursor != null) {
+      leadingExpansionCursor.reset();
     }
     return text.isCodePointBoundary(startPos) ? search(text, startPos) : FALLBACK;
   }
@@ -601,13 +613,20 @@ final class StartRegisterSearch {
     int candidate =
         switch (text) {
           case Utf8InputScanner utf8 ->
-              Utf8StartAccelerator.findNextCandidate(utf8Accelerator, utf8, pos);
+              utf8Accelerator instanceof Utf8StartAccelerator.LeadingExpansion le
+                  ? le.findCandidate(utf8, pos, leadingExpansionCursor)
+                  : Utf8StartAccelerator.findNextCandidate(utf8Accelerator, utf8, pos);
           case StringInputScanner string ->
-              StringStartAccelerator.findNextCandidate(
-                  stringAccelerator, string.text(), pos, prog.lineStartUnixLines());
+              stringAccelerator instanceof StringStartAccelerator.LeadingExpansion le
+                  ? le.findCandidate(
+                      string.text(), pos, prog.lineStartUnixLines(), leadingExpansionCursor)
+                  : StringStartAccelerator.findNextCandidate(
+                      stringAccelerator, string.text(), pos, prog.lineStartUnixLines());
           case StringRegionInputScanner region ->
-              StringStartAccelerator.findNextCandidate(
-                  stringAccelerator, region, pos, prog.lineStartUnixLines());
+              stringAccelerator instanceof StringStartAccelerator.LeadingExpansion le
+                  ? le.findCandidate(region, pos, prog.lineStartUnixLines(), leadingExpansionCursor)
+                  : StringStartAccelerator.findNextCandidate(
+                      stringAccelerator, region, pos, prog.lineStartUnixLines());
         };
     if (WorkCounterConfig.ENABLED) {
       WorkCounter.recordStartScan(candidate < 0 ? len - pos : candidate - pos);
