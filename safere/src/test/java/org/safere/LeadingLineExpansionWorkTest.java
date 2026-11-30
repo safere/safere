@@ -301,6 +301,23 @@ class LeadingLineExpansionWorkTest {
     assertThat(work).isLessThan(10L * input.length());
   }
 
+  @ParameterizedTest
+  @ValueSource(
+      strings = {".*(?:apple|banana|cherry)\\b{g}", "(?m)^.*(?:apple|banana|cherry)\\b{g}"})
+  void pausedLiteralSetStillRejectsANonmatchingUtf8Tail(String regex) {
+    Pattern pattern = Pattern.compile(regex);
+    assertThat(pattern.findPlan().startSubsumesReject()).isTrue();
+    String tail = "x".repeat(32_768);
+    String input = "apple\n".repeat(4) + tail;
+    Utf8Matcher matcher = pattern.matcher(Utf8Input.trusted(input.getBytes(UTF_8)));
+    for (int match = 0; match < 4; match++) {
+      assertThat(matcher.find()).isTrue();
+    }
+    long work =
+        WorkCounter.countWithForwardDfaStepsForTesting(() -> assertThat(matcher.find()).isFalse());
+    assertThat(work).isLessThanOrEqualTo(4L * tail.length());
+  }
+
   private static int count(Matcher matcher) {
     int n = 0;
     while (matcher.find()) {

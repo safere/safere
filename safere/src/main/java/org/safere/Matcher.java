@@ -315,9 +315,10 @@ public final class Matcher implements MatchResult {
 
   /** Returns whether {@link #doFindCore} runs the start accelerator for {@code scanner}. */
   private boolean startSearchRuns(InputScanner scanner) {
-    return text != null
-        || scanner instanceof Utf8InputScanner
-        || scanner instanceof StringRegionInputScanner;
+    return !literalSetExpansionSkipped(searchFrom)
+        && (text != null
+            || scanner instanceof Utf8InputScanner
+            || scanner instanceof StringRegionInputScanner);
   }
 
   /**
