@@ -152,12 +152,6 @@ final class UnicodeTables {
     return UnicodePosixHolder.UNICODE_POSIX_PROPERTY_GROUPS;
   }
 
-  // Case folding sentinel values and generated simple case-fold table.
-  // Referencing UnicodeGeneratedTables.CaseFold does not initialize UnicodeGeneratedTables.
-  public static final int EVEN_ODD = UnicodeGeneratedTables.CaseFold.EVEN_ODD;
-  public static final int ODD_EVEN = UnicodeGeneratedTables.CaseFold.ODD_EVEN;
-  public static final int[][] CASE_FOLD = UnicodeGeneratedTables.CaseFold.TABLE;
-
   // Unicode script and category groups generated from pinned ICU4J data. See UnicodeGroups for
   // details.
 

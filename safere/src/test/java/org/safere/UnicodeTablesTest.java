@@ -160,18 +160,18 @@ class UnicodeTablesTest {
 
   @Test
   void caseFold_isNonEmpty() {
-    assertThat(UnicodeTables.CASE_FOLD.length).isGreaterThan(300);
+    assertThat(UnicodeGeneratedTables.CaseFold.TABLE.length).isGreaterThan(300);
   }
 
   @Test
   void caseFold_firstEntryIsUppercaseAscii() {
     // A-Z folds to a-z by adding 32
-    assertThat(UnicodeTables.CASE_FOLD[0]).isEqualTo(new int[] {65, 90, 32});
+    assertThat(UnicodeGeneratedTables.CaseFold.TABLE[0]).isEqualTo(new int[] {65, 90, 32});
   }
 
   @Test
   void caseFold_entriesHaveThreeElements() {
-    for (int[] entry : UnicodeTables.CASE_FOLD) {
+    for (int[] entry : UnicodeGeneratedTables.CaseFold.TABLE) {
       assertThat(entry.length).as("CaseFold entry should have {lo, hi, delta}").isEqualTo(3);
       assertThat(entry[0]).isBetween(0, entry[1]);
       assertThat(entry[1]).isLessThanOrEqualTo(Character.MAX_CODE_POINT);
@@ -180,15 +180,16 @@ class UnicodeTablesTest {
 
   @Test
   void caseFold_rangesAreOrdered() {
-    for (int i = 1; i < UnicodeTables.CASE_FOLD.length; i++) {
-      assertThat(UnicodeTables.CASE_FOLD[i][0] > UnicodeTables.CASE_FOLD[i - 1][1])
+    int[][] table = UnicodeGeneratedTables.CaseFold.TABLE;
+    for (int i = 1; i < table.length; i++) {
+      assertThat(table[i][0] > table[i - 1][1])
           .withFailMessage(
               "CaseFold ranges should be non-overlapping and ordered: entry "
                   + i
                   + " lo="
-                  + UnicodeTables.CASE_FOLD[i][0]
+                  + table[i][0]
                   + " <= prev hi="
-                  + UnicodeTables.CASE_FOLD[i - 1][1])
+                  + table[i - 1][1])
           .isTrue();
     }
   }
@@ -278,8 +279,8 @@ class UnicodeTablesTest {
 
   @Test
   void sentinelValues() {
-    assertThat(UnicodeTables.EVEN_ODD).isEqualTo(1);
-    assertThat(UnicodeTables.ODD_EVEN).isEqualTo(-1);
+    assertThat(UnicodeGeneratedTables.CaseFold.EVEN_ODD).isEqualTo(1);
+    assertThat(UnicodeGeneratedTables.CaseFold.ODD_EVEN).isEqualTo(-1);
   }
 
   @Test

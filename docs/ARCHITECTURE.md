@@ -222,13 +222,13 @@ dependency and test fixture, regenerate and review the output, and run focused
 Unicode compatibility tests. The [Unicode generator guide](../safere-unicode/README.md)
 describes the workflow.
 
-Because all Unicode property and case-closure data is bundled, Unicode behavior
-does not depend on the runtime JDK's Unicode version (JDK-specific `java*`
-character classes are the only properties whose rules track Java's `Character`
-definitions, still backed by the bundled tables). A difference caused by
-Unicode-version skew against `java.util.regex` must be distinguished from a
-matching-engine bug. Intentional case-fold and boundary differences are recorded
-in the [compatibility policy](../INTENTIONAL_DIVERGENCES.md).
+Unicode property membership and case-equivalence closure use bundled data,
+including property membership for `java*` character classes. Script and block
+alias fallback, named character escapes, and Unicode word boundaries still
+consult the runtime JDK. A difference caused by Unicode-version skew against
+`java.util.regex` must be distinguished from a matching-engine bug. Intentional
+case-fold and boundary differences are recorded in the
+[compatibility policy](../INTENTIONAL_DIVERGENCES.md).
 
 ## Source map
 
