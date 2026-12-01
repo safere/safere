@@ -60,11 +60,21 @@ class LiteralAlternationWorkTest {
     for (int length : new int[] {64, 512, 2_048, 16_384}) {
       String literal = "a".repeat(length - 2) + "ba";
       Pattern pattern = Pattern.compile(literal + "|middle|end");
-      String text = "a".repeat(16 * length);
-      long stringWork =
-          WorkCounter.countForTesting(() -> assertThat(pattern.matcher(text).find()).isFalse());
-      assertThat(stringWork).isPositive().isLessThan(16L * text.length());
-      assertThat(utf8Work(pattern, text, false)).isPositive().isLessThan(16L * text.length());
+      // At twice the literal length, later windows cannot dilute the cost of repeated
+      // lookahead if the search starts with a window smaller than the longest literal.
+      for (int inputLength : new int[] {2 * length, 16 * length}) {
+        String text = "a".repeat(inputLength);
+        long stringWork =
+            WorkCounter.countForTesting(() -> assertThat(pattern.matcher(text).find()).isFalse());
+        assertThat(stringWork)
+            .as("String with literal length %d and input length %d", length, inputLength)
+            .isPositive()
+            .isLessThan(16L * inputLength);
+        assertThat(utf8Work(pattern, text, false))
+            .as("UTF-8 with literal length %d and input length %d", length, inputLength)
+            .isPositive()
+            .isLessThan(16L * inputLength);
+      }
     }
   }
 
