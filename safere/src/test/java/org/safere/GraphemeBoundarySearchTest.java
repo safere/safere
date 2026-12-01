@@ -103,4 +103,27 @@ class GraphemeBoundarySearchTest {
       assertThat(matcher.find()).isFalse();
     }
   }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"\\X?[\\uDC00]", "\\X?[\\uDC00]|foo", "[\\uDC00]\\X?"})
+  void graphemeClusterDoesNotStartCandidatesInsideSurrogatePairs(String regex) {
+    String input = "\uD800\uDC00";
+    Pattern pattern = Pattern.compile(regex);
+    Matcher matcher = pattern.matcher(input);
+    assertThat(matcher.find()).isFalse();
+    assertThat(pattern.split(input)).containsExactly(input);
+    assertThat(pattern.splitAsStream(input).toList()).containsExactly(input);
+
+    // An explicitly requested UTF-16 search position can still begin at a low surrogate.
+    assertThat(matcher.find(1)).isTrue();
+    assertThat(matcher.start()).isEqualTo(1);
+    assertThat(matcher.end()).isEqualTo(2);
+    assertThat(matcher.find()).isFalse();
+
+    // A standalone trailing low surrogate after an intact pair is still matched.
+    String withStandalone = "\uD800\uDC00\uDC00";
+    Matcher trailing = pattern.matcher(withStandalone);
+    assertThat(trailing.find()).isTrue();
+    assertThat(trailing.end()).isEqualTo(3);
+  }
 }

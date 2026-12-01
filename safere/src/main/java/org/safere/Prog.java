@@ -46,6 +46,7 @@ final class Prog {
   private int numLoopRegs;
   private boolean hasGraphemeSemantics;
   private boolean hasGraphemeClusterInstruction;
+  private boolean hasSurrogateOrSupplementary;
   private boolean hasWordBoundary;
   private boolean hasTextAnchor;
   private boolean hasEmptyWidth;
@@ -86,6 +87,7 @@ final class Prog {
     this.numLoopRegs = other.numLoopRegs;
     this.hasGraphemeSemantics = other.hasGraphemeSemantics;
     this.hasGraphemeClusterInstruction = other.hasGraphemeClusterInstruction;
+    this.hasSurrogateOrSupplementary = other.hasSurrogateOrSupplementary;
     this.hasWordBoundary = other.hasWordBoundary;
     this.hasTextAnchor = other.hasTextAnchor;
     this.hasEmptyWidth = other.hasEmptyWidth;
@@ -141,6 +143,8 @@ final class Prog {
     instArray = instructions.toArray(new Inst[0]);
     hasGraphemeSemantics = computeHasGraphemeSemantics();
     hasGraphemeClusterInstruction = computeHasGraphemeClusterInstruction();
+    hasSurrogateOrSupplementary =
+        hasGraphemeClusterInstruction && computeHasSurrogateOrSupplementary();
     hasWordBoundary = computeHasWordBoundary();
     hasTextAnchor = computeHasTextAnchor();
     hasEmptyWidth = false;
@@ -346,6 +350,66 @@ final class Prog {
   /** Returns true if this program contains a consuming {@code \X} instruction. */
   boolean hasGraphemeClusterInstruction() {
     return hasGraphemeClusterInstruction;
+  }
+
+  /**
+   * Returns true if this grapheme-consuming program also contains a scalar range or character class
+   * that matches any surrogate or supplementary code point.
+   */
+  boolean hasSurrogateOrSupplementary() {
+    return hasSurrogateOrSupplementary;
+  }
+
+  private boolean computeHasSurrogateOrSupplementary() {
+    int n = instArray.length;
+    if (start <= 0 || start >= n) {
+      return false;
+    }
+    boolean[] visited = new boolean[n];
+    int[] stack = new int[Math.min(n, 32)];
+    int top = 0;
+    visited[start] = true;
+    stack[top++] = start;
+    while (top > 0) {
+      int id = stack[--top];
+      Inst ip = instArray[id];
+      if (ip.opCode == InstOp.OP_CHAR_RANGE) {
+        if (matchesSurrogateOrSupplementary(ip.lo, ip.hi)) {
+          return true;
+        }
+      } else if (ip.opCode == InstOp.OP_CHAR_CLASS) {
+        int[] ranges = ip.ranges;
+        for (int j = 0; j < ranges.length; j += 2) {
+          if (matchesSurrogateOrSupplementary(ranges[j], ranges[j + 1])) {
+            return true;
+          }
+        }
+      }
+      int out = ip.out;
+      if (out > 0 && out < n && !visited[out]) {
+        visited[out] = true;
+        if (top == stack.length) {
+          stack = Arrays.copyOf(stack, stack.length * 2);
+        }
+        stack[top++] = out;
+      }
+      if (ip.op == InstOp.ALT || ip.op == InstOp.ALT_MATCH) {
+        int arg = ip.arg;
+        if (arg > 0 && arg < n && !visited[arg]) {
+          visited[arg] = true;
+          if (top == stack.length) {
+            stack = Arrays.copyOf(stack, stack.length * 2);
+          }
+          stack[top++] = arg;
+        }
+      }
+    }
+    return false;
+  }
+
+  private static boolean matchesSurrogateOrSupplementary(int lo, int hi) {
+    return hi >= Character.MIN_SURROGATE
+        && (lo <= Character.MAX_SURROGATE || hi >= Character.MIN_SUPPLEMENTARY_CODE_POINT);
   }
 
   private boolean computeHasGraphemeSemantics() {
