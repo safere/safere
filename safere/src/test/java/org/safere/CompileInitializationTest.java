@@ -154,6 +154,14 @@ class CompileInitializationTest {
   }
 
   @Test
+  void dfaCompilationWithoutWordBoundariesDoesNotInitializeNfa()
+      throws IOException, InterruptedException, URISyntaxException {
+    assertThat(runFreshProcess("[a-z]+"))
+        .contains("Initializing 'org/safere/Dfa'")
+        .doesNotContain("Initializing 'org/safere/Nfa'");
+  }
+
+  @Test
   void firstDfaSearchDoesNotInitializeManagement()
       throws IOException, InterruptedException, URISyntaxException {
     assertThat(runFreshProcess("a[bc]+", "", "dfa-search"))

@@ -769,8 +769,10 @@ final class Dfa {
    */
   static final int LOW_LIMIT = 0x800;
 
-  /** Unicode word-character membership of the code points below {@link #LOW_LIMIT}. */
-  private static final long[] LOW_UNICODE_WORD_CHARS = buildLowUnicodeWordChars();
+  /** Initializes word membership only when a lookup table needs the Unicode word split. */
+  private static final class LowUnicodeWordChars {
+    private static final long[] BITS = buildLowUnicodeWordChars();
+  }
 
   private static long[] buildLowUnicodeWordChars() {
     long[] bits = new long[LOW_LIMIT / Long.SIZE];
@@ -784,7 +786,7 @@ final class Dfa {
 
   /** Returns {@link Nfa#isUnicodeWordChar} for a code point below {@link #LOW_LIMIT}. */
   static boolean isLowUnicodeWordChar(int cp) {
-    return (LOW_UNICODE_WORD_CHARS[cp >>> 6] & (1L << cp)) != 0;
+    return (LowUnicodeWordChars.BITS[cp >>> 6] & (1L << cp)) != 0;
   }
 
   /**

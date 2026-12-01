@@ -145,6 +145,7 @@ class LowClassTableTest {
       Pattern pattern = Pattern.compile(regex);
       StartRegisterSearch search = pattern.startRegisterSearch(new Pattern.ThreadCache());
       assertThat(search).as(regex).isNotNull();
+      search.searchForTesting(new StringInputScanner("a"), 0);
       int[] lowColumns = search.lowColumnsForTesting();
       assertThat(lowColumns).hasSize(Dfa.LOW_LIMIT);
       for (int cp = 0; cp < Dfa.LOW_LIMIT; cp++) {
@@ -152,6 +153,30 @@ class LowClassTableTest {
         assertThat(lowColumns[cp]).as("regex=%s cp=U+%04X", regex, cp).isEqualTo(expected);
       }
     }
+  }
+
+  @Test
+  void utf8StartRegisterSearchPreparesLowColumnsOnlyForStringSearches() {
+    Pattern pattern = Pattern.compile("([а-я]+)");
+    String text = "!яю";
+    Utf8Matcher utf8 = pattern.matcher(Utf8Input.validated(text.getBytes(UTF_8)));
+    assertThat(utf8.find()).isTrue();
+    assertThat(utf8.start(1)).isEqualTo(1);
+    assertThat(utf8.end(1)).isEqualTo(5);
+    StartRegisterSearch search = pattern.getOrCreateThreadCache().startRegister;
+    assertThat(search).isNotNull();
+    assertThat(search.lowColumnsForTesting()).isNull();
+
+    Matcher string = pattern.matcher(text);
+    assertThat(string.find()).isTrue();
+    assertThat(string.start(1)).isEqualTo(1);
+    assertThat(string.end(1)).isEqualTo(3);
+    assertThat(pattern.getOrCreateThreadCache().startRegister).isSameAs(search);
+    assertThat(search.lowColumnsForTesting()).hasSize(Dfa.LOW_LIMIT);
+
+    assertThat(utf8.reset().find()).isTrue();
+    assertThat(utf8.start(1)).isEqualTo(1);
+    assertThat(utf8.end(1)).isEqualTo(5);
   }
 
   @Test
