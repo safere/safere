@@ -32,6 +32,7 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 @Isolated
@@ -318,6 +319,29 @@ class DiagnosticsTest {
     // The first boundary strategy misses later handoffs. Expect one DFA search per match
     // and one final search that rejects the rest of the input.
     assertThat(replacement.forwardDfaSearchCount()).isEqualTo(17);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"a.*z|a, 4096", "a[^z]*z|a, 16384"})
+  void memoizedFindPreservesBoundsWithCompactNfaQueues(String regex, int length) {
+    Pattern.setDiagnostics(diagnostics);
+    Pattern pattern = Pattern.compile(regex);
+    String input = "a".repeat(length);
+    Matcher stringMatcher = pattern.matcher(input);
+    Utf8Matcher utf8Matcher = pattern.matcher(Utf8Input.validated(input.getBytes(UTF_8)));
+    for (int i = 0; i < length; i++) {
+      assertThat(stringMatcher.find()).isTrue();
+      assertThat(stringMatcher.start()).isEqualTo(i);
+      assertThat(stringMatcher.end()).isEqualTo(i + 1);
+      assertThat(utf8Matcher.find()).isTrue();
+      assertThat(utf8Matcher.start()).isEqualTo(i);
+      assertThat(utf8Matcher.end()).isEqualTo(i + 1);
+    }
+    assertThat(stringMatcher.find()).isFalse();
+    assertThat(utf8Matcher.find()).isFalse();
+    assertThat(pattern.nfaProg(pattern.prog()).didFlatten()).isTrue();
+    assertThat(operationsFor(pattern))
+        .anyMatch(event -> event.boundaryStrategy() == MatchStrategy.NFA);
   }
 
   @ParameterizedTest
