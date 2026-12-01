@@ -131,6 +131,25 @@ class LiteralAlternationWorkTest {
   }
 
   @Test
+  void denseStringMissesWithFrequentFinalCharactersKeepLinearWork() {
+    Pattern pattern = Pattern.compile("north|south|east|west|upper|lower|front|back");
+    assertThat(pattern.preparedMatchRunner(false))
+        .isInstanceOf(Matcher.LiteralAlternationPreparedRunner.class);
+    // Every literal's initial and final characters recur close together, with no full matches.
+    // The dense search finds each final character near the start of every window and still
+    // searches for the full literal.
+    String segment = "nh sh et wt ur lr ft bk ";
+    String shorter = segment.repeat(2_000);
+    String longer = shorter.repeat(4);
+    long shortWork =
+        WorkCounter.countForTesting(() -> assertThat(pattern.matcher(shorter).find()).isFalse());
+    long longWork =
+        WorkCounter.countForTesting(() -> assertThat(pattern.matcher(longer).find()).isFalse());
+    assertThat(shortWork).isPositive();
+    assertThat(longWork).isLessThanOrEqualTo(shortWork * 5);
+  }
+
+  @Test
   void anImmediateHitAfterTheFirstWindowDoesNotScanTheShortTail() {
     Pattern pattern = Pattern.compile("red|green|blue|yellow|orange|purple");
     for (String hit : new String[] {"purple", "ppurple", "ppppurple"}) {
