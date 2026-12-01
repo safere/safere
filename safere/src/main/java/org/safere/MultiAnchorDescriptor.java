@@ -5,6 +5,7 @@
 
 package org.safere;
 
+import java.util.Arrays;
 import java.util.Objects;
 
 /**
@@ -105,34 +106,53 @@ final class MultiAnchorDescriptor {
   /**
    * Returns whether a failed start search already rejects the input, so that {@code find()} can
    * skip {@code findRejectPrefilter}. Holds for a leading expansion over a wide class whose inner
-   * plan is an exact literal that contains every literal and some member of every class the reject
-   * plan requires: the expansion's literal search then reports no candidate exactly when the reject
+   * plan is an exact literal, or an {@link InnerLiteralSet}, where every searched literal contains
+   * every literal, one of every disjoint-literal set, and some member of every class the reject
+   * plan requires: the expansion's literal search then reports no candidate whenever the reject
    * prefilter would reject, and running both scans the same text twice.
    */
   boolean startSubsumesFindReject() {
     if (startAnchored
         || !(startPlan instanceof StartPlan.LeadingExpansion le)
-        || !MultiAnchorCompiler.isWideLeadingClass(le.leadingClass())
-        || !(le.innerPlan() instanceof StartPlan.Literal lit)
-        || lit.foldCase()) {
+        || !MultiAnchorCompiler.isWideLeadingClass(le.leadingClass())) {
       return false;
     }
-    return switch (rejectPlan) {
-      case RejectPlan.Composite composite -> {
-        for (RejectPlan plan : composite.plans()) {
-          if (!impliedByLiteral(plan, lit.prefix())) {
+    return switch (le.innerPlan()) {
+      case StartPlan.Literal lit -> !lit.foldCase() && rejectImpliedByLiteral(lit.prefix());
+      case StartPlan.MultiLiteral ml -> {
+        if (ml.literals().length == 0) {
+          yield false;
+        }
+        for (String literal : ml.literals()) {
+          if (!rejectImpliedByLiteral(literal)) {
             yield false;
           }
         }
         yield true;
       }
-      default -> impliedByLiteral(rejectPlan, lit.prefix());
+      default -> false;
+    };
+  }
+
+  private boolean rejectImpliedByLiteral(String literal) {
+    return switch (rejectPlan) {
+      case RejectPlan.Composite composite -> {
+        for (RejectPlan plan : composite.plans()) {
+          if (!impliedByLiteral(plan, literal)) {
+            yield false;
+          }
+        }
+        yield true;
+      }
+      default -> impliedByLiteral(rejectPlan, literal);
     };
   }
 
   private static boolean impliedByLiteral(RejectPlan plan, String literal) {
     return switch (plan) {
       case RejectPlan.RequiredLiteral rl -> literal.contains(rl.literal());
+      case RejectPlan.DisjointLiterals dl ->
+          Arrays.stream(dl.literals()).anyMatch(literal::contains);
       case RejectPlan.RequiredCharClass rc ->
           literal.codePoints().anyMatch(rc.scanInfo()::contains);
       default -> false;

@@ -8,8 +8,12 @@ package org.safere.tools.unicode;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
+import com.ibm.icu.lang.UCharacter;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -54,18 +58,57 @@ class UnicodeTableGeneratorOptionsTest {
   }
 
   @Test
-  void regenerationIncludesUnicodeIdentifierExceptions(@TempDir Path directory) throws Exception {
+  void regenerationIncludesUnicodeIdentifierExceptionsAndCaseFold(@TempDir Path directory)
+      throws Exception {
     Path output = directory.resolve("UnicodeGeneratedTables.java");
     Path license = directory.resolve("LICENSE");
     Files.writeString(license, "Generator regression fixture");
     UnicodeTableGenerator.main(new String[] {"--unicode-license=" + license, output.toString()});
     String generated = Files.readString(output);
+    assertThat(generated).contains("static final String GENERATOR_ICU_VERSION =");
+    assertThat(generated).contains("static final class CaseFold");
+    assertThat(generated).contains("static final int[][] EXTRA_LINKS");
+    assertThat(generated).contains("Map.entry(\"Cyrillic_Supplementary\"");
     for (String name :
         new String[] {"javaUnicodeIdentifierStartExtra", "javaUnicodeIdentifierPartExtra"}) {
       assertThat(generated.contains("Map.entry(\"" + name + "\""))
           .as("regenerated internal table %s", name)
           .isTrue();
     }
+  }
+
+  @Test
+  void buildsCaseFoldTableMatchingIcu4jOrbits() {
+    int[][] table = UnicodeTableGenerator.buildCaseFoldTable();
+    assertThat(table).isNotEmpty();
+    for (int i = 0; i < table.length; i++) {
+      assertThat(table[i]).hasSize(3);
+      assertThat(table[i][0]).isBetween(0, table[i][1]);
+      assertThat(table[i][1]).isLessThanOrEqualTo(Character.MAX_CODE_POINT);
+      if (i > 0) {
+        assertThat(table[i][0]).isGreaterThan(table[i - 1][1]);
+      }
+    }
+
+    Map<Integer, List<Integer>> orbits = new LinkedHashMap<>();
+    for (int cp = 0; cp <= Character.MAX_CODE_POINT; cp++) {
+      int folded = UCharacter.foldCase(cp, true);
+      orbits.computeIfAbsent(folded, unused -> new ArrayList<>()).add(cp);
+    }
+
+    for (List<Integer> orbit : orbits.values()) {
+      for (int i = 0; i < orbit.size(); i++) {
+        int cp = orbit.get(i);
+        int expected = orbit.get((i + 1) % orbit.size());
+        assertThat(lookupCaseFold(table, cp)).as("simpleFold(U+%04X)", cp).isEqualTo(expected);
+      }
+    }
+  }
+
+  @Test
+  void buildsExtraCaseLinksForDottedAndDotlessI() {
+    int[][] links = UnicodeTableGenerator.buildExtraCaseLinks();
+    assertThat(links).isDeepEqualTo(new int[][] {{'I', 0x0131}, {'i', 0x0130}});
   }
 
   @Test
@@ -96,5 +139,29 @@ class UnicodeTableGeneratorOptionsTest {
         }
       }
     });
+  }
+
+  private static int lookupCaseFold(int[][] table, int cp) {
+    int lo = 0;
+    int hi = table.length - 1;
+    while (lo <= hi) {
+      int mid = (lo + hi) >>> 1;
+      int[] entry = table[mid];
+      if (cp < entry[0]) {
+        hi = mid - 1;
+      } else if (cp > entry[1]) {
+        lo = mid + 1;
+      } else {
+        int delta = entry[2];
+        if (delta == UnicodeTableGenerator.EVEN_ODD) {
+          return (cp % 2 == 0) ? cp + 1 : cp - 1;
+        }
+        if (delta == UnicodeTableGenerator.ODD_EVEN) {
+          return (cp % 2 == 1) ? cp + 1 : cp - 1;
+        }
+        return cp + delta;
+      }
+    }
+    return cp;
   }
 }

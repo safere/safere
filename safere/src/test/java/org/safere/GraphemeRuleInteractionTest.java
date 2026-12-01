@@ -11,7 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
-/** Unicode 17 rule interactions, independently of JDK implementation exceptions (issue #954). */
+/** Unicode 18 rule interactions, independently of JDK implementation exceptions (issue #954). */
 class GraphemeRuleInteractionTest {
   @Test
   @DisabledForCrosscheck("Unicode rule oracle, including intentional grapheme differences")
@@ -31,10 +31,19 @@ class GraphemeRuleInteractionTest {
     for (String extend : List.of("", "\u0300", "\u200D", "\u0300\u200D\u0300")) {
       String conjunct = consonant + extend + linker + extend + consonant;
       assertClusters(conjunct, List.of(conjunct));
+      // Unicode 18 GB9c joins InCB=Linker InCB=Extend* x InCB=Consonant without a leading
+      // consonant, for both GCB=Extend linkers (U+094D) and GCB=Other linkers (U+1CF5).
+      for (String standaloneLinker : List.of(linker, "\u1CF5")) {
+        String linkerOnly = standaloneLinker + extend + consonant;
+        assertClusters(linkerOnly, List.of(linkerOnly));
+      }
       for (String interrupt : List.of("\u200C", "\u0903")) {
         // ZWNJ is GCB=Extend but InCB=None. SpacingMark also interrupts GB9c.
-        String prefix = consonant + linker + extend + interrupt + linker;
+        String prefix = consonant + linker + extend + interrupt;
         assertClusters(prefix + consonant, List.of(prefix, consonant));
+        // A linker after the interruption starts a new GB9c join without another consonant.
+        String renewed = prefix + linker + consonant;
+        assertClusters(renewed, List.of(renewed));
       }
     }
   }

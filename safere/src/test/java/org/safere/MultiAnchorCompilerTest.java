@@ -1006,6 +1006,16 @@ class MultiAnchorCompilerTest {
           .as(regex)
           .isInstanceOf(StartPlan.FixedOffset.class);
     }
+    // An eligible literal-set inner plan searches for each literal directly too.
+    for (String regex :
+        List.of("(?m)^.*(?:ERROR|WARN).*$", "(?dm)^.*(?:ERROR|WARN).*$", "(?m)^.*(?:ERROR|WARN)")) {
+      StartPlan plan = Pattern.compile(regex).startPlan();
+      assertThat(plan).as(regex).isInstanceOf(StartPlan.LeadingExpansion.class);
+      StartPlan.LeadingExpansion le = (StartPlan.LeadingExpansion) plan;
+      assertThat(le.hasLeadingAssertions()).as(regex).isTrue();
+      assertThat(le.lineAnchored()).as(regex).isTrue();
+      assertThat(le.innerPlan()).as(regex).isInstanceOf(StartPlan.MultiLiteral.class);
+    }
   }
 
   @Test
@@ -1023,8 +1033,9 @@ class MultiAnchorCompilerTest {
             // DOTALL `.` never stops before the search start.
             "(?sm)^.*ERROR",
             "(?m)^(?s:.*)ERROR",
-            // Wide leading classes only pay for the walk with an exact literal inner plan.
-            "(?m)^.*(?:ERROR|WARN)",
+            // Wide leading classes only pay for the walk with an exact literal or eligible
+            // literal-set inner plan.
+            "(?m)^.*(?:OK|ERR)",
             "(?m)^.*[0-9]")) {
       assertThat(Pattern.compile(regex).startPlan())
           .as(regex)
@@ -1050,8 +1061,11 @@ class MultiAnchorCompilerTest {
   void wideLeadingExpansionSubsumesFindRejectWhenItsLiteralImpliesThePlan() {
     assertThat(startSubsumesFindReject(".*error: \\w+")).isTrue();
     assertThat(startSubsumesFindReject("[^\\n]*\\bSCRUB:strip_line\\b[^\\n]*\\n?")).isTrue();
-    // The reject plan requires a different literal, which still filters on its own.
+    assertThat(startSubsumesFindReject(".*(?:apple|banana|cherry).*")).isTrue();
+    assertThat(startSubsumesFindReject("(?m)^.*(?:ERROR|WARN).*$")).isTrue();
+    // The reject plan requires a different literal or class, which still filters on its own.
     assertThat(startSubsumesFindReject(".*error:\\[[A-Z]+\\]\\s+code:500\\s+msg:crash")).isFalse();
+    assertThat(startSubsumesFindReject(".*(?:error|fatal|panic):? \\w+")).isFalse();
     // Narrow leading classes and DOTALL keep the reject prefilter.
     assertThat(startSubsumesFindReject("[a-z]+error")).isFalse();
     assertThat(startSubsumesFindReject("(?s).*error: \\w+")).isFalse();

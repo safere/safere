@@ -286,7 +286,6 @@ class GraphemeLinearTimeTest {
                 context.hasEvenRegionalIndicatorsBefore(pos, start);
                 context.hasExtendedPictographicBefore(pos, start);
                 context.hasIndicConjunctLinkerBefore(pos, start);
-                context.hasIndicConjunctSequenceBefore(pos, start);
               }
             }
           });

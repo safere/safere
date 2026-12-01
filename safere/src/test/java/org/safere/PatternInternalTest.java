@@ -121,6 +121,67 @@ class PatternInternalTest {
   }
 
   @Test
+  void failedReverseDfaCompilationIsMemoized() throws Exception {
+    Pattern pattern =
+        Pattern.compile("[a-z]+b", 0, EnginePathOptions.builder().startRegister(false).build());
+    Regexp ast = pattern.ast();
+    assertThat(ast.op).isEqualTo(RegexpOp.CONCAT);
+    Regexp oversized =
+        Regexp.repeat(
+            Parser.parse("[ab]{1000}", ParseFlags.LIKE_PERL), ParseFlags.LIKE_PERL, 1001, 1001);
+    assertThat(Compiler.prepare(oversized)).isNotNull();
+    List<Regexp> oversizedChildren = List.of(oversized);
+    AtomicInteger sourceReads = new AtomicInteger();
+    // Replace the raw AST children with an over-limit repeat so lazy reverse compilation fails.
+    ast.subs =
+        new AbstractList<>() {
+          @Override
+          public Regexp get(int index) {
+            sourceReads.incrementAndGet();
+            return oversizedChildren.get(index);
+          }
+
+          @Override
+          public int size() {
+            return oversizedChildren.size();
+          }
+        };
+
+    assertThat(pattern.flatReverseDfaProg()).isNull();
+    int readsAfterFirstAttempt = sourceReads.get();
+    assertThat(readsAfterFirstAttempt).isPositive();
+
+    assertThat(pattern.flatReverseDfaProg()).isNull();
+    assertThat(pattern.reverseDfaSetup()).isNull();
+    assertThat(pattern.reverseDfa()).isNull();
+    assertThat(sourceReads.get()).isEqualTo(readsAfterFirstAttempt);
+
+    // Unanchored find still succeeds via exact-engine fallback without retrying reverse compile.
+    Matcher matcher = pattern.matcher("123ab456");
+    assertThat(matcher.find()).isTrue();
+    assertThat(matcher.group()).isEqualTo("ab");
+    assertThat(sourceReads.get()).isEqualTo(readsAfterFirstAttempt);
+
+    // Concurrent calls after failure also reuse the memoized result without recompiling.
+    int workers = 8;
+    CyclicBarrier start = new CyclicBarrier(workers);
+    var futures = new ArrayList<Future<Prog>>();
+    try (var executor = Executors.newFixedThreadPool(workers)) {
+      for (int worker = 0; worker < workers; worker++) {
+        futures.add(
+            executor.submit(() -> {
+              start.await();
+              return pattern.flatReverseDfaProg();
+            }));
+      }
+      for (Future<Prog> future : futures) {
+        assertThat(future.get()).isNull();
+      }
+    }
+    assertThat(sourceReads.get()).isEqualTo(readsAfterFirstAttempt);
+  }
+
+  @Test
   void onePassIsBuiltOnFirstUseWhenOnlyMatchesCanUseIt() {
     Pattern pattern = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
     assertThat(pattern.onePassAnalyzed()).isFalse();

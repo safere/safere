@@ -34,12 +34,11 @@ final class GraphemeSupport {
     // Per-input segmentation context remains owned by the matching operation.
   }
 
-  private static final int VISIT_KEY_VARIANT_BITS = 5;
+  private static final int VISIT_KEY_VARIANT_BITS = 4;
   private static final int LOW_SURROGATE_PAIR_VISIBLE = 1;
   private static final int EXTENDED_PICTOGRAPHIC_VISIBLE = 1 << 1;
   private static final int REGIONAL_INDICATOR_ODD = 1 << 2;
   private static final int INDIC_CONJUNCT_LINKER_VISIBLE = 1 << 3;
-  private static final int INDIC_CONJUNCT_SEQUENCE_VISIBLE = 1 << 4;
 
   /**
    * Per-input grapheme segmentation context.
@@ -64,12 +63,10 @@ final class GraphemeSupport {
     private int regionalIndicatorRunStart;
     private int regionalIndicatorRunLength;
     private int extendedPictographicStart;
-    private int indicConjunctSequenceStart;
-    private boolean indicConjunctLinkerSeen;
+    private int indicConjunctLinkerStart;
     private int[][] regionalIndicatorStartsBefore;
     private int[][] regionalIndicatorRunStartBefore;
     private int[][] extendedPictographicStartBefore;
-    private int[][] indicConjunctSequenceStartBefore;
     private int[][] indicConjunctLinkerStartBefore;
 
     private Context(InputScanner text) {
@@ -162,28 +159,11 @@ final class GraphemeSupport {
       if (pos > indicConjunctEnd) {
         extendIndicConjunctData(pos);
       }
-      if (pos == indicConjunctEnd) {
-        return indicConjunctLinkerSeen && indicConjunctSequenceStart > start;
-      }
-      return valueBefore(indicConjunctLinkerStartBefore, pos) > start;
-    }
-
-    boolean hasIndicConjunctSequenceBefore(int pos, int regionStart) {
-      if (text == null) {
-        return false;
-      }
-      int start = Math.max(0, regionStart);
-      if (pos <= start || pos > length()) {
-        return false;
-      }
-      if (pos > indicConjunctEnd) {
-        extendIndicConjunctData(pos);
-      }
-      int sequenceStart =
+      int linkerStart =
           pos == indicConjunctEnd
-              ? indicConjunctSequenceStart
-              : valueBefore(indicConjunctSequenceStartBefore, pos);
-      return sequenceStart > start;
+              ? indicConjunctLinkerStart
+              : valueBefore(indicConjunctLinkerStartBefore, pos);
+      return linkerStart > start;
     }
 
     private void extendRegionalIndicatorRunData(int requestedPos) {
@@ -220,8 +200,7 @@ final class GraphemeSupport {
     private void extendIndicConjunctData(int requestedPos) {
       int pos = indicConjunctEnd;
       // Encode starts as position + 1 so an absent value needs no storage.
-      int sequenceStart = indicConjunctSequenceStart;
-      boolean linkerSeen = indicConjunctLinkerSeen;
+      int linkerStart = indicConjunctLinkerStart;
       while (pos < requestedPos) {
         if (WorkCounterConfig.ENABLED) {
           WorkCounter.record();
@@ -229,28 +208,18 @@ final class GraphemeSupport {
         long decoded = decodeForward(pos);
         int cp = InputScanner.codePoint(decoded);
         int next = InputScanner.position(decoded);
-        if (isIndicConjunctConsonant(cp)) {
-          sequenceStart = pos + 1;
-          linkerSeen = false;
-        } else if (sequenceStart != 0) {
-          if (isIndicConjunctLinker(cp)) {
-            linkerSeen = true;
-          } else if (!isIndicConjunctExtend(cp)) {
-            sequenceStart = 0;
-            linkerSeen = false;
-          }
+        if (isIndicConjunctLinker(cp)) {
+          linkerStart = pos + 1;
+        } else if (linkerStart != 0 && !isIndicConjunctExtend(cp)) {
+          // GB9c requires InCB=Linker InCB=Extend* before InCB=Consonant.
+          linkerStart = 0;
         }
-        indicConjunctSequenceStartBefore =
-            storeBefore(indicConjunctSequenceStartBefore, pos, next, sequenceStart);
-        if (linkerSeen) {
-          indicConjunctLinkerStartBefore =
-              storeBefore(indicConjunctLinkerStartBefore, pos, next, sequenceStart);
-        }
+        indicConjunctLinkerStartBefore =
+            storeBefore(indicConjunctLinkerStartBefore, pos, next, linkerStart);
         pos = next;
       }
       indicConjunctEnd = pos;
-      indicConjunctSequenceStart = sequenceStart;
-      indicConjunctLinkerSeen = linkerSeen;
+      indicConjunctLinkerStart = linkerStart;
     }
 
     private void extendExtendedPictographicData(int requestedPos) {
@@ -424,17 +393,11 @@ final class GraphemeSupport {
     if (graphemeContext.hasExtendedPictographicBefore(pos, start)) {
       variant |= EXTENDED_PICTOGRAPHIC_VISIBLE;
     }
-    int cp = graphemeCodePointAt(text, pos, endPos);
-    int scalarEnd = nextRegionLocalScalarEnd(text, pos, endPos);
-    int nextCp = graphemeCodePointAt(text, scalarEnd, endPos);
-    if (graphemeContext.hasIndicConjunctSequenceBefore(pos, start)) {
-      variant |= INDIC_CONJUNCT_SEQUENCE_VISIBLE;
-    }
-    if ((isIndicConjunctConsonant(cp) && graphemeContext.hasIndicConjunctLinkerBefore(pos, start))
-        || (isIndicConjunctConsonant(nextCp)
-            && graphemeContext.hasIndicConjunctLinkerBefore(scalarEnd, start))) {
+    if (graphemeContext.hasIndicConjunctLinkerBefore(pos, start)) {
       variant |= INDIC_CONJUNCT_LINKER_VISIBLE;
     }
+    int cp = graphemeCodePointAt(text, pos, endPos);
+    int scalarEnd = nextRegionLocalScalarEnd(text, pos, endPos);
     if (isRegionalIndicator(cp)
         && !graphemeContext.hasEvenRegionalIndicatorsBefore(scalarEnd, start)) {
       variant |= REGIONAL_INDICATOR_ODD;
@@ -477,18 +440,11 @@ final class GraphemeSupport {
     if (graphemeContext.hasExtendedPictographicBefore(pos, start)) {
       variant |= EXTENDED_PICTOGRAPHIC_VISIBLE;
     }
-    int codePoint = inputCodePointAt(text, pos, endPos);
-    int scalarEnd = inputNextPos(text, pos, endPos);
-    int nextCodePoint = inputCodePointAt(text, scalarEnd, endPos);
-    if (graphemeContext.hasIndicConjunctSequenceBefore(pos, start)) {
-      variant |= INDIC_CONJUNCT_SEQUENCE_VISIBLE;
-    }
-    if ((isIndicConjunctConsonant(codePoint)
-            && graphemeContext.hasIndicConjunctLinkerBefore(pos, start))
-        || (isIndicConjunctConsonant(nextCodePoint)
-            && graphemeContext.hasIndicConjunctLinkerBefore(scalarEnd, start))) {
+    if (graphemeContext.hasIndicConjunctLinkerBefore(pos, start)) {
       variant |= INDIC_CONJUNCT_LINKER_VISIBLE;
     }
+    int codePoint = inputCodePointAt(text, pos, endPos);
+    int scalarEnd = inputNextPos(text, pos, endPos);
     if (isRegionalIndicator(codePoint)
         && !graphemeContext.hasEvenRegionalIndicatorsBefore(scalarEnd, start)) {
       variant |= REGIONAL_INDICATOR_ODD;

@@ -1,17 +1,23 @@
 # SafeRE Unicode Table Generator
 
-This module generates SafeRE's checked-in Unicode property tables:
+This module generates SafeRE's checked-in Unicode tables from ICU4J
+(`com.ibm.icu.lang.UCharacter`, `UCharacterCategory`, `UScript`, `UProperty`,
+`CharacterProperties`, `UnicodeSet`):
 
-- General categories, scripts, blocks, and most binary properties come from
-  the maintainer-selected JDK's public `java.lang.Character` API.
-- Internal Unicode identifier exception tables come from ICU4J's `ID_Start`
-  and `ID_Continue` properties after subtracting the categories already included
-  by the Java identifier rules; the mirrored class uses `Character.isMirrored`.
-- `White_Space`, `Hex_Digit`, `Grapheme_Cluster_Break`, `Indic_Conjunct_Break`,
-  and `Extended_Pictographic`
-  come from ICU4J (`com.ibm.icu.lang.UCharacter`, `UProperty`, `UnicodeSet`).
-  No private JDK APIs, reflection, module-opening flags, or checked-in UCD text
-  files are used.
+- General categories, scripts, blocks, and binary properties (`Alphabetic`,
+  `White_Space`, `Hex_Digit`, `Extended_Pictographic`, etc.).
+- Internal `java*` character-class tables (`javaMirrored`, plus Unicode
+  identifier exception tables derived from `ID_Start` and `ID_Continue` after
+  subtracting the categories already included by the Java identifier rules).
+- Grapheme segmentation tables (`Grapheme_Cluster_Break` and
+  `Indic_Conjunct_Break`).
+- Default simple case-folding orbits (`UnicodeGeneratedTables.CaseFold.TABLE`)
+  and extra single-code-point upper/lower/title casing links
+  (`UnicodeGeneratedTables.CaseFold.EXTRA_LINKS`).
+
+No runtime `java.lang.Character` Unicode data, private JDK APIs, reflection,
+module-opening flags, or checked-in UCD text files are used during table
+generation.
 
 The generated source is checked in at:
 
@@ -41,16 +47,18 @@ UnicodeTableGenerator [options] [output-file]
                                   (default: safere/src/main/resources/META-INF/LICENSE-Unicode.txt)
 ```
 
-The generator records `UCharacter.getUnicodeVersion()` as
+The generator records `VersionInfo.ICU_VERSION` as
+`UnicodeGeneratedTables.GENERATOR_ICU_VERSION` and
+`UCharacter.getUnicodeVersion()` as
 `UnicodeGeneratedTables.UNICODE_DATA_VERSION`. The generated source carries the
 Unicode license notice, also included in the library JAR as
 `META-INF/LICENSE-Unicode.txt`.
 
 To upgrade Unicode, update `icu4j.version` in the parent `pom.xml` and
-`GraphemeBreakTest.txt`, select a JDK with the same Unicode version for the
-remaining properties, regenerate, and review and
-commit the output together. Run the generator and conformance tests; JDK
-crosschecks supplement the Unicode fixture where versions agree.
+`GraphemeBreakTest.txt`, regenerate, and review and commit the output together.
+Table generation depends only on the pinned ICU4J version, not on the Unicode
+version of the JDK running the generator. Run the generator and conformance
+tests; JDK crosschecks supplement the Unicode fixture where versions agree.
 
 The grapheme conformance tests in `safere-fuzz` use that same ICU version for
 property checks and character segmentation via `BreakIterator`. After regeneration,

@@ -618,7 +618,8 @@ class CrossEngineBenchmarkPlanTest {
   @ParameterizedTest
   @CsvSource({
     "uppercaseLetter,CASE_INSENSITIVE_UNICODE_CASE,ı",
-    "lowercaseLetter,CASE_INSENSITIVE,A",
+    // The JDK admits uppercase letters even when there is no lowercase counterpart.
+    "lowercaseLetter,CASE_INSENSITIVE,ℂ",
     "titlecaseLetter,CASE_INSENSITIVE,A",
     "letterIntersection,CASE_INSENSITIVE,a",
     "blockBasicLatin,CASE_INSENSITIVE,K",

@@ -240,6 +240,30 @@ class CompilerPreparationTest {
   }
 
   @Test
+  void forwardDfaSetupBelongsToTheDfaProgram() throws ReflectiveOperationException {
+    Pattern loopPattern = Pattern.compile("(a?)*b");
+    Prog dfa = loopPattern.flatDfaProg();
+    Prog flat = loopPattern.flatProg();
+    Dfa.Setup setup = loopPattern.forwardDfaSetup();
+    assertThat(dfa.numLoopRegs()).isZero();
+    assertThat(flat.numLoopRegs()).isPositive();
+    assertThat(dfa).isNotSameAs(flat);
+    assertThat(loopPattern.forwardDfaSetup()).isSameAs(setup);
+    Dfa.Setup expected = Dfa.buildSetup(dfa);
+    assertThat(setup.boundaries()).containsExactly(expected.boundaries());
+    assertThat(setup.lowClassMap()).containsExactly(expected.lowClassMap());
+    assertThat(setup.numClasses()).isEqualTo(expected.numClasses());
+    assertThat(setup.splitUnicodeWordClasses()).isEqualTo(expected.splitUnicodeWordClasses());
+
+    Pattern literalPattern = Pattern.compile("needle");
+    assertThat(field(literalPattern, "flatDfaProg")).isNull();
+    assertThat(literalPattern.forwardDfaSetup()).isNotNull();
+    assertThat(field(literalPattern, "flatDfaProg"))
+        .isNotNull()
+        .isSameAs(literalPattern.flatProg());
+  }
+
+  @Test
   void reverseDfaSetupBelongsToTheDfaProgram() {
     Pattern pattern = Pattern.compile("(a?)*b");
     Prog dfa = pattern.flatReverseDfaProg();
@@ -249,7 +273,7 @@ class CompilerPreparationTest {
     assertThat(pattern.reverseDfaSetup()).isSameAs(setup);
     Dfa.Setup expected = Dfa.buildSetup(dfa);
     assertThat(setup.boundaries()).containsExactly(expected.boundaries());
-    assertThat(setup.asciiClassMap()).containsExactly(expected.asciiClassMap());
+    assertThat(setup.lowClassMap()).containsExactly(expected.lowClassMap());
     assertThat(setup.numClasses()).isEqualTo(expected.numClasses());
     assertThat(setup.splitUnicodeWordClasses()).isEqualTo(expected.splitUnicodeWordClasses());
   }

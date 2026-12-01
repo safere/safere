@@ -315,9 +315,10 @@ public final class Matcher implements MatchResult {
 
   /** Returns whether {@link #doFindCore} runs the start accelerator for {@code scanner}. */
   private boolean startSearchRuns(InputScanner scanner) {
-    return text != null
-        || scanner instanceof Utf8InputScanner
-        || scanner instanceof StringRegionInputScanner;
+    return !literalSetExpansionSkipped(searchFrom)
+        && (text != null
+            || scanner instanceof Utf8InputScanner
+            || scanner instanceof StringRegionInputScanner);
   }
 
   /**
@@ -342,6 +343,39 @@ public final class Matcher implements MatchResult {
     return diagnosticsAccumulator() == null
         ? rejectPrefilter.canReject(text, scanner, fromIndex, options)
         : rejectWithDiagnostics(rejectPrefilter, text, scanner, fromIndex, options);
+  }
+
+  /** Consecutive no-skip literal-set searches that start a quarantine. */
+  private static final int LITERAL_SET_DENSE_MISSES = 4;
+
+  private static final int LITERAL_SET_INITIAL_WINDOW = 4096;
+  private static final int LITERAL_SET_MAX_WINDOW = 1 << 16;
+
+  private void resetLiteralSetFallback() {
+    literalSetMisses = 0;
+    literalSetResume = 0;
+    literalSetWindow = LITERAL_SET_INITIAL_WINDOW;
+  }
+
+  /**
+   * Returns whether a search from {@code pos} with a literal-set leading expansion skips the
+   * expansion and starts at {@code pos}, because recent searches found their literal too close to
+   * skip anything.
+   */
+  private boolean literalSetExpansionSkipped(int pos) {
+    return pos < literalSetResume;
+  }
+
+  /** Records a literal-set expansion candidate for {@link #literalSetExpansionSkipped}. */
+  private void noteLiteralSetCandidate(int pos, int candidate) {
+    if (candidate != pos) {
+      literalSetMisses = 0;
+      literalSetWindow = LITERAL_SET_INITIAL_WINDOW;
+    } else if (++literalSetMisses >= LITERAL_SET_DENSE_MISSES) {
+      literalSetMisses = 0;
+      literalSetResume = (int) Math.min(Integer.MAX_VALUE, (long) pos + literalSetWindow);
+      literalSetWindow = Math.min(2 * literalSetWindow, LITERAL_SET_MAX_WINDOW);
+    }
   }
 
   /**
@@ -494,6 +528,21 @@ public final class Matcher implements MatchResult {
    */
   private boolean literalDenseHint;
 
+  /**
+   * Dense-hit fallback for a wide leading expansion with a literal-set inner plan (see {@link
+   * #literalSetExpansionSkipped}). When a few searches in a row find a literal so close that they
+   * skip nothing, as on input with a hit on every line, the per-literal scans cost more than the
+   * forward search they precede, so searches before {@link #literalSetResume} start at their search
+   * start without them. Each quarantine doubles {@link #literalSetWindow}, and a search that skips
+   * ahead resets it. Like {@link #startBackoff}, this only decides whether to call the accelerator
+   * and is cleared with it, so it can cost time but never changes a result. It is kept apart from
+   * {@link #startBackoff}, whose quarantine also stops the forward DFA's start-state fast-forward.
+   */
+  private int literalSetMisses;
+
+  private int literalSetResume;
+  private int literalSetWindow = LITERAL_SET_INITIAL_WINDOW;
+
   private InputScanner graphemeContextInput;
   private int graphemeContextStart;
   private int graphemeContextEnd;
@@ -624,6 +673,7 @@ public final class Matcher implements MatchResult {
     operationPreviousMatchEnd = 0;
     startBackoff = AdaptiveBackoff.NEUTRAL;
     literalDenseHint = false;
+    resetLiteralSetFallback();
   }
 
   private void resetSearchStateForRegionStart() {
@@ -633,6 +683,7 @@ public final class Matcher implements MatchResult {
     operationPreviousMatchEnd = regionStart;
     startBackoff = AdaptiveBackoff.NEUTRAL;
     literalDenseHint = false;
+    resetLiteralSetFallback();
   }
 
   private void rememberPreviousMatchEnd() {
@@ -691,6 +742,7 @@ public final class Matcher implements MatchResult {
     startRegisterLookedUp = false;
     startBackoff = AdaptiveBackoff.NEUTRAL;
     literalDenseHint = false;
+    resetLiteralSetFallback();
     if (bitStateBorrowed && cachedBitState != null) {
       bitStateBorrowed = false;
       cachedBitState = null;
@@ -1027,18 +1079,6 @@ public final class Matcher implements MatchResult {
       end = ascii < 0 ? InputScanner.position(decoded) : end + 1;
     }
     return applyGroupZeroMatchResult(start, end);
-  }
-
-  /**
-   * Checks if the remaining input from {@code offset} is a prefix of the literal pattern but
-   * shorter than it, meaning more input could potentially result in a match.
-   */
-  private boolean isPartialLiteralMatch(String literal, int offset) {
-    int remainingLen = text.length() - offset;
-    if (remainingLen >= literal.length()) {
-      return false;
-    }
-    return literalRegionMatches(literal, offset, remainingLen);
   }
 
   private boolean literalRegionMatches(String literal, int offset, int length) {
@@ -1662,21 +1702,8 @@ public final class Matcher implements MatchResult {
       } else {
         searchFrom++;
       }
-    } else if (parentPattern.hasInternalGraphemeClusterBoundary()
-        && searchFrom < regionEnd
-        && endedAfterCrLf(searchFrom)) {
-      searchFrom++;
     }
     return true;
-  }
-
-  private boolean endedAfterCrLf(int pos) {
-    int visibleStart = transparentBounds ? 0 : regionStart;
-    if (pos < visibleStart + 2) {
-      return false;
-    }
-    InputScanner scanner = activeScanner();
-    return scanner.asciiAt(pos - 2) == '\r' && scanner.asciiAt(pos - 1) == '\n';
   }
 
   private GraphemeSupport.Context graphemeContext(InputScanner scanner) {
@@ -2454,6 +2481,12 @@ public final class Matcher implements MatchResult {
       }
       return le.expandBackward(scanner, innerMatch, fromIndex);
     }
+    boolean literalSet =
+        accelerator instanceof Utf8StartAccelerator.LeadingExpansion le
+            && le.innerLiterals() != null;
+    if (literalSet && literalSetExpansionSkipped(fromIndex)) {
+      return fromIndex;
+    }
     int candidate = Utf8StartAccelerator.findNextCandidate(accelerator, scanner, fromIndex);
     if (candidate < 0) {
       if (strategy != null) {
@@ -2461,6 +2494,9 @@ public final class Matcher implements MatchResult {
       }
     } else {
       chargeStartAcceleration(fromIndex, candidate, scanner.length(), policy);
+      if (literalSet) {
+        noteLiteralSetCandidate(fromIndex, candidate);
+      }
     }
     return candidate;
   }
@@ -2505,6 +2541,12 @@ public final class Matcher implements MatchResult {
       // captures. A DFA budget bailout also resumes from the conservatively expanded start.
       return le.expandBackward(startText, innerMatch, fromIndex);
     }
+    boolean literalSet =
+        accelerator instanceof StringStartAccelerator.LeadingExpansion le
+            && le.innerLiterals() != null;
+    if (literalSet && literalSetExpansionSkipped(fromIndex)) {
+      return fromIndex;
+    }
     int candidate =
         StringStartAccelerator.findNextCandidate(
             accelerator, startText, fromIndex, prog.lineStartUnixLines());
@@ -2524,6 +2566,9 @@ public final class Matcher implements MatchResult {
       }
     } else {
       chargeStartAcceleration(fromIndex, candidate, scanner.length(), policy);
+      if (literalSet) {
+        noteLiteralSetCandidate(fromIndex, candidate);
+      }
     }
     return candidate;
   }
@@ -3008,10 +3053,7 @@ public final class Matcher implements MatchResult {
     // eligible searches; a successful window or a reset/pattern/region change clears the delay.
     int maxBitStateLen = BitState.maxTextSize(prog);
     boolean canUseBitState =
-        enginePathOptions().bitState()
-            && !fullTextRegionContext
-            && !(prog.hasGraphemeSemantics() && !anchored)
-            && !prog.hasGraphemeSemantics();
+        enginePathOptions().bitState() && !fullTextRegionContext && !prog.hasGraphemeSemantics();
     int searchRange = endPos - startPos;
     boolean windowEligible =
         canUseBitState
@@ -3294,12 +3336,7 @@ public final class Matcher implements MatchResult {
    */
   @Override
   public String group(String name) {
-    Objects.requireNonNull(name, "Group name");
-    Integer idx = parentPattern.namedGroups().get(name);
-    if (idx == null) {
-      throw new IllegalArgumentException("No group with name <" + name + ">");
-    }
-    return group(idx);
+    return group(matchedGroupIndex(name));
   }
 
   /**
@@ -3382,12 +3419,7 @@ public final class Matcher implements MatchResult {
    */
   @Override
   public int start(String name) {
-    Objects.requireNonNull(name, "Group name");
-    Integer idx = parentPattern.namedGroups().get(name);
-    if (idx == null) {
-      throw new IllegalArgumentException("No group with name <" + name + ">");
-    }
-    return start(idx);
+    return start(matchedGroupIndex(name));
   }
 
   /**
@@ -3413,12 +3445,7 @@ public final class Matcher implements MatchResult {
    */
   @Override
   public int end(String name) {
-    Objects.requireNonNull(name, "Group name");
-    Integer idx = parentPattern.namedGroups().get(name);
-    if (idx == null) {
-      throw new IllegalArgumentException("No group with name <" + name + ">");
-    }
-    return end(idx);
+    return end(matchedGroupIndex(name));
   }
 
   // ---------------------------------------------------------------------------
@@ -4921,6 +4948,20 @@ public final class Matcher implements MatchResult {
     }
   }
 
+  /**
+   * Resolves a group name for the named-group accessors. As in the JDK, a missing match is reported
+   * before an unknown name.
+   */
+  private int matchedGroupIndex(String name) {
+    Objects.requireNonNull(name, "Group name");
+    checkMatch();
+    Integer idx = parentPattern.namedGroups().get(name);
+    if (idx == null) {
+      throw new IllegalArgumentException("No group with name <" + name + ">");
+    }
+    return idx;
+  }
+
   private void checkGroup(int group) {
     if (group < 0 || group > groupCount()) {
       throw new IndexOutOfBoundsException(
@@ -5239,6 +5280,7 @@ public final class Matcher implements MatchResult {
     // This loop has its own search position, so it starts and leaves the backoff state neutral.
     startBackoff = AdaptiveBackoff.NEUTRAL;
     literalDenseHint = false;
+    resetLiteralSetFallback();
 
     while (searchFrom <= textLen) {
       long packed = findNextMatchPacked(searchFrom, firstEndAnchoredStart);
@@ -5264,6 +5306,7 @@ public final class Matcher implements MatchResult {
     }
     startBackoff = AdaptiveBackoff.NEUTRAL;
     literalDenseHint = false;
+    resetLiteralSetFallback();
     return buffer.size / 2;
   }
 
@@ -5306,14 +5349,8 @@ public final class Matcher implements MatchResult {
     return start;
   }
 
-  private int nextSplitSearchPosition(int start, int end) {
-    if (start == end
-        || (parentPattern.hasInternalGraphemeClusterBoundary()
-            && end < text.length()
-            && endedAfterCrLf(end))) {
-      return end + 1;
-    }
-    return end;
+  private static int nextSplitSearchPosition(int start, int end) {
+    return start == end ? end + 1 : end;
   }
 
   static final int SPLIT_STREAM_CHARACTERISTICS = Spliterator.ORDERED | Spliterator.NONNULL;
@@ -5925,7 +5962,6 @@ public final class Matcher implements MatchResult {
           matcher.applyFullMatchResult(
               new int[] {0, fullMatch ? matcher.text.length() : matchLengthChars});
         } else {
-          if (matcher.isPartialLiteralMatch(literal, 0)) {}
           matcher.applyFailedMatchResult();
         }
         return matcher.hasMatch;

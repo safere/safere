@@ -207,26 +207,28 @@ and SQL-engine types out of the core public API.
 
 ## Unicode data
 
-SafeRE bundles Unicode property and simple-fold tables with the library.
-General categories, scripts, blocks, and binary-property membership use these
-tables. General categories, scripts, blocks, and most binary properties are
-generated using a maintainer-selected JDK's supported `Character` APIs.
-Grapheme properties (`Grapheme_Cluster_Break`, `Indic_Conjunct_Break`, and
-`Extended_Pictographic`) come from ICU4J (`UCharacter` and `UnicodeSet`), without
-consulting private JDK classifiers. Generated data is checked into the repository,
-and the generated source records its provenance.
+SafeRE bundles Unicode property, grapheme, and case-folding tables with the
+library. General categories, scripts, blocks, binary properties, grapheme
+properties (`Grapheme_Cluster_Break`, `Indic_Conjunct_Break`, and
+`Extended_Pictographic`), default simple case-fold orbits, and extra
+single-code-point casing links are all generated from ICU4J (`UCharacter`,
+`UCharacterCategory`, `UScript`, `CharacterProperties`, and `UnicodeSet`),
+without consulting runtime JDK `Character` data or private JDK classifiers.
+Generated data is checked into the repository, and the generated source records
+its provenance (`GENERATOR_ICU_VERSION` and `UNICODE_DATA_VERSION`).
 
 Unicode upgrades are intentional maintenance changes: update the ICU4J generator
-dependency and test fixture, select a JDK with the same Unicode version for the
-remaining properties, regenerate and review the output, and run focused Unicode
-compatibility tests. The [Unicode generator guide](../safere-unicode/README.md)
+dependency and test fixture, regenerate and review the output, and run focused
+Unicode compatibility tests. The [Unicode generator guide](../safere-unicode/README.md)
 describes the workflow.
 
-Some Unicode behavior also uses the runtime JDK: the Java case mappings
-incorporated into the case-equivalence closure. Record the JDK when investigating these behaviors.
-A difference caused by Unicode-version skew must be distinguished from a
-matching-engine bug. Intentional case-fold and boundary differences are recorded
-in the [compatibility policy](../INTENTIONAL_DIVERGENCES.md).
+Unicode property membership and case-equivalence closure use bundled data,
+including property membership for `java*` character classes. Script and block
+alias fallback, named character escapes, and Unicode word boundaries still
+consult the runtime JDK. A difference caused by Unicode-version skew against
+`java.util.regex` must be distinguished from a matching-engine bug. Intentional
+case-fold and boundary differences are recorded in the
+[compatibility policy](../INTENTIONAL_DIVERGENCES.md).
 
 ## Source map
 

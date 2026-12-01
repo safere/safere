@@ -126,6 +126,34 @@ final class EngineEquivalenceFuzzerTest {
   }
 
   @Test
+  void pathsIsolateStartRegisterSearch() {
+    assertThat(EngineEquivalenceFuzzer.PATHS)
+        .contains(EnginePathOptions.builder().startRegister(false).build());
+  }
+
+  @Test
+  void checkExercisesDeferredAndEagerCaptureModes() {
+    Set<CaptureMode> findModes = EnumSet.noneOf(CaptureMode.class);
+    var previous = Pattern.diagnostics();
+    Pattern.setDiagnostics(
+        new SafeReMatchDiagnostics() {
+          @Override
+          public void onOperationCompleted(OperationDiagnostics event) {
+            if (event.operation() == MatchOperation.FIND) {
+              findModes.add(event.captureMode());
+            }
+          }
+        });
+    try {
+      EngineEquivalenceFuzzer.check("([a-z]+)([0-9]+)", "xxabc123yydef45", 0);
+      EngineEquivalenceFuzzer.check("(a?\\b?)*X", "aaX zz aX", 0);
+    } finally {
+      Pattern.setDiagnostics(previous);
+    }
+    assertThat(findModes).contains(CaptureMode.DEFERRED, CaptureMode.EAGER);
+  }
+
+  @Test
   void scalarPrefixesAndGraphemeBoundariesAgreeAcrossSearchPaths() {
     for (String regex :
         new String[] {"\\p{Cs}\\b{g}", "(\\uDC4D)(\\b{g})", "\\p{So}\\b{g}", "\\b{g}([^a])"}) {

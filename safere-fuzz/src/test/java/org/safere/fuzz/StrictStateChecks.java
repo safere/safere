@@ -21,9 +21,13 @@ final class StrictStateChecks {
     var safe = org.safere.Pattern.compile(regex).matcher(input);
     // Execute the entire SafeRE sequence independently even if the oracle later becomes
     // unavailable.
+    assertUnknownNamedGroupRequiresMatch(safe);
     safe.find(start);
     safe.region(start, end).useAnchoringBounds(anchoring).useTransparentBounds(transparent);
-    safe.matches();
+    assertUnknownNamedGroupRequiresMatch(safe);
+    if (!safe.matches()) {
+      assertUnknownNamedGroupRequiresMatch(safe);
+    }
     safe.reset().region(start, end).useAnchoringBounds(anchoring).useTransparentBounds(transparent);
     safe.lookingAt();
     safe.find();
@@ -155,6 +159,12 @@ final class StrictStateChecks {
     assertThatThrownBy(matcher::start).isInstanceOf(IllegalStateException.class);
     assertThatThrownBy(matcher::end).isInstanceOf(IllegalStateException.class);
     assertThat(matcher.toMatchResult().hasMatch()).isFalse();
+  }
+
+  private static void assertUnknownNamedGroupRequiresMatch(org.safere.Matcher matcher) {
+    assertThatThrownBy(() -> matcher.group("missing")).isInstanceOf(IllegalStateException.class);
+    assertThatThrownBy(() -> matcher.start("missing")).isInstanceOf(IllegalStateException.class);
+    assertThatThrownBy(() -> matcher.end("missing")).isInstanceOf(IllegalStateException.class);
   }
 
   static String snapshot(boolean found, MatchResult matcher) {

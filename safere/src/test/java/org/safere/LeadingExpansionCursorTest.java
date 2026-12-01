@@ -140,12 +140,12 @@ class LeadingExpansionCursorTest {
     for (Spec spec : specs) {
       StringStartAccelerator.LeadingExpansion sLe =
           new StringStartAccelerator.LeadingExpansion(
-              spec.cls(), spec.minRep(), spec.maxRep(), false, false, null, spec.sInner());
+              spec.cls(), spec.minRep(), spec.maxRep(), false, false, null, spec.sInner(), null);
       verifyStringExpansion(sLe, spec.text(), false, spec.label());
 
       Utf8StartAccelerator.LeadingExpansion uLe =
           new Utf8StartAccelerator.LeadingExpansion(
-              spec.cls(), spec.minRep(), spec.maxRep(), false, false, null, spec.uInner());
+              spec.cls(), spec.minRep(), spec.maxRep(), false, false, null, spec.uInner(), null);
       verifyUtf8Expansion(uLe, spec.text(), spec.label());
     }
   }
