@@ -539,6 +539,28 @@ class SearchScalingRegressionTest {
     }
   }
 
+  @Test
+  void spacedUnicodeFoldedMatchesDoNotRescanTheTailForTheOtherCase() {
+    String gap = "_".repeat(64);
+    for (String literal : new String[] {"sherlock", "SHERLOCK", "hello", "HELLO"}) {
+      Pattern pattern = Pattern.compile("(?iu)" + literal);
+      String unit = gap + literal;
+      assertThat(pattern.matcher(unit.repeat(200)).results().count()).isEqualTo(200);
+      assertThat(pattern.matcher(unit.repeat(200)).replaceAll("R"))
+          .isEqualTo((gap + "R").repeat(200));
+      assertFindAllWorkIsLinear(
+          size -> pattern.matcher(unit.repeat(size))::find, literal + " with a one-case anchor");
+      long smallerWork =
+          WorkCounter.countForTesting(() -> pattern.matcher(unit.repeat(200)).replaceAll("R"));
+      long largerWork =
+          WorkCounter.countForTesting(() -> pattern.matcher(unit.repeat(1_000)).replaceAll("R"));
+      assertThat(smallerWork).isPositive();
+      assertThat(largerWork)
+          .as("replaceAll must not rescan the tail for the other anchor case: %s", literal)
+          .isLessThan(smallerWork * 6);
+    }
+  }
+
   private static void assertFindAllWorkIsLinear(
       IntFunction<FindIterator> matcher, String inputKind) {
     long smallerWork = WorkCounter.countForTesting(() -> consumeMatches(matcher.apply(200)));

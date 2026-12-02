@@ -3013,19 +3013,18 @@ public final class Matcher implements MatchResult {
     int pos = Math.max(0, fromIndex);
     long verificationWork = 0;
     long workLimit = -1;
-    boolean hasLow = true;
-    boolean hasHigh = (low != high);
-    int nextLow = -1;
-    int nextHigh = -1;
+    boolean twoCases = low != high;
+    int lastStart = length - literalLen;
+    int anchorEnd = lastStart + anchorOffset + 1;
 
-    while (pos <= length - literalLen) {
-      int scalarLimit = Math.min(length - literalLen + 1, pos + 32);
+    while (pos <= lastStart) {
+      int scalarLimit = pos + Math.min(32, lastStart - pos + 1);
       for (; pos < scalarLimit; pos++) {
         if (WorkCounterConfig.ENABLED) {
           WorkCounter.record();
         }
         char c = text.charAt(pos + anchorOffset);
-        if (hasHigh ? (c | 0x20) == low : c == low) {
+        if (twoCases ? (c | 0x20) == low : c == low) {
           if (classHashChain != null) {
             int shift = classHashChain.shiftAt(text, pos);
             if (shift == 0) {
@@ -3049,7 +3048,7 @@ public final class Matcher implements MatchResult {
         }
       }
 
-      if (pos > length - literalLen) {
+      if (pos > lastStart) {
         return -1;
       }
 
@@ -3057,71 +3056,68 @@ public final class Matcher implements MatchResult {
         workLimit = WorkLimit.forRemaining(length - pos);
       }
 
-      int searchFrom = pos + anchorOffset;
-      if (nextLow >= 0 && nextLow < searchFrom) {
-        nextLow = -1;
-      }
-      if (nextHigh >= 0 && nextHigh < searchFrom) {
-        nextHigh = -1;
-      }
-      if (hasLow && nextLow < 0) {
-        nextLow = text.indexOf(low, searchFrom);
-        if (WorkCounterConfig.ENABLED) {
-          WorkCounter.record(nextLow < 0 ? length - searchFrom : nextLow - searchFrom + 1);
-        }
-        if (nextLow < 0) {
-          hasLow = false;
-        }
-      }
-
-      if (hasHigh && nextHigh < 0 && nextLow != searchFrom) {
-        nextHigh = text.indexOf(high, searchFrom);
-        if (WorkCounterConfig.ENABLED) {
-          WorkCounter.record(nextHigh < 0 ? length - searchFrom : nextHigh - searchFrom + 1);
-        }
-        if (nextHigh < 0) {
-          hasHigh = false;
-        }
-      }
-
-      int nextAnchor = Ascii.minNonNegative(nextLow, nextHigh);
+      int nextAnchor = indexOfFoldAnchor(text, low, high, pos + anchorOffset, anchorEnd);
       if (nextAnchor < 0) {
         return -1;
       }
-      if (nextLow == nextAnchor) {
-        nextLow = -1;
-      }
-      if (nextHigh == nextAnchor) {
-        nextHigh = -1;
-      }
       int candidatePos = nextAnchor - anchorOffset;
-      if (WorkLimit.candidateInBounds(candidatePos, pos, length, literalLen)) {
-        if (classHashChain != null) {
-          int shift = classHashChain.shiftAt(text, candidatePos);
-          if (shift == 0) {
-            if (Utf16.regionMatchesUnicodeIgnoreCase(text, candidatePos, literal)) {
-              return candidatePos;
-            }
-            pos = candidatePos + 1;
-          } else {
-            pos = candidatePos + shift;
-            continue;
-          }
-        } else {
+      if (classHashChain != null) {
+        int shift = classHashChain.shiftAt(text, candidatePos);
+        if (shift == 0) {
           if (Utf16.regionMatchesUnicodeIgnoreCase(text, candidatePos, literal)) {
             return candidatePos;
           }
           pos = candidatePos + 1;
-        }
-        verificationWork += literalLen;
-        if (WorkLimit.isExhausted(verificationWork, workLimit)) {
-          return indexOfUnicodeIgnoreCase((CharSequence) text, literal, classHashChain, pos);
+        } else {
+          pos = candidatePos + shift;
+          continue;
         }
       } else {
+        if (Utf16.regionMatchesUnicodeIgnoreCase(text, candidatePos, literal)) {
+          return candidatePos;
+        }
         pos = candidatePos + 1;
+      }
+      verificationWork += literalLen;
+      if (WorkLimit.isExhausted(verificationWork, workLimit)) {
+        return indexOfUnicodeIgnoreCase((CharSequence) text, literal, classHashChain, pos);
       }
     }
     return -1;
+  }
+
+  /**
+   * Finds either case of an ASCII anchor without scanning the whole remaining input for an absent
+   * case on every find. Geometric windows bound the work for a hit by its distance from the search
+   * start plus one initial window.
+   */
+  private static int indexOfFoldAnchor(String text, char low, char high, int from, int end) {
+    if (low == high) {
+      return indexOfAnchorInRange(text, low, from, end);
+    }
+    int window = 256;
+    while (from < end) {
+      int to = from + Math.min(window, end - from);
+      int nextLow = indexOfAnchorInRange(text, low, from, to);
+      int nextHigh = indexOfAnchorInRange(text, high, from, nextLow >= 0 ? nextLow : to);
+      if (nextHigh >= 0) {
+        return nextHigh;
+      }
+      if (nextLow >= 0) {
+        return nextLow;
+      }
+      from = to;
+      window = (int) Math.min((long) window * 2, end - from);
+    }
+    return -1;
+  }
+
+  private static int indexOfAnchorInRange(String text, char anchor, int from, int to) {
+    int hit = text.indexOf(anchor, from, to);
+    if (WorkCounterConfig.ENABLED) {
+      WorkCounter.record(hit < 0 ? to - from : hit - from + 1);
+    }
+    return hit;
   }
 
   /** ASCII case-insensitive indexOf for Java's default CASE_INSENSITIVE semantics. */
@@ -3182,22 +3178,21 @@ public final class Matcher implements MatchResult {
     }
     long verificationWork = 0;
     long workLimit = -1;
-    boolean hasLow = true;
-    boolean hasHigh = (low != high);
-    int nextLow = -1;
-    int nextHigh = -1;
+    boolean twoCases = low != high;
+    int lastStart = length - prefixLen;
+    int anchorEnd = lastStart + anchorOffset + 1;
     int startFrom = anchorOffset == 0 ? 1 : 0;
 
-    while (pos <= length - prefixLen) {
+    while (pos <= lastStart) {
       // Short scalar search for nearby anchor (handles whitespace / short delimiters without
       // indexOf overhead)
-      int scalarLimit = Math.min(length - prefixLen + 1, pos + 32);
+      int scalarLimit = pos + Math.min(32, lastStart - pos + 1);
       for (; pos < scalarLimit; pos++) {
         if (WorkCounterConfig.ENABLED) {
           WorkCounter.record();
         }
         char c = text.charAt(pos + anchorOffset);
-        if (hasHigh ? (c | 0x20) == low : c == low) {
+        if (twoCases ? (c | 0x20) == low : c == low) {
           if (classHashChain != null) {
             int shift = classHashChain.shiftAt(text, pos);
             if (shift == 0) {
@@ -3225,7 +3220,7 @@ public final class Matcher implements MatchResult {
         }
       }
 
-      if (pos > length - prefixLen) {
+      if (pos > lastStart) {
         return -1;
       }
 
@@ -3233,72 +3228,35 @@ public final class Matcher implements MatchResult {
         workLimit = WorkLimit.forRemaining(length - pos);
       }
 
-      int searchFrom = pos + anchorOffset;
-      if (nextLow >= 0 && nextLow < searchFrom) {
-        nextLow = -1;
-      }
-      if (nextHigh >= 0 && nextHigh < searchFrom) {
-        nextHigh = -1;
-      }
-      if (hasLow && nextLow < 0) {
-        nextLow = text.indexOf(low, searchFrom);
-        if (WorkCounterConfig.ENABLED) {
-          WorkCounter.record(nextLow < 0 ? length - searchFrom : nextLow - searchFrom + 1);
-        }
-        if (nextLow < 0) {
-          hasLow = false;
-        }
-      }
-
-      if (hasHigh && nextHigh < 0 && nextLow != searchFrom) {
-        nextHigh = text.indexOf(high, searchFrom);
-        if (WorkCounterConfig.ENABLED) {
-          WorkCounter.record(nextHigh < 0 ? length - searchFrom : nextHigh - searchFrom + 1);
-        }
-        if (nextHigh < 0) {
-          hasHigh = false;
-        }
-      }
-
-      int nextAnchor = Ascii.minNonNegative(nextLow, nextHigh);
+      int nextAnchor = indexOfFoldAnchor(text, low, high, pos + anchorOffset, anchorEnd);
       if (nextAnchor < 0) {
         return -1;
       }
-      if (nextLow == nextAnchor) {
-        nextLow = -1;
-      }
-      if (nextHigh == nextAnchor) {
-        nextHigh = -1;
-      }
       int candidatePos = nextAnchor - anchorOffset;
-      if (WorkLimit.candidateInBounds(candidatePos, pos, length, prefixLen)) {
-        if (classHashChain != null) {
-          int shift = classHashChain.shiftAt(text, candidatePos);
-          if (shift == 0) {
-            if (Ascii.regionMatchesIgnoreCase(text, candidatePos, prefix, prefixLen)) {
-              return candidatePos;
-            }
-            pos = candidatePos + 1;
-          } else {
-            pos = candidatePos + shift;
-            continue;
-          }
-        } else {
+      if (classHashChain != null) {
+        int shift = classHashChain.shiftAt(text, candidatePos);
+        if (shift == 0) {
           if (Ascii.regionMatchesIgnoreCase(text, candidatePos, prefix, prefixLen)) {
             return candidatePos;
           }
           pos = candidatePos + 1;
-        }
-        verificationWork += prefixLen;
-        if (WorkLimit.isExhausted(verificationWork, workLimit)) {
-          if (classHashChain != null) {
-            int result = classHashChain.search(text, pos, workLimit);
-            return result == -2 ? Ascii.indexOfLinearIgnoreCase(text, prefix, pos) : result;
-          }
-          return Ascii.indexOfLinearIgnoreCase(text, prefix, pos);
+        } else {
+          pos = candidatePos + shift;
+          continue;
         }
       } else {
+        if (Ascii.regionMatchesIgnoreCase(text, candidatePos, prefix, prefixLen)) {
+          return candidatePos;
+        }
         pos = candidatePos + 1;
+      }
+      verificationWork += prefixLen;
+      if (WorkLimit.isExhausted(verificationWork, workLimit)) {
+        if (classHashChain != null) {
+          int result = classHashChain.search(text, pos, workLimit);
+          return result == -2 ? Ascii.indexOfLinearIgnoreCase(text, prefix, pos) : result;
+        }
+        return Ascii.indexOfLinearIgnoreCase(text, prefix, pos);
       }
     }
     return -1;
