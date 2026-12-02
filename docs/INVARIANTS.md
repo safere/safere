@@ -210,11 +210,13 @@ candidate starts by code point. A boundary assertion does not make the low
 surrogate of an intact pair a new scalar candidate. The initial Java-index cursor
 can still explicitly designate a low surrogate, including at a region start or
 after empty-match progress. Start acceleration must preserve this distinction.
-BMP-only programs consuming `\X` retain their UTF-16-position search policy so
-they can find suffix-local grapheme clusters; `\X` programs whose scalar
-instructions also match surrogate or supplementary code points step unanchored
-candidates by code point, matching `java.util.regex`'s supplementary search loop
-and SafeRE's code-point prefilters.
+Consuming `\X` programs choose their UTF-16 candidate-start stepping from the
+source pattern, matching `java.util.regex`: patterns without supplementary
+stepping constructs try every UTF-16 offset so they can find suffix-local
+grapheme clusters, while patterns with supplementary stepping constructs step
+unanchored candidates (including at a region end) by code point, keeping only
+the initial search cursor eligible inside a surrogate pair. String reject
+prefilters and start accelerators follow the same candidate-start policy.
 
 ## Matcher operations are state transitions
 

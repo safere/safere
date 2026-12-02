@@ -20,14 +20,26 @@ sealed interface StringStartAccelerator {
    * no acceleration strategy applies.
    */
   static StringStartAccelerator create(MultiAnchorDescriptor descriptor, boolean hasWordBoundary) {
+    return create(descriptor, hasWordBoundary, false);
+  }
+
+  static StringStartAccelerator create(
+      MultiAnchorDescriptor descriptor, boolean hasWordBoundary, boolean searchesEveryUtf16Unit) {
     if (descriptor == null) {
       return null;
     }
-    return create(descriptor.startPlan(), hasWordBoundary);
+    return create(descriptor.startPlan(), hasWordBoundary, searchesEveryUtf16Unit);
   }
 
   static StringStartAccelerator create(
       MultiAnchorDescriptor.StartPlan plan, boolean hasWordBoundary) {
+    return create(plan, hasWordBoundary, false);
+  }
+
+  static StringStartAccelerator create(
+      MultiAnchorDescriptor.StartPlan plan,
+      boolean hasWordBoundary,
+      boolean searchesEveryUtf16Unit) {
     if (plan == null || plan instanceof MultiAnchorDescriptor.StartPlan.None) {
       return null;
     }
@@ -40,19 +52,26 @@ sealed interface StringStartAccelerator {
                   : UnicodeCaseInsensitiveLiteral.create(lit.prefix()))
               : Literal.create(lit.prefix());
       case MultiAnchorDescriptor.StartPlan.CharClass cc ->
-          hasWordBoundary || !cc.scanInfo().isSelective() ? null : CharClass.create(cc.scanInfo());
+          hasWordBoundary || !cc.scanInfo().isSelective()
+              ? null
+              : CharClass.create(cc.scanInfo(), searchesEveryUtf16Unit);
       case MultiAnchorDescriptor.StartPlan.FixedOffset fo ->
           FixedOffset.create(fo.fol(), fo.leadingClass(), fo.leadingLiteral());
       case MultiAnchorDescriptor.StartPlan.FixedOffsetClass fc ->
-          new FixedOffsetClass(CharClass.create(fc.scanInfo()), fc.offset(), fc.leadingClass());
+          new FixedOffsetClass(
+              CharClass.create(fc.scanInfo(), searchesEveryUtf16Unit),
+              fc.offset(),
+              fc.leadingClass());
       case MultiAnchorDescriptor.StartPlan.MultiLiteral ml ->
           hasWordBoundary || ml.fallbackClass() == null || !ml.fallbackClass().isSelective()
               ? null
-              : CharClass.create(ml.fallbackClass());
+              : CharClass.create(ml.fallbackClass(), searchesEveryUtf16Unit);
       case MultiAnchorDescriptor.StartPlan.LeadingExpansion le -> {
         InnerLiteralSet innerLiterals = LeadingExpansion.innerLiterals(le);
         StringStartAccelerator inner =
-            innerLiterals != null ? null : create(le.innerPlan(), hasWordBoundary);
+            innerLiterals != null
+                ? null
+                : create(le.innerPlan(), hasWordBoundary, searchesEveryUtf16Unit);
         yield inner != null || innerLiterals != null
             ? new LeadingExpansion(
                 le.leadingClass(),
@@ -115,7 +134,17 @@ sealed interface StringStartAccelerator {
         }
         yield Utf16.indexOfUnicodeIgnoreCase(text, ucil.prefix(), fromIndex);
       }
-      case CharClass cc -> text.indexOfCharClass(cc.scanInfo(), fromIndex);
+      case CharClass cc -> {
+        if (cc.singleUtf16() >= 0) {
+          yield text.indexOfCodeUnit((char) cc.singleUtf16(), fromIndex, text.length());
+        }
+        if (cc.utf16CodeUnitScan()) {
+          CharClassScanInfo info = cc.scanInfo();
+          yield text.indexOfCodeUnitClass(
+              info.ranges(), info.bitmap0(), info.bitmap1(), fromIndex, text.length());
+        }
+        yield text.indexOfCharClass(cc.scanInfo(), fromIndex);
+      }
       case FixedOffset fo -> fo.findCandidate(text, fromIndex, unixLines);
       case FixedOffsetClass fc -> fc.findCandidate(text, fromIndex, unixLines);
       case LineAnchor la -> la.findCandidate(text, fromIndex, unixLines);
@@ -648,14 +677,23 @@ sealed interface StringStartAccelerator {
    */
   // The lookup table is immutable pattern metadata; array identity and value semantics are unused.
   @SuppressWarnings("ArrayRecordComponent")
-  record CharClass(CharClassScanInfo scanInfo, boolean[] lowTable)
+  record CharClass(
+      CharClassScanInfo scanInfo, boolean[] lowTable, boolean utf16CodeUnitScan, int singleUtf16)
       implements StringStartAccelerator {
 
     /** Code units below this limit are looked up in {@code lowTable}; all are non-surrogates. */
     static final int LOW_TABLE_LIMIT = 0x800;
 
     static CharClass create(CharClassScanInfo scanInfo) {
-      return new CharClass(scanInfo, buildLowTable(scanInfo));
+      return create(scanInfo, false);
+    }
+
+    static CharClass create(CharClassScanInfo scanInfo, boolean searchesEveryUtf16Unit) {
+      int[] ranges = scanInfo.ranges();
+      boolean utf16CodeUnitScan =
+          searchesEveryUtf16Unit && RejectPrefilter.CharClass.overlapsLowSurrogate(ranges);
+      int singleUtf16 = utf16CodeUnitScan ? RejectPrefilter.CharClass.singleBmpChar(ranges) : -1;
+      return new CharClass(scanInfo, buildLowTable(scanInfo), utf16CodeUnitScan, singleUtf16);
     }
 
     @Override
@@ -664,16 +702,26 @@ sealed interface StringStartAccelerator {
     }
 
     int findCandidate(String text, int fromIndex, boolean unixLines) {
+      if (singleUtf16 >= 0) {
+        return StringInputScanner.indexOfCodeUnit(
+            text, (char) singleUtf16, fromIndex, text.length());
+      }
       // Three members cost three intrinsic passes over a gap, which has not been measured against
       // the table scan below, so only one- and two-member sets take the per-member search.
       if (scanInfo instanceof CharClassScanInfo.SmallSet smallSet && smallSet.chars().length <= 2) {
         return StringInputScanner.indexOfSmallSet(text, smallSet.chars(), fromIndex);
       }
-      return indexOfCharClass(text, lowTable, scanInfo.ranges(), scanInfo.isAscii(), fromIndex);
+      return indexOfCharClass(
+          text, lowTable, scanInfo.ranges(), scanInfo.isAscii(), utf16CodeUnitScan, fromIndex);
     }
 
     private static int indexOfCharClass(
-        String text, boolean[] lowTable, int[] ranges, boolean isAscii, int fromIndex) {
+        String text,
+        boolean[] lowTable,
+        int[] ranges,
+        boolean isAscii,
+        boolean utf16CodeUnitScan,
+        int fromIndex) {
       int length = text.length();
       int index = fromIndex;
       while (index < length) {
@@ -693,7 +741,7 @@ sealed interface StringStartAccelerator {
         if (!isAscii && Matcher.binarySearchRanges(ranges, cp)) {
           return index;
         }
-        index += Character.charCount(cp);
+        index += utf16CodeUnitScan ? 1 : Character.charCount(cp);
       }
       return -1;
     }

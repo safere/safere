@@ -125,9 +125,23 @@ class EnginePathEquivalenceTest {
             "foo|\\X?[\\uDC00]",
             "[\\uDC00]\\X?",
             "\\X?\\p{Cs}",
-            "(?:\\Xz)|(?:\\p{Cs})")) {
+            "(?:\\Xz)|(?:\\p{Cs})",
+            ".z|\\X\\X",
+            "\\X\\X|[\\D&&a]",
+            "\\X\\X|[\\uDC00]{0}z",
+            "\\X?\\uDC00z",
+            "\\uDC00z\\X?",
+            "\\X?(\\uDC00z|a)",
+            "(\\uDC00z|a)\\X?")) {
       for (String input :
-          List.of("\uD800\uDC00", "a\uD800\uDC00", "\uD800\uDC00\uDC00", "\uD83D\uDC4D\uD83D")) {
+          List.of(
+              "\uD800\uDC00",
+              "\uD800\uDC00z",
+              "\uD83C\uDDFA\uD83C\uDDF8",
+              "a\uD800\uDC00",
+              "\uD800\uDC00\uDC00",
+              "\uD83D\uDC4D\uD83D",
+              "zzzz")) {
         assertEquivalent(regex, input, nfaOnly);
       }
     }

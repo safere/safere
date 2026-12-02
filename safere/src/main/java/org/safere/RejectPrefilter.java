@@ -138,20 +138,30 @@ sealed interface RejectPrefilter
   }
 
   static RejectPrefilter create(MultiAnchorDescriptor descriptor) {
+    return create(descriptor, false);
+  }
+
+  static RejectPrefilter create(MultiAnchorDescriptor descriptor, boolean searchesEveryUtf16Unit) {
     if (descriptor == null) {
       return null;
     }
-    return create(descriptor.rejectPlan());
+    return create(descriptor.rejectPlan(), searchesEveryUtf16Unit);
   }
 
   static RejectPrefilter create(MultiAnchorDescriptor.RejectPlan plan) {
+    return create(plan, false);
+  }
+
+  static RejectPrefilter create(
+      MultiAnchorDescriptor.RejectPlan plan, boolean searchesEveryUtf16Unit) {
     if (plan == null || plan instanceof MultiAnchorDescriptor.RejectPlan.None) {
       return null;
     }
     return switch (plan) {
       case MultiAnchorDescriptor.RejectPlan.None ignored -> null;
       case MultiAnchorDescriptor.RejectPlan.RequiredLiteral l -> Literal.create(l.literal());
-      case MultiAnchorDescriptor.RejectPlan.RequiredCharClass c -> CharClass.create(c.scanInfo());
+      case MultiAnchorDescriptor.RejectPlan.RequiredCharClass c ->
+          CharClass.create(c.scanInfo(), searchesEveryUtf16Unit);
       case MultiAnchorDescriptor.RejectPlan.DisjointLiterals d ->
           DisjointLiterals.create(d.literals());
       case MultiAnchorDescriptor.RejectPlan.EndAnchoredSuffix s ->
@@ -161,7 +171,7 @@ sealed interface RejectPrefilter
       case MultiAnchorDescriptor.RejectPlan.Composite comp -> {
         List<RejectPrefilter> list = new ArrayList<>();
         for (MultiAnchorDescriptor.RejectPlan p : comp.plans()) {
-          RejectPrefilter filter = create(p);
+          RejectPrefilter filter = create(p, searchesEveryUtf16Unit);
           if (filter != null) {
             if (filter instanceof Composite subComp) {
               list.addAll(List.of(subComp.filters()));
@@ -252,18 +262,47 @@ sealed interface RejectPrefilter
       long bitmap1,
       int singleAscii,
       char[] smallChars,
-      byte[] nonAsciiUtf8)
+      byte[] nonAsciiUtf8,
+      boolean utf16CodeUnitScan,
+      int singleUtf16)
       implements RejectPrefilter {
 
     static CharClass create(CharClassScanInfo scanInfo) {
+      return create(scanInfo, false);
+    }
+
+    static CharClass create(CharClassScanInfo scanInfo, boolean searchesEveryUtf16Unit) {
       char[] small = smallChars(scanInfo);
+      int[] ranges = scanInfo.ranges();
+      boolean utf16CodeUnitScan = searchesEveryUtf16Unit && overlapsLowSurrogate(ranges);
+      int singleUtf16 = utf16CodeUnitScan ? singleBmpChar(ranges) : -1;
       return new CharClass(
-          scanInfo.ranges(),
+          ranges,
           scanInfo.bitmap0(),
           scanInfo.bitmap1(),
           singleAscii(scanInfo),
           small,
-          nonAsciiUtf8OfMixedPair(small));
+          nonAsciiUtf8OfMixedPair(small),
+          utf16CodeUnitScan,
+          singleUtf16);
+    }
+
+    static boolean overlapsLowSurrogate(int[] ranges) {
+      for (int i = 0; i < ranges.length; i += 2) {
+        if (ranges[i] > Character.MAX_LOW_SURROGATE) {
+          break;
+        }
+        if (ranges[i + 1] >= Character.MIN_LOW_SURROGATE) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    static int singleBmpChar(int[] ranges) {
+      return ranges.length == 2 && ranges[0] == ranges[1] && ranges[0] <= Character.MAX_VALUE
+          ? ranges[0]
+          : -1;
     }
 
     /**
@@ -318,6 +357,13 @@ sealed interface RejectPrefilter
           return rejectsSmall(text, searchFrom);
         }
         int length = text.length();
+        if (utf16CodeUnitScan) {
+          return (singleUtf16 >= 0
+                  ? StringInputScanner.indexOfCodeUnit(text, (char) singleUtf16, searchFrom, length)
+                  : StringInputScanner.indexOfCodeUnitClass(
+                      text, ranges, bitmap0, bitmap1, searchFrom, length))
+              < 0;
+        }
         return (singleAscii >= 0
                 ? StringInputScanner.indexOfAscii(text, singleAscii, searchFrom, length)
                 : StringInputScanner.indexOfCodePointClass(
@@ -329,6 +375,23 @@ sealed interface RejectPrefilter
       }
       if (scanner != null) {
         int limit = scanner.length();
+        if (utf16CodeUnitScan) {
+          if (scanner instanceof StringRegionInputScanner regionScanner) {
+            return (singleUtf16 >= 0
+                    ? regionScanner.indexOfCodeUnit((char) singleUtf16, searchFrom, limit)
+                    : regionScanner.indexOfCodeUnitClass(
+                        ranges, bitmap0, bitmap1, searchFrom, limit))
+                < 0;
+          }
+          if (scanner instanceof StringInputScanner stringScanner) {
+            return (singleUtf16 >= 0
+                    ? stringScanner.indexOfCodeUnit((char) singleUtf16, searchFrom, limit)
+                    : stringScanner.indexOfCodeUnitClass(
+                        ranges, bitmap0, bitmap1, searchFrom, limit))
+                < 0;
+          }
+          return false;
+        }
         return (singleAscii >= 0
                 ? scanner.indexOfAscii(singleAscii, searchFrom, limit)
                 : scanner.indexOfCodePointClass(ranges, bitmap0, bitmap1, searchFrom, limit))
@@ -339,15 +402,19 @@ sealed interface RejectPrefilter
 
     private boolean rejectsRegion(
         InputScanner scanner, int start, int end, RegionClassSearch searches) {
+      if (utf16CodeUnitScan) {
+        if (scanner instanceof StringInputScanner stringScanner) {
+          return (singleUtf16 >= 0
+                  ? stringScanner.indexOfCodeUnit((char) singleUtf16, start, end)
+                  : stringScanner.indexOfCodeUnitClass(ranges, bitmap0, bitmap1, start, end))
+              < 0;
+        }
+        return false;
+      }
       // Only low-surrogate membership distinguishes scalar rejection from the grapheme NFA's
       // UTF-16 candidate policy. Leave unrelated classes on the existing engine path.
-      for (int i = 0; i < ranges.length; i += 2) {
-        if (ranges[i] > Character.MAX_LOW_SURROGATE) {
-          break;
-        }
-        if (ranges[i + 1] >= Character.MIN_LOW_SURROGATE) {
-          return !searches.contains(this, scanner, start, end);
-        }
+      if (overlapsLowSurrogate(ranges)) {
+        return !searches.contains(this, scanner, start, end);
       }
       return false;
     }

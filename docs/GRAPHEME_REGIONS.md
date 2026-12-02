@@ -89,17 +89,21 @@ instruction elsewhere in the program from changing ordinary assertion context.
 
 For `find()`, candidate-start and continuation rules are also part of the contract.
 Ordinary prefix searches skip complete code points. Consuming grapheme programs
-try each UTF-16 offset for BMP-only patterns (matching `java.util.regex`'s `Start`
-loop, including the low half of a complete pair), and step unanchored candidates
-by code-point boundaries (plus explicit search/region starts) when the program's
-scalar instructions also match surrogate or supplementary code points (matching
-`java.util.regex`'s `StartS` loop and SafeRE's code-point prefilters). Changing
-the grapheme constructs can therefore change the available search candidates
-without changing the meaning of an anchored branch. The generic composition
-comparison of complete find traces uses inputs without complete pairs;
-supplementary search behavior has separate explicit expectations. Boundary-only
-grapheme programs retain scalar candidate starts, including when start
-acceleration is disabled.
+choose their candidate-start stepping from the source pattern (matching
+`java.util.regex`'s `hasSupplementary` policy): patterns without supplementary
+or surrogate-stepping constructs try each UTF-16 offset (matching `Start`,
+including the low half of a complete pair), while patterns with supplementary
+or surrogate-stepping constructs step unanchored candidates by code-point
+boundaries (matching `StartS`, keeping the initial search cursor eligible and
+applying the boundary rule to later candidate starts, including the region end).
+String reject prefilters and start accelerators follow the same policy, using
+UTF-16 code-unit scans for low-surrogate classes when the pattern steps every
+UTF-16 offset. Changing the grapheme constructs can therefore change the
+available search candidates without changing the meaning of an anchored branch.
+The generic composition comparison of complete find traces uses inputs without
+complete pairs; supplementary search behavior has separate explicit expectations.
+Boundary-only grapheme programs retain scalar candidate starts, including when
+start acceleration is disabled.
 
 Opaque grapheme searches preserve the scalar-class rejection and candidate selection
 used by independent String input. Required-class existence checks probe the current

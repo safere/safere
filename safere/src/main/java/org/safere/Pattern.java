@@ -377,14 +377,16 @@ public final class Pattern implements Serializable {
     boolean wideLeadingExpansion =
         this.multiAnchor.startPlan() instanceof MultiAnchorDescriptor.StartPlan.LeadingExpansion le
             && MultiAnchorCompiler.isWideLeadingClass(le.leadingClass());
-    // A String program containing \X may start at the low half of a surrogate pair. A scalar
-    // backward walk can see the excluded pair and miss a valid start at its low surrogate.
+    // A String program that searches every UTF-16 code unit may start at the low half of a
+    // surrogate pair. A scalar backward walk can see the excluded pair and miss a valid start at
+    // its low surrogate.
     this.stringStartAccelerator =
-        wideLeadingExpansion && prog.hasGraphemeClusterInstruction()
+        wideLeadingExpansion && prog.searchesEveryUtf16Unit()
             ? null
-            : StringStartAccelerator.create(this.multiAnchor, prog.hasWordBoundary());
+            : StringStartAccelerator.create(
+                this.multiAnchor, prog.hasWordBoundary(), prog.searchesEveryUtf16Unit());
     this.enginePathOptions = enginePathOptions;
-    this.rejectPrefilter = RejectPrefilter.create(this.multiAnchor);
+    this.rejectPrefilter = RejectPrefilter.create(this.multiAnchor, prog.searchesEveryUtf16Unit());
     this.innerLiteralSearch =
         enginePathOptions.startAcceleration()
                 && enginePathOptions.literalFastPaths()
@@ -590,13 +592,15 @@ public final class Pattern implements Serializable {
     Objects.requireNonNull(enginePathOptions, "enginePathOptions");
     int effectiveFlags = effectiveFlags(flags);
     int parseFlags = toParseFlags(effectiveFlags);
-    Regexp re = Parser.parse(regex, parseFlags);
+    Parser.ParseResult parsed = Parser.parsePattern(regex, parseFlags);
+    Regexp re = parsed.regexp();
     Compiler.Prepared prepared = Compiler.prepare(re);
     Prog compiled = Compiler.compile(prepared, false);
     if (compiled == null) {
       throw new PatternSyntaxException("compiled program too large", regex, -1);
     }
     compiled.setUnixLines((effectiveFlags & UNIX_LINES) != 0);
+    compiled.setHasSupplementary(parsed.hasSupplementary());
     // Language-shape accelerators should see through source-only grouping. Correctness guards
     // below still inspect the source AST because source quantifiers carry matching semantics that
     // simplification deliberately lowers away.
@@ -1595,10 +1599,12 @@ public final class Pattern implements Serializable {
     }
     int candidate =
         StringStartAccelerator.findNextCandidate(stringStartAccelerator, text, 0, unixLines);
-    while (candidate > 0 && !scanner.isCodePointBoundary(candidate)) {
-      candidate =
-          StringStartAccelerator.findNextCandidate(
-              stringStartAccelerator, text, candidate + 1, unixLines);
+    if (!prog.searchesEveryUtf16Unit()) {
+      while (candidate > 0 && !scanner.isCodePointBoundary(candidate)) {
+        candidate =
+            StringStartAccelerator.findNextCandidate(
+                stringStartAccelerator, text, candidate + 1, unixLines);
+      }
     }
     return candidate;
   }

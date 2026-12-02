@@ -46,7 +46,7 @@ final class Prog {
   private int numLoopRegs;
   private boolean hasGraphemeSemantics;
   private boolean hasGraphemeClusterInstruction;
-  private boolean hasSurrogateOrSupplementary;
+  private boolean hasSupplementary;
   private boolean hasWordBoundary;
   private boolean hasTextAnchor;
   private boolean hasEmptyWidth;
@@ -87,7 +87,7 @@ final class Prog {
     this.numLoopRegs = other.numLoopRegs;
     this.hasGraphemeSemantics = other.hasGraphemeSemantics;
     this.hasGraphemeClusterInstruction = other.hasGraphemeClusterInstruction;
-    this.hasSurrogateOrSupplementary = other.hasSurrogateOrSupplementary;
+    this.hasSupplementary = other.hasSupplementary;
     this.hasWordBoundary = other.hasWordBoundary;
     this.hasTextAnchor = other.hasTextAnchor;
     this.hasEmptyWidth = other.hasEmptyWidth;
@@ -143,8 +143,6 @@ final class Prog {
     instArray = instructions.toArray(new Inst[0]);
     hasGraphemeSemantics = computeHasGraphemeSemantics();
     hasGraphemeClusterInstruction = computeHasGraphemeClusterInstruction();
-    hasSurrogateOrSupplementary =
-        hasGraphemeClusterInstruction && computeHasSurrogateOrSupplementary();
     hasWordBoundary = computeHasWordBoundary();
     hasTextAnchor = computeHasTextAnchor();
     hasEmptyWidth = false;
@@ -353,72 +351,19 @@ final class Prog {
   }
 
   /**
-   * Returns true if this grapheme-consuming program also contains a scalar range or character class
-   * that matches any surrogate or supplementary code point.
+   * Records whether the source pattern uses supplementary/surrogate code-point candidate stepping,
+   * matching {@link java.util.regex.Pattern}'s search policy.
    */
-  boolean hasSurrogateOrSupplementary() {
-    return hasSurrogateOrSupplementary;
+  void setHasSupplementary(boolean hasSupplementary) {
+    this.hasSupplementary = hasSupplementary;
   }
 
-  private boolean computeHasSurrogateOrSupplementary() {
-    int n = instArray.length;
-    if (start <= 0 || start >= n) {
-      return false;
-    }
-    boolean[] visited = new boolean[n];
-    IntArrayList stack = new IntArrayList(Math.min(n, 32));
-    visited[start] = true;
-    stack.add(start);
-    while (!stack.isEmpty()) {
-      int id = stack.removeLast();
-      Inst ip = instArray[id];
-      if (ip.opCode == InstOp.OP_CHAR_RANGE) {
-        if (matchesSurrogateOrSupplementary(ip.lo, ip.hi)) {
-          return true;
-        }
-      } else if (ip.opCode == InstOp.OP_CHAR_CLASS) {
-        int[] ranges = ip.ranges;
-        for (int j = 0; j < ranges.length; j += 2) {
-          if (matchesSurrogateOrSupplementary(ranges[j], ranges[j + 1])) {
-            return true;
-          }
-        }
-      }
-      if (didFlatten && !ip.last) {
-        pushIfUnvisited(id + 1, n, visited, stack);
-      }
-      switch (ip.op) {
-        case ALT, ALT_MATCH, PROGRESS_CHECK -> {
-          pushIfUnvisited(ip.out, n, visited, stack);
-          pushIfUnvisited(ip.out1, n, visited, stack);
-        }
-        case NOP,
-            CAPTURE,
-            LOOP_ENTER,
-            EMPTY_WIDTH,
-            PREVIOUS_MATCH_END,
-            CHAR_RANGE,
-            CHAR_CLASS,
-            GRAPHEME_CLUSTER ->
-            pushIfUnvisited(ip.out, n, visited, stack);
-        case MATCH, FAIL -> {
-          // Terminal instructions have no successors.
-        }
-      }
-    }
-    return false;
-  }
-
-  private static void pushIfUnvisited(int target, int n, boolean[] visited, IntArrayList stack) {
-    if (target > 0 && target < n && !visited[target]) {
-      visited[target] = true;
-      stack.add(target);
-    }
-  }
-
-  private static boolean matchesSurrogateOrSupplementary(int lo, int hi) {
-    return hi >= Character.MIN_SURROGATE
-        && (lo <= Character.MAX_SURROGATE || hi >= Character.MIN_SUPPLEMENTARY_CODE_POINT);
+  /**
+   * Returns true if unanchored UTF-16 searches step candidate starts by every UTF-16 code unit,
+   * including the low half of an intact surrogate pair.
+   */
+  boolean searchesEveryUtf16Unit() {
+    return hasGraphemeClusterInstruction && !hasSupplementary;
   }
 
   private boolean computeHasGraphemeSemantics() {
