@@ -71,6 +71,13 @@ final class MultiAnchorDescriptor {
     return startPlan instanceof StartPlan.Literal lit && lit.foldCase();
   }
 
+  boolean prefixUnicodeFold() {
+    if (startAnchored) {
+      return false;
+    }
+    return startPlan instanceof StartPlan.Literal lit && lit.unicodeFold();
+  }
+
   CharClassScanInfo charClassPrefix() {
     if (startAnchored) {
       return null;
@@ -164,7 +171,18 @@ final class MultiAnchorDescriptor {
       static final None INSTANCE = new None();
     }
 
-    record Literal(String prefix, boolean foldCase) implements StartPlan {
+    record Literal(
+        String prefix,
+        boolean foldCase,
+        boolean unicodeFold,
+        boolean utf8Compatible,
+        CharClassScanInfo utf8FallbackClass)
+        implements StartPlan {
+      /** Convenience constructor for ASCII-only or uniform-UTF-8-width folded literals. */
+      Literal(String prefix, boolean foldCase) {
+        this(prefix, foldCase, foldCase && !Ascii.isAscii(prefix), true, null);
+      }
+
       public Literal {
         Objects.requireNonNull(prefix, "prefix");
       }
