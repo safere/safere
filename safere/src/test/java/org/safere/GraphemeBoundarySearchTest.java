@@ -105,7 +105,15 @@ class GraphemeBoundarySearchTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"\\X?[\\uDC00]", "\\X?[\\uDC00]|foo", "[\\uDC00]\\X?"})
+  @ValueSource(
+      strings = {
+        "\\X?[\\uDC00]",
+        "\\X?[\\uDC00]|foo",
+        "foo|\\X?[\\uDC00]",
+        "[\\uDC00]\\X?",
+        "\\X?\\p{Cs}",
+        "(?:\\Xz)|(?:\\p{Cs})"
+      })
   void graphemeClusterDoesNotStartCandidatesInsideSurrogatePairs(String regex) {
     String input = "\uD800\uDC00";
     Pattern pattern = Pattern.compile(regex);

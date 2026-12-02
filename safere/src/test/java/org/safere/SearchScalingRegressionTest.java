@@ -62,25 +62,44 @@ class SearchScalingRegressionTest {
 
   @Test
   void backwardMovingOpaqueRegionsReuseTheAbsentScalarInterior() {
-    for (String regex : new String[] {"\\X?\\p{Cs}", "\\X?[\\uD83D\\uDE00]"}) {
+    for (String regex : new String[] {"\\X?\\p{Cs}", "\\X?[\\uDE00\\uD83D]"}) {
       Pattern pattern = Pattern.compile(regex);
       long[] work = new long[2];
       for (int index = 0; index < work.length; index++) {
         int pairs = index == 0 ? 200 : 1000;
-        String input = "a" + "😀".repeat(pairs) + "\uD83Dxy";
+        String input = "a" + "😀".repeat(pairs) + "xy";
         Matcher matcher = pattern.matcher(input);
         work[index] =
             WorkCounter.countForTesting(() -> {
               for (int start = 2 * pairs - 1; start >= 1; start -= 2) {
                 matcher.region(start, input.length());
-                assertThat(matcher.find()).isTrue();
+                assertThat(matcher.find()).isFalse();
               }
             });
       }
       assertThat(work[0]).isPositive();
       assertThat(work[1])
-          .as("backward region starts must not repeat tail scans: %s", regex)
+          .as("backward region starts must not repeat absent interior scans: %s", regex)
           .isLessThan(work[0] * 6);
+
+      RejectPrefilter.CharClass cc = (RejectPrefilter.CharClass) pattern.findRejectPrefilter();
+      long[] hitWork = new long[2];
+      for (int index = 0; index < hitWork.length; index++) {
+        int pairs = index == 0 ? 200 : 1000;
+        String input = "a" + "😀".repeat(pairs) + "\uD83Dxy";
+        RegionClassSearch searches = new RegionClassSearch();
+        InputScanner scanner = new StringInputScanner(input);
+        hitWork[index] =
+            WorkCounter.countForTesting(() -> {
+              for (int start = 2 * pairs - 1; start >= 1; start -= 2) {
+                assertThat(searches.contains(cc, scanner, start, input.length())).isTrue();
+              }
+            });
+      }
+      assertThat(hitWork[0]).isPositive();
+      assertThat(hitWork[1])
+          .as("backward region starts must not repeat tail scans before a hit: %s", regex)
+          .isLessThan(hitWork[0] * 6);
     }
   }
 
@@ -90,17 +109,33 @@ class SearchScalingRegressionTest {
     long[] work = new long[2];
     for (int index = 0; index < work.length; index++) {
       int pairs = index == 0 ? 128 : 8192;
-      String input = "a" + "😀".repeat(pairs + 1) + "!";
-      Matcher matcher = pattern.matcher(input).region(1, 2 * pairs + 2);
+      String input = "a😀\uDE00" + "😀".repeat(pairs + 1) + "!";
+      Matcher matcher = pattern.matcher(input).region(1, 2 * pairs + 5);
       work[index] =
           WorkCounter.countForTesting(() -> {
             assertThat(matcher.find()).isTrue();
-            assertThat(matcher.start()).isEqualTo(2);
-            assertThat(matcher.end()).isEqualTo(3);
+            assertThat(matcher.start()).isEqualTo(1);
+            assertThat(matcher.end()).isEqualTo(4);
           });
     }
     assertThat(work[0]).isPositive();
     assertThat(work[1]).as("first result must not scan the tail").isEqualTo(work[0]);
+
+    RejectPrefilter.CharClass cc = (RejectPrefilter.CharClass) pattern.findRejectPrefilter();
+    long[] probeWork = new long[2];
+    for (int index = 0; index < probeWork.length; index++) {
+      int pairs = index == 0 ? 128 : 8192;
+      String input = "a" + "😀".repeat(pairs + 1) + "!";
+      RegionClassSearch searches = new RegionClassSearch();
+      InputScanner scanner = new StringInputScanner(input);
+      probeWork[index] =
+          WorkCounter.countForTesting(
+              () -> assertThat(searches.contains(cc, scanner, 1, 2 * pairs + 2)).isTrue());
+    }
+    assertThat(probeWork[0]).isPositive();
+    assertThat(probeWork[1])
+        .as("terminal witness probe must be constant-time")
+        .isEqualTo(probeWork[0]);
   }
 
   @Test

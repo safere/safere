@@ -118,8 +118,16 @@ class EnginePathEquivalenceTest {
             .bitState(false)
             .lazyCaptureExtraction(false)
             .build();
-    for (String regex : List.of("\\X?[\\uDC00]", "\\X?[\\uDC00]|foo", "[\\uDC00]\\X?")) {
-      for (String input : List.of("\uD800\uDC00", "a\uD800\uDC00", "\uD800\uDC00\uDC00")) {
+    for (String regex :
+        List.of(
+            "\\X?[\\uDC00]",
+            "\\X?[\\uDC00]|foo",
+            "foo|\\X?[\\uDC00]",
+            "[\\uDC00]\\X?",
+            "\\X?\\p{Cs}",
+            "(?:\\Xz)|(?:\\p{Cs})")) {
+      for (String input :
+          List.of("\uD800\uDC00", "a\uD800\uDC00", "\uD800\uDC00\uDC00", "\uD83D\uDC4D\uD83D")) {
         assertEquivalent(regex, input, nfaOnly);
       }
     }

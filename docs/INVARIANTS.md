@@ -210,8 +210,11 @@ candidate starts by code point. A boundary assertion does not make the low
 surrogate of an intact pair a new scalar candidate. The initial Java-index cursor
 can still explicitly designate a low surrogate, including at a region start or
 after empty-match progress. Start acceleration must preserve this distinction.
-Programs consuming `\X` retain their UTF-16-position search policy so they can
-find suffix-local grapheme clusters.
+BMP-only programs consuming `\X` retain their UTF-16-position search policy so
+they can find suffix-local grapheme clusters; `\X` programs whose scalar
+instructions also match surrogate or supplementary code points step unanchored
+candidates by code point, matching `java.util.regex`'s supplementary search loop
+and SafeRE's code-point prefilters.
 
 ## Matcher operations are state transitions
 

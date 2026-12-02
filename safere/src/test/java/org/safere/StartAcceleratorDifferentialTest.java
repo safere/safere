@@ -33,23 +33,58 @@ class StartAcceleratorDifferentialTest {
   void wideExpansionsPreserveGraphemeProgramLowSurrogateStarts(String excluded) {
     String padding = "p".repeat(300);
     String text = padding + excluded + "error!";
+    String withStandalone = padding + excluded + excluded.substring(1) + "error!";
     for (String repetition : List.of("+", "+?", "{1,3}")) {
       String regex = "([^" + excluded + "]" + repetition + ")error\\X";
       Pattern accelerated = Pattern.compile(regex, 0, ACCELERATED);
       Pattern control = Pattern.compile(regex, 0, UNACCELERATED);
-      Matcher expected = control.matcher(text);
-      assertThat(expected.find()).isTrue();
-      assertThat(expected.start()).isEqualTo(padding.length() + 1);
-      assertThat(expected.group(1)).isEqualTo(excluded.substring(1));
+      java.util.regex.Pattern jdk = java.util.regex.Pattern.compile(regex);
+
+      // Surrogate/supplementary grapheme patterns skip mid-surrogate starts on unanchored find().
+      assertThat(jdk.matcher(text).find()).isFalse();
+      assertThat(control.matcher(text).find()).isFalse();
+      for (CharSequence input : List.of(text, CharBuffer.wrap(text))) {
+        assertThat(accelerated.matcher(input).find())
+            .as("%s on %s", regex, input.getClass())
+            .isFalse();
+      }
+      assertThat(accelerated.asPredicate().test(text)).isFalse();
+
+      // Explicit low-surrogate cursors still match starting at the low half.
+      int lowStart = padding.length() + 1;
+      java.util.regex.Matcher jdkExplicit = jdk.matcher(text);
+      assertThat(jdkExplicit.find(lowStart)).isTrue();
+      Matcher expectedExplicit = control.matcher(text);
+      assertThat(expectedExplicit.find(lowStart)).isTrue();
+      assertThat(expectedExplicit.start()).isEqualTo(jdkExplicit.start());
+      assertThat(expectedExplicit.end()).isEqualTo(jdkExplicit.end());
+      assertThat(expectedExplicit.group(1)).isEqualTo(excluded.substring(1));
       for (CharSequence input : List.of(text, CharBuffer.wrap(text))) {
         Matcher actual = accelerated.matcher(input);
-        assertThat(actual.find()).as("%s on %s", regex, input.getClass()).isTrue();
-        assertThat(actual.start()).isEqualTo(expected.start());
-        assertThat(actual.end()).isEqualTo(expected.end());
-        assertThat(actual.group(1)).isEqualTo(expected.group(1));
+        assertThat(actual.find(lowStart)).as("%s explicit on %s", regex, input.getClass()).isTrue();
+        assertThat(actual.start()).isEqualTo(expectedExplicit.start());
+        assertThat(actual.end()).isEqualTo(expectedExplicit.end());
+        assertThat(actual.group(1)).isEqualTo(expectedExplicit.group(1));
         assertThat(actual.find()).isFalse();
       }
-      assertThat(accelerated.asPredicate().test(text)).isTrue();
+
+      // A standalone low surrogate after the excluded pair is still matched by unanchored find().
+      java.util.regex.Matcher jdkStandalone = jdk.matcher(withStandalone);
+      assertThat(jdkStandalone.find()).isTrue();
+      Matcher expectedStandalone = control.matcher(withStandalone);
+      assertThat(expectedStandalone.find()).isTrue();
+      assertThat(expectedStandalone.start()).isEqualTo(jdkStandalone.start());
+      assertThat(expectedStandalone.end()).isEqualTo(jdkStandalone.end());
+      assertThat(expectedStandalone.group(1)).isEqualTo(excluded.substring(1));
+      for (CharSequence input : List.of(withStandalone, CharBuffer.wrap(withStandalone))) {
+        Matcher actual = accelerated.matcher(input);
+        assertThat(actual.find()).as("%s standalone on %s", regex, input.getClass()).isTrue();
+        assertThat(actual.start()).isEqualTo(expectedStandalone.start());
+        assertThat(actual.end()).isEqualTo(expectedStandalone.end());
+        assertThat(actual.group(1)).isEqualTo(expectedStandalone.group(1));
+        assertThat(actual.find()).isFalse();
+      }
+      assertThat(accelerated.asPredicate().test(withStandalone)).isTrue();
     }
   }
 

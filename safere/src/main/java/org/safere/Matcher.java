@@ -2757,9 +2757,10 @@ public final class Matcher implements MatchResult {
     int candidate =
         StringStartAccelerator.findNextCandidate(
             accelerator, startText, fromIndex, prog.lineStartUnixLines());
-    if (!prog.hasGraphemeClusterInstruction()) {
-      // Literal scans can nominate a low surrogate inside a pair. Scalar searches may start
-      // there only when the caller explicitly supplies that initial cursor.
+    if (!prog.hasGraphemeClusterInstruction() || prog.hasSurrogateOrSupplementary()) {
+      // Literal scans can nominate a low surrogate inside a pair. Scalar searches (and grapheme
+      // programs matching surrogates or supplementary code points) may start there only when the
+      // caller explicitly supplies that initial cursor.
       // Each rejected candidate advances the scan, so filtering remains linear in input length.
       while (candidate > fromIndex && !activeScanner().isCodePointBoundary(candidate)) {
         candidate =

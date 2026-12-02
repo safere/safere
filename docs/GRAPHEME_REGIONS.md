@@ -88,25 +88,29 @@ and repeated atoms as well as to individual characters. It prevents a `\X`
 instruction elsewhere in the program from changing ordinary assertion context.
 
 For `find()`, candidate-start and continuation rules are also part of the contract.
-Ordinary prefix searches can skip complete code points; consuming grapheme
-programs can try each UTF-16 offset, including the low half of a complete pair.
-Changing the grapheme constructs can therefore change the available search
-candidates without changing the meaning of an anchored branch. The generic
-composition comparison of complete find traces uses inputs without complete
-pairs; supplementary search behavior has separate explicit expectations.
-Boundary-only grapheme programs retain scalar candidate starts, including when
-start acceleration is disabled.
+Ordinary prefix searches skip complete code points. Consuming grapheme programs
+try each UTF-16 offset for BMP-only patterns (matching `java.util.regex`'s `Start`
+loop, including the low half of a complete pair), and step unanchored candidates
+by code-point boundaries (plus explicit search/region starts) when the program's
+scalar instructions also match surrogate or supplementary code points (matching
+`java.util.regex`'s `StartS` loop and SafeRE's code-point prefilters). Changing
+the grapheme constructs can therefore change the available search candidates
+without changing the meaning of an anchored branch. The generic composition
+comparison of complete find traces uses inputs without complete pairs;
+supplementary search behavior has separate explicit expectations. Boundary-only
+grapheme programs retain scalar candidate starts, including when start
+acceleration is disabled.
 
 Opaque grapheme searches preserve the scalar-class rejection and candidate selection
-used by independent String input. These checks must not prohibit every low-surrogate
-NFA start. Required-class existence checks probe the current and terminal code points
-first: a terminal exposed surrogate can establish existence without delaying an early
-match by scanning the tail. Otherwise, a matcher-owned cache records a scalar interval
-with no class member and its next known hit. It retains at most one entry per required
-class and reuses overlapping scans across successive finds and advancing regions.
-The separately probed edge code points are excluded from cached intervals, so changing
-region edges cannot invalidate interior decoding. Input and pattern changes discard
-the cache; ordinary String class scanners carry no additional cache state.
+used by independent String input. Required-class existence checks probe the current
+and terminal code points first so that a terminal witness is found in constant time
+and the cached interior covers only full-input scalar boundaries. Otherwise, a
+matcher-owned cache records a scalar interval with no class member and its next
+known hit. It retains at most one entry per required class and reuses overlapping
+scans across successive finds and advancing or moving regions. The separately probed
+edge code points are excluded from cached intervals, so changing region edges cannot
+invalidate interior decoding. Input and pattern changes discard the cache; ordinary
+String class scanners carry no additional cache state.
 
 ## Progress and context
 

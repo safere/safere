@@ -366,12 +366,11 @@ final class Prog {
       return false;
     }
     boolean[] visited = new boolean[n];
-    int[] stack = new int[Math.min(n, 32)];
-    int top = 0;
+    IntArrayList stack = new IntArrayList(Math.min(n, 32));
     visited[start] = true;
-    stack[top++] = start;
-    while (top > 0) {
-      int id = stack[--top];
+    stack.add(start);
+    while (!stack.isEmpty()) {
+      int id = stack.removeLast();
       Inst ip = instArray[id];
       if (ip.opCode == InstOp.OP_CHAR_RANGE) {
         if (matchesSurrogateOrSupplementary(ip.lo, ip.hi)) {
@@ -385,26 +384,36 @@ final class Prog {
           }
         }
       }
-      int out = ip.out;
-      if (out > 0 && out < n && !visited[out]) {
-        visited[out] = true;
-        if (top == stack.length) {
-          stack = Arrays.copyOf(stack, stack.length * 2);
-        }
-        stack[top++] = out;
+      if (didFlatten && !ip.last) {
+        pushIfUnvisited(id + 1, n, visited, stack);
       }
-      if (ip.op == InstOp.ALT || ip.op == InstOp.ALT_MATCH) {
-        int arg = ip.arg;
-        if (arg > 0 && arg < n && !visited[arg]) {
-          visited[arg] = true;
-          if (top == stack.length) {
-            stack = Arrays.copyOf(stack, stack.length * 2);
-          }
-          stack[top++] = arg;
+      switch (ip.op) {
+        case ALT, ALT_MATCH, PROGRESS_CHECK -> {
+          pushIfUnvisited(ip.out, n, visited, stack);
+          pushIfUnvisited(ip.out1, n, visited, stack);
+        }
+        case NOP,
+            CAPTURE,
+            LOOP_ENTER,
+            EMPTY_WIDTH,
+            PREVIOUS_MATCH_END,
+            CHAR_RANGE,
+            CHAR_CLASS,
+            GRAPHEME_CLUSTER ->
+            pushIfUnvisited(ip.out, n, visited, stack);
+        case MATCH, FAIL -> {
+          // Terminal instructions have no successors.
         }
       }
     }
     return false;
+  }
+
+  private static void pushIfUnvisited(int target, int n, boolean[] visited, IntArrayList stack) {
+    if (target > 0 && target < n && !visited[target]) {
+      visited[target] = true;
+      stack.add(target);
+    }
   }
 
   private static boolean matchesSurrogateOrSupplementary(int lo, int hi) {
