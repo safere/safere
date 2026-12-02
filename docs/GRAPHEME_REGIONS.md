@@ -108,10 +108,12 @@ start acceleration is disabled.
 Opaque grapheme searches preserve the scalar-class rejection and candidate selection
 used by independent String input. Required-class existence checks probe the current
 and terminal code points first so that a terminal witness is found in constant time
-and the cached interior covers only full-input scalar boundaries. Otherwise, a
-matcher-owned cache records a scalar interval with no class member and its next
-known hit. It retains at most one entry per required class and reuses overlapping
-scans across successive finds and advancing or moving regions. The separately probed
+and the cached interior starts and ends at full-input code-point boundaries. A
+matcher-owned cache records an interval with no class member and its next known
+hit. The interval uses the class scan's candidate policy, including UTF-16 offsets
+for searches that allow starts inside a pair. It retains at most one entry per
+required class and reuses overlapping scans across successive finds and advancing
+or moving regions. The separately probed
 edge code points are excluded from cached intervals, so changing region edges cannot
 invalidate interior decoding. Input and pattern changes discard the cache; ordinary
 String class scanners carry no additional cache state.

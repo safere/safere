@@ -441,6 +441,24 @@ public final class FindSequenceFuzzer {
     }
   }
 
+  @FuzzTest(maxDuration = "30s")
+  void foldedClassGraphemeCandidateStarts(FuzzedDataProvider data) {
+    String member =
+        data.pickValue(List.of("A", "a", "I", "i", "K", "k", "S", "s", "\u00B5", "ß", "ÿ"));
+    String characterClass = data.pickValue(List.of("[" + member + "]", "[[" + member + "]&&[q]]"));
+    String branch = "(?iu:" + characterClass + data.pickValue(List.of("", "{0}", "?z")) + ")";
+    String clusters = data.pickValue(List.of("\\X\\X", "(\\X)(\\X)", "(?:\\X){2}"));
+    String regex = data.consumeBoolean() ? clusters + "|" + branch : branch + "|" + clusters;
+    String input =
+        data.pickValue(List.of("🇺🇸", "🇨🇦", "🇫🇷")) + data.pickValue(List.of("", "z"));
+    var matcher = FuzzSupport.compileRequired(regex, 0).matcher(input);
+    while (matcher.find()) {
+      matcher.start();
+      matcher.end();
+    }
+    matcher.find(1);
+  }
+
   /**
    * Alternates a branch that can end after CRLF with a branch that has an internal {@code \b{g}}
    * and, optionally, an empty branch, then compares find, replacement and split with the JDK and

@@ -709,7 +709,7 @@ final class Nfa {
 
     int endPos = context.endPos();
     boolean isUtf8 = text instanceof Utf8InputScanner;
-    boolean skipMidSurrogateStarts = !prog.searchesEveryUtf16Unit();
+    boolean skipMidSurrogateStarts = !isUtf8 && !prog.searchesEveryUtf16Unit();
     int pos = start;
     while (pos < endPos + 2) {
       if (WorkCounterConfig.ENABLED) {

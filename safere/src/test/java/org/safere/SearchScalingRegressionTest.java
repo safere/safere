@@ -41,6 +41,28 @@ class SearchScalingRegressionTest {
   }
 
   @Test
+  void utf16RequiredClassesReuseAbsentScansAcrossOverlappingRegions() {
+    for (String regex : new String[] {"\\X?\\uDC00z", "\\X?(\\uDC00z|b)"}) {
+      Pattern pattern = Pattern.compile(regex);
+      long[] work = new long[2];
+      for (int index = 0; index < work.length; index++) {
+        int pairs = index == 0 ? 200 : 1000;
+        String input = "a" + "😀".repeat(pairs) + "!";
+        Matcher matcher = pattern.matcher(input);
+        work[index] =
+            WorkCounter.countForTesting(() -> {
+              for (int start = 2 * pairs - 1; start >= 1; start -= 2) {
+                matcher.region(start, input.length() - 1);
+                assertThat(matcher.find()).isFalse();
+              }
+            });
+      }
+      assertThat(work[0]).isPositive();
+      assertThat(work[1]).as("overlapping UTF-16 class scans: %s", regex).isLessThan(work[0] * 6);
+    }
+  }
+
+  @Test
   void shrinkingOpaqueRegionsReuseTheAbsentScalarInterior() {
     Pattern pattern = Pattern.compile("\\X?\\uDE00");
     long[] work = new long[2];

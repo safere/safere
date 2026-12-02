@@ -146,6 +146,7 @@ class GraphemeBoundarySearchTest {
           ".z|\\X\\X",
           "\\X\\X|\\uDC00z",
           "\\X\\X|(?iu)ab",
+          "\\X\\X|(?iu)[ab]",
           "\\X\\X|\\p{ASCII}",
           "\\X\\X|(?U)\\p{ASCII}",
           "\\X\\X|\\d",
@@ -166,6 +167,9 @@ class GraphemeBoundarySearchTest {
           "\\X\\X|\\uDC00z{0}",
           "\\X\\X|[\\uDC00]z",
           "\\X\\X|(?iu)a",
+          "\\X\\X|(?iu)[k]",
+          "\\X\\X|(?iu)[[s]&&[a]]",
+          "\\X\\X|(?iu)[\\u00FF]{0}z",
           "\\X\\X|(?i)[a-z]",
           "\\X\\X|\\p{L}",
           "\\X\\X|(?U)\\d",
@@ -213,5 +217,20 @@ class GraphemeBoundarySearchTest {
     assertThat(opaqueRegion.end()).isEqualTo(3);
 
     assertThat(pattern.matcher("bbbbbbbb").find()).isFalse();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"\\X?\\uDC00z", "\\X?(\\uDC00z|b)"})
+  void opaqueClassScanRechecksSurrogatePairsAtMovingEdges(String regex) {
+    Matcher matcher = Pattern.compile(regex).matcher("x😀\uD800\uDC00z😀\uD800\uDC00z!");
+    assertThat(matcher.region(1, 4).find()).isFalse();
+    assertThat(matcher.region(1, 6).find()).isTrue();
+    assertThat(matcher.start()).isEqualTo(4);
+    assertThat(matcher.end()).isEqualTo(6);
+    assertThat(matcher.region(6, 11).find()).isTrue();
+    assertThat(matcher.start()).isEqualTo(9);
+    assertThat(matcher.end()).isEqualTo(11);
+    assertThat(matcher.region(1, 11).find()).isTrue();
+    assertThat(matcher.start()).isEqualTo(4);
   }
 }

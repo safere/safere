@@ -149,6 +149,7 @@ final class Parser {
   private int firstRunLiteral;
   private int lastRunLiteral;
   private int literalRunFlags;
+  private final boolean trackGraphemeSearchPolicy;
   private boolean hasSupplementary;
   private int ncap;
   private final Set<String> namedCaptures = new HashSet<>();
@@ -158,7 +159,8 @@ final class Parser {
     this.flags = flags;
     this.stacktop = null;
     this.ncap = 0;
-    this.hasSupplementary = containsSurrogateOrSupplementary(pattern);
+    this.trackGraphemeSearchPolicy = (flags & ParseFlags.LITERAL) == 0 && pattern.contains("\\X");
+    this.hasSupplementary = trackGraphemeSearchPolicy && containsSurrogateOrSupplementary(pattern);
   }
 
   /**
@@ -233,7 +235,9 @@ final class Parser {
       boolean nonRepeatable = false;
       switch (token.kind) {
         case LITERAL -> {
-          noteLiteralInRun(token.rune);
+          if (trackGraphemeSearchPolicy && !hasSupplementary) {
+            noteLiteralInRun(token.rune);
+          }
           pushLiteral(token.rune);
         }
         case OPEN -> {
@@ -981,7 +985,7 @@ final class Parser {
     boolean negated = first.kind == RegexLexer.Kind.CARET && !first.leadingTrivia;
     if (negated) {
       lexer.takeClass();
-      hasSupplementary = true;
+      hasSupplementary |= trackGraphemeSearchPolicy;
     }
     return new ClassExpressionFrame(start, negated);
   }
@@ -1069,24 +1073,39 @@ final class Parser {
   }
 
   private void noteClassSinglePolicy(int rune) {
+    if (!trackGraphemeSearchPolicy || hasSupplementary) {
+      return;
+    }
     if (isSurrogateOrSupplementary(rune)) {
       hasSupplementary = true;
-    } else if (rune >= 256
-        && (flags & ParseFlags.FOLD_CASE) != 0
+    } else if ((flags & ParseFlags.FOLD_CASE) != 0
         && (flags & ParseFlags.UNICODE_CASE) != 0
+        && usesJdkUnicodeClassSingleton(rune)
         && hasJdkUnicodeCaseFold(rune)) {
       hasSupplementary = true;
     }
   }
 
+  private static boolean usesJdkUnicodeClassSingleton(int rune) {
+    // Java normally packs Latin-1 class members into a BMP bitmap. These members use the
+    // general Unicode predicate because their case equivalents reach outside the bitmap.
+    return rune >= 256
+        || switch (rune) {
+          case 'I', 'i', 'K', 'k', 'S', 's', '\u00B5', '\u00C5', '\u00DF', '\u00E5', '\u00FF' ->
+              true;
+          default -> false;
+        };
+  }
+
   private void noteClassRangePolicy(int lo, int hi) {
-    if ((flags & ParseFlags.FOLD_CASE) != 0 || rangeOverlapsSurrogateOrSupplementary(lo, hi)) {
+    if (trackGraphemeSearchPolicy
+        && ((flags & ParseFlags.FOLD_CASE) != 0 || rangeOverlapsSurrogateOrSupplementary(lo, hi))) {
       hasSupplementary = true;
     }
   }
 
   private void noteClassTokenPolicy(RegexLexer.Token token, boolean unicodeCharClass) {
-    if (hasSupplementary) {
+    if (!trackGraphemeSearchPolicy || hasSupplementary) {
       return;
     }
     if (token.negated) {

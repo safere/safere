@@ -402,13 +402,7 @@ sealed interface RejectPrefilter
 
     private boolean rejectsRegion(
         InputScanner scanner, int start, int end, RegionClassSearch searches) {
-      if (utf16CodeUnitScan) {
-        if (scanner instanceof StringInputScanner stringScanner) {
-          return (singleUtf16 >= 0
-                  ? stringScanner.indexOfCodeUnit((char) singleUtf16, start, end)
-                  : stringScanner.indexOfCodeUnitClass(ranges, bitmap0, bitmap1, start, end))
-              < 0;
-        }
+      if (utf16CodeUnitScan && !(scanner instanceof StringInputScanner)) {
         return false;
       }
       // Only low-surrogate membership distinguishes scalar rejection from the grapheme NFA's
