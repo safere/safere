@@ -117,8 +117,6 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           repository: google/oss-fuzz
-          # Temporarily pin the revision before OSS-Fuzz #16703 to verify that CI catches the Maven mismatch.
-          ref: 3e71ed4cd84114861a664b4182c5c6de1148b0d4
           path: oss-fuzz
           persist-credentials: false
 
