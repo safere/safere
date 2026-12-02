@@ -407,6 +407,7 @@ public final class Pattern implements Serializable {
             ? LiteralAlternation.compile(
                 ast,
                 rejectPrefilter instanceof RejectPrefilter.DisjointLiterals,
+                enginePathOptions.dfa(),
                 utf8StartAccelerator instanceof Utf8StartAccelerator.CharClass charClass
                     ? charClass
                     : null)
@@ -418,10 +419,11 @@ public final class Pattern implements Serializable {
     }
     this.defaultPreparedMatchRunner = createPreparedRunner(false);
     this.regionPreparedMatchRunner = createPreparedRunner(true);
-    // Literal runners answer String find() without the forward DFA, so its program and setup
-    // are built on first use by another operation.
+    // A literal runner that can send an ordinary first find() to the DFA prepares that path here.
+    // Other literal runners defer preparation until another operation needs it.
     if (!(defaultPreparedMatchRunner instanceof Matcher.LiteralPreparedRunner
-        || defaultPreparedMatchRunner instanceof Matcher.LiteralAlternationPreparedRunner)) {
+        || (defaultPreparedMatchRunner instanceof Matcher.LiteralAlternationPreparedRunner
+            && !literalAlternation.canTryDfa()))) {
       forwardDfaSetup();
     }
     // Flattening removes unreachable instructions, so eager paths must inspect their actual
@@ -723,6 +725,12 @@ public final class Pattern implements Serializable {
         : findWithoutDiagnostics(scanner);
   }
 
+  long findLiteralAlternationAfterDfa(InputScanner scanner, int from) {
+    return literalAlternation != null && enginePathOptions.literalFastPaths()
+        ? literalAlternation.findAfterDfa(scanner, from)
+        : LiteralAlternation.FALLBACK;
+  }
+
   /**
    * Answers {@link #find(Utf8Input)} with the literal-alternation search when it applies. Kept out
    * of {@link #findWithoutDiagnostics}, whose compiled code is sensitive to its bytecode size.
@@ -852,6 +860,10 @@ public final class Pattern implements Serializable {
     if (result != null) {
       return result.matched();
     }
+    long literalMatch = findLiteralAlternationAfterDfa(scanner, searchStart);
+    if (literalMatch != LiteralAlternation.FALLBACK) {
+      return literalMatch != LiteralAlternation.NO_MATCH;
+    }
     return Nfa.search(
             nfaProg(prog),
             scanner,
@@ -963,6 +975,11 @@ public final class Pattern implements Serializable {
     }
     diagnostics.decision(
         MatchStrategy.DFA, StrategyDisposition.FALLBACK, StrategyReason.DFA_BUDGET_EXCEEDED);
+    long literalMatch = findLiteralAlternationAfterDfa(scanner, searchStart);
+    if (literalMatch != LiteralAlternation.FALLBACK) {
+      diagnostics.boundary(MatchStrategy.LITERAL_ALTERNATION);
+      return literalMatch != LiteralAlternation.NO_MATCH;
+    }
     boolean matched =
         Nfa.search(
                 nfaProg(prog),

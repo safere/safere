@@ -19,6 +19,11 @@ final class WorkLimit {
     return Math.max(1L, (long) remaining * 2);
   }
 
+  /** Divides the verification budget among independent passes over the same input. */
+  static long shareOfRemaining(int remaining, int shares) {
+    return Math.max(1L, forRemaining(remaining) / shares);
+  }
+
   /** Checks whether candidate work has exhausted the budget. */
   static boolean isExhausted(long work, long workLimit) {
     return work >= workLimit;

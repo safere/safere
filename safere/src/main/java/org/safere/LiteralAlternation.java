@@ -13,8 +13,9 @@ import java.util.Arrays;
  * Complete, ordered literal alternatives for a bounded String and UTF-8 search fast path.
  *
  * <p>For long literals, both representations verify a bounded number of candidate starts. After
- * that they search disjoint windows of starts once per alternative, in priority order. Each search
- * bounds verification work and can switch to KMP.
+ * that they search disjoint windows once per alternative, in priority order. Each literal search
+ * bounds verification work. When it exhausts the budget, plans with a modest DFA footprint can try
+ * the DFA, and other searches switch to KMP.
  *
  * <p>Short-literal String searches with up to three distinct initial characters use per-literal
  * windows. With more initials, whole-String searches hop between candidates after the first window
@@ -46,6 +47,7 @@ final class LiteralAlternation {
   private final int longLiteralWindow;
   private final String[] literals;
   private final boolean wholeInputRejection;
+  private final boolean canTryDfa;
   private final char[] firstChars;
   private final int firstLow;
   private final int firstHigh;
@@ -59,6 +61,7 @@ final class LiteralAlternation {
   private LiteralAlternation(
       String[] literals,
       boolean wholeInputRejection,
+      boolean dfaEnabled,
       Utf8StartAccelerator.CharClass utf8FirstByteScan) {
     this.literals = literals;
     this.wholeInputRejection = wholeInputRejection;
@@ -90,6 +93,8 @@ final class LiteralAlternation {
       utf8Literals[i] = literals[i].getBytes(US_ASCII);
       failures[i] = Pattern.literalFailure(utf8Literals[i]);
     }
+    this.canTryDfa =
+        dfaEnabled && longLiteralWindow != 0 && modestDfaFootprint(utf8Literals, failures);
     this.utf8FirstByteScan = utf8FirstByteScan;
   }
 
@@ -100,7 +105,10 @@ final class LiteralAlternation {
    * when there are too many first bytes for ordinary start acceleration.
    */
   static LiteralAlternation compile(
-      Regexp ast, boolean wholeInputRejection, Utf8StartAccelerator.CharClass utf8FirstByteScan) {
+      Regexp ast,
+      boolean wholeInputRejection,
+      boolean dfaEnabled,
+      Utf8StartAccelerator.CharClass utf8FirstByteScan) {
     while (ast.op == RegexpOp.NON_CAPTURE || (ast.op == RegexpOp.CAPTURE && ast.cap == 0)) {
       ast = ast.sub();
     }
@@ -114,12 +122,12 @@ final class LiteralAlternation {
         return null;
       }
     }
-    return new LiteralAlternation(literals, wholeInputRejection, utf8FirstByteScan);
+    return new LiteralAlternation(literals, wholeInputRejection, dfaEnabled, utf8FirstByteScan);
   }
 
   /**
-   * Returns packed start/end bounds, NO_MATCH, or FALLBACK. Only the initial search uses this plan.
-   * Later searches use the existing engine, avoiding probe overhead for dense matches.
+   * Returns packed bounds, NO_MATCH, or FALLBACK. Try the literal plan before the regular engines
+   * on the initial search. Later searches only use it when an exact fallback is needed.
    */
   long find(String text, int from) {
     if (from != 0) {
@@ -127,21 +135,23 @@ final class LiteralAlternation {
     }
     int end = text.length();
     if (longLiteralWindow != 0) {
-      return searchCandidates(text, 0, end);
+      return searchCandidates(text, 0, end, canTryDfa);
     }
     if (firstChars.length > 3) {
       int limit = Math.min(WINDOW_LENGTH, end);
-      long match = search(text, 0, limit, end);
-      return match >= 0 || limit == end ? match : searchCandidates(text, limit, end);
+      long match = search(text, 0, limit, end, false);
+      return match >= 0 || limit == end ? match : searchCandidates(text, limit, end, false);
     }
     if (!wholeInputRejection) {
       return searchFixedWindows(text, 0, end);
     }
     if (end <= PROBE_LENGTH * 4) {
-      return search(text, 0, end, end);
+      return search(text, 0, end, end, false);
     }
-    long match = search(text, 0, PROBE_LENGTH, end);
-    return match >= 0 ? match : searchGrowingWindows(text, PROBE_LENGTH, end, PROBE_LENGTH * 2);
+    long match = search(text, 0, PROBE_LENGTH, end, false);
+    return match >= 0
+        ? match
+        : searchGrowingWindows(text, PROBE_LENGTH, end, PROBE_LENGTH * 2, false);
   }
 
   /** Searches an opaque String region and returns region-relative bounds. */
@@ -153,25 +163,29 @@ final class LiteralAlternation {
     int end = start + region.length();
     long match;
     if (longLiteralWindow != 0) {
-      match = searchCandidates(region.text(), start, end);
+      match = searchCandidates(region.text(), start, end, canTryDfa);
     } else {
       match =
           firstChars.length > 3
               ? searchRegionWithSkips(region.text(), start, end)
               : searchFixedWindows(region.text(), start, end);
     }
+    return regionRelative(match, start);
+  }
+
+  private static long regionRelative(long match, int offset) {
     if (match < 0) {
       return match;
     }
-    int matchStart = (int) (match >>> 32) - start;
-    int matchEnd = (int) match - start;
-    return ((long) matchStart << 32) | matchEnd;
+    int start = (int) (match >>> 32) - offset;
+    int end = (int) match - offset;
+    return ((long) start << 32) | end;
   }
 
   private long searchFixedWindows(String text, int start, int end) {
     while (start < end) {
       int limit = start + Math.min(WINDOW_LENGTH, end - start);
-      long match = search(text, start, limit, end);
+      long match = search(text, start, limit, end, false);
       if (match >= 0) {
         return match;
       }
@@ -208,7 +222,7 @@ final class LiteralAlternation {
         nextProbe = start + Math.min(width, end - start);
       }
       int limit = start + Math.min(WINDOW_LENGTH, nextProbe - start);
-      long match = search(text, start, limit, end);
+      long match = search(text, start, limit, end, false);
       if (match >= 0) {
         return match;
       }
@@ -218,7 +232,7 @@ final class LiteralAlternation {
   }
 
   /** Candidate starts advance monotonically, including on a switch to windowed search. */
-  private long searchCandidates(String text, int start, int end) {
+  private long searchCandidates(String text, int start, int end, boolean tryDfa) {
     int spanStart = start;
     int candidates = 0;
     for (int position = start; ; ) {
@@ -241,10 +255,15 @@ final class LiteralAlternation {
       if (++candidates == DENSE_CANDIDATES) {
         // Limit full-length verifications even when false candidates are far apart.
         if (longLiteralWindow != 0) {
-          return searchGrowingWindows(text, position, end, longLiteralWindow);
+          return searchGrowingWindows(
+              text,
+              position,
+              end,
+              longLiteralWindow,
+              tryDfaAfterProbe(tryDfa, start, position, end));
         }
         if (candidate - spanStart < DENSE_CANDIDATE_SPAN) {
-          return searchGrowingWindows(text, position, end, PROBE_LENGTH);
+          return searchGrowingWindows(text, position, end, PROBE_LENGTH, false);
         }
         candidates = 0;
         spanStart = candidate;
@@ -267,6 +286,10 @@ final class LiteralAlternation {
     if (from != 0) {
       return FALLBACK;
     }
+    return findUtf8(text, from, canTryDfa);
+  }
+
+  private long findUtf8(Utf8InputScanner text, int from, boolean tryDfa) {
     boolean scanRange = utf8FirstByteScan == null;
     int length = text.length();
     byte[] bytes = text.bytes();
@@ -279,12 +302,12 @@ final class LiteralAlternation {
       return FALLBACK;
     }
 
-    int candidate = findUtf8Candidate(text, 0);
+    int candidate = findUtf8Candidate(text, from);
     if (candidate < 0) {
       return NO_MATCH;
     }
     // Count density from the first candidate when using the enclosing range.
-    int spanStart = scanRange ? candidate : 0;
+    int spanStart = scanRange ? candidate : from;
     int candidates = 0;
     do {
       long match = matchAt(bytes, offset, length, candidate);
@@ -294,7 +317,8 @@ final class LiteralAlternation {
       int position = candidate + 1;
       if (++candidates == DENSE_CANDIDATES) {
         if (longLiteralWindow != 0) {
-          return searchGrowingWindows(text, position, longLiteralWindow);
+          return searchGrowingWindows(
+              text, position, longLiteralWindow, tryDfaAfterProbe(tryDfa, from, position, length));
         }
         if (candidate - spanStart < DENSE_CANDIDATE_SPAN) {
           // For a dense range near the start, retry with the DFA. The retried prefix is
@@ -310,6 +334,77 @@ final class LiteralAlternation {
       candidate = findUtf8Candidate(text, position);
     } while (candidate >= 0);
     return NO_MATCH;
+  }
+
+  private boolean tryDfaAfterProbe(boolean tryDfa, int start, int position, int end) {
+    // The DFA would restart at start. Keep the literal scan when replaying the skipped prefix
+    // would inspect more positions than one pass per alternative over the remaining input.
+    return tryDfa
+        && end - start > PROBE_LENGTH
+        && position - start <= (long) literals.length * (end - position);
+  }
+
+  /**
+   * Estimates the DFA footprint before trying it on dense input. Before a match, the longest viable
+   * literal prefix determines the other live prefixes at that position. For each literal, its
+   * largest border length conservatively bounds how many shorter prefixes can also be live. Leave
+   * half the cache for extra states and retained transition capacity.
+   */
+  private static boolean modestDfaFootprint(byte[][] literals, int[][] failures) {
+    long prefixCount = 1;
+    long frontierWidth = 1;
+    long asciiLow = 0;
+    long asciiHigh = 0;
+    for (int i = 0; i < failures.length; i++) {
+      int[] failure = failures[i];
+      prefixCount += failure.length;
+      int maxBorder = 0;
+      for (int j = 0; j < failure.length; j++) {
+        int value = literals[i][j];
+        if (value < Long.SIZE) {
+          asciiLow |= 1L << value;
+        } else {
+          asciiHigh |= 1L << (value - Long.SIZE);
+        }
+        maxBorder = Math.max(maxBorder, failure[j]);
+      }
+      frontierWidth += 1L + maxBorder;
+    }
+    // Each literal byte can introduce two class boundaries. Allow room for special classes.
+    int classes = 2 * (Long.bitCount(asciiLow) + Long.bitCount(asciiHigh)) + 5;
+    long bytesPerState =
+        DfaCacheBudget.STATE_OVERHEAD_BYTES
+            + (DfaCacheBudget.REFERENCE_BYTES + Integer.BYTES) * (long) classes
+            + Integer.BYTES * frontierWidth;
+    return prefixCount <= Pattern.MAX_DFA_STATES
+        && prefixCount <= DfaCacheBudget.CACHE_BYTE_BUDGET / 2 / bytesPerState;
+  }
+
+  boolean canTryDfa() {
+    return canTryDfa;
+  }
+
+  /**
+   * Exact fallback after the DFA cannot supply a result. Window sizes grow with the distance
+   * skipped. A successful search can read ahead by at most a constant times that distance plus the
+   * initial window size. That extra per-match work is bounded by the compiled plan.
+   */
+  long findAfterDfa(InputScanner scanner, int from) {
+    if (longLiteralWindow == 0) {
+      return FALLBACK;
+    }
+    if (scanner instanceof StringInputScanner string) {
+      return searchCandidates(string.text(), from, string.length(), false);
+    }
+    if (scanner instanceof StringRegionInputScanner region) {
+      int offset = region.offset();
+      long match = searchCandidates(region.text(), offset + from, offset + region.length(), false);
+      return regionRelative(match, offset);
+    }
+    if (scanner instanceof Utf8InputScanner utf8) {
+      return findUtf8(utf8, from, false);
+    }
+    return FALLBACK;
   }
 
   private int findUtf8Candidate(Utf8InputScanner text, int position) {
@@ -345,20 +440,23 @@ final class LiteralAlternation {
   private long searchFrom(Utf8InputScanner text, int start) {
     int length = text.length();
     if (length - start <= PROBE_LENGTH * 4) {
-      return search(text, start, length);
+      return search(text, start, length, false);
     }
-    long match = search(text, start, start + PROBE_LENGTH);
-    return match >= 0 ? match : searchGrowingWindows(text, start + PROBE_LENGTH, PROBE_LENGTH * 2);
+    long match = search(text, start, start + PROBE_LENGTH, false);
+    return match >= 0
+        ? match
+        : searchGrowingWindows(text, start + PROBE_LENGTH, PROBE_LENGTH * 2, false);
   }
 
-  private long searchGrowingWindows(Utf8InputScanner text, int start, int windowLength) {
+  private long searchGrowingWindows(
+      Utf8InputScanner text, int start, int windowLength, boolean tryDfa) {
     int length = text.length();
     while (start < length) {
       int remaining = length - start;
       int width = Math.min(windowLength, remaining);
       int limit = remaining - width <= PROBE_LENGTH * 4 ? length : start + width;
-      long match = search(text, start, limit);
-      if (match >= 0) {
+      long match = search(text, start, limit, tryDfa);
+      if (match != NO_MATCH) {
         return match;
       }
       start = limit;
@@ -368,13 +466,19 @@ final class LiteralAlternation {
   }
 
   /** Search literal starts in [from, limit), including literals crossing the upper boundary. */
-  private long search(Utf8InputScanner text, int from, int limit) {
+  private long search(Utf8InputScanner text, int from, int limit, boolean tryDfa) {
     int bestStart = limit;
     int bestEnd = -1;
     for (int i = 0; i < utf8Literals.length; i++) {
       byte[] literal = utf8Literals[i];
       // indexOfWithin charges WorkCounter for the bytes it scans.
-      int idx = text.indexOfWithin(literal, failures[i], from, bestStart - 1);
+      int idx =
+          tryDfa && literal.length > SHORT_LITERAL_LENGTH
+              ? text.indexOfWithin(literal, failures[i], from, bestStart - 1, literals.length)
+              : text.indexOfWithin(literal, failures[i], from, bestStart - 1);
+      if (idx == FALLBACK) {
+        return FALLBACK;
+      }
       if (idx >= 0) {
         bestStart = idx;
         bestEnd = idx + literal.length;
@@ -387,14 +491,15 @@ final class LiteralAlternation {
     return bestEnd < 0 ? NO_MATCH : ((long) bestStart << 32) | bestEnd;
   }
 
-  private long searchGrowingWindows(String text, int start, int end, int windowLength) {
+  private long searchGrowingWindows(
+      String text, int start, int end, int windowLength, boolean tryDfa) {
     while (start < end) {
       int remaining = end - start;
       int width = Math.min(windowLength, remaining);
       // Combine a small final remainder with this window, avoiding another range search.
       int limit = remaining - width <= PROBE_LENGTH * 4 ? end : start + width;
-      long match = search(text, start, limit, end);
-      if (match >= 0) {
+      long match = search(text, start, limit, end, tryDfa);
+      if (match != NO_MATCH) {
         return match;
       }
       start = limit;
@@ -406,7 +511,7 @@ final class LiteralAlternation {
   }
 
   /** Searches literal starts in [from, limit), allowing matches to end at or before {@code end}. */
-  private long search(String text, int from, int limit, int end) {
+  private long search(String text, int from, int limit, int end, boolean tryDfa) {
     int bestStart = limit;
     int bestEnd = -1;
     for (int i = 0; i < literals.length; i++) {
@@ -414,7 +519,10 @@ final class LiteralAlternation {
       int searchEnd = bestStart + Math.min(literal.length() - 1, end - bestStart);
       int idx;
       if (literal.length() > SHORT_LITERAL_LENGTH) {
-        idx = indexOfLongLiteral(text, literal, failures[i], from, searchEnd);
+        idx = indexOfLongLiteral(text, literal, failures[i], from, searchEnd, tryDfa);
+        if (idx == FALLBACK) {
+          return FALLBACK;
+        }
       } else {
         idx =
             searchEnd == text.length()
@@ -436,16 +544,19 @@ final class LiteralAlternation {
     return bestEnd < 0 ? NO_MATCH : ((long) bestStart << 32) | bestEnd;
   }
 
-  /** Locate possible literal ends, then verify their starts. Dense false hits switch to KMP. */
-  private static int indexOfLongLiteral(
-      String text, String literal, int[] failure, int from, int end) {
+  /** Locate possible literal ends, then verify their starts. */
+  private int indexOfLongLiteral(
+      String text, String literal, int[] failure, int from, int end, boolean tryDfa) {
     int length = literal.length();
     if (length > end - from) {
       return -1;
     }
     int last = length - 1;
     char anchor = literal.charAt(last);
-    long budget = WorkLimit.forRemaining(end - from);
+    long budget =
+        tryDfa
+            ? WorkLimit.shareOfRemaining(end - from, literals.length)
+            : WorkLimit.forRemaining(end - from);
     int pos = from;
     while (pos <= end - length) {
       int hit = text.indexOf(anchor, pos + last, end);
@@ -465,7 +576,7 @@ final class LiteralAlternation {
       pos = candidate + 1;
       budget -= length;
       if (budget <= 0) {
-        return indexOfKmp(text, literal, failure, pos, end);
+        return tryDfa ? (int) FALLBACK : indexOfKmp(text, literal, failure, pos, end);
       }
     }
     return -1;

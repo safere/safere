@@ -16,6 +16,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @Isolated
 @Execution(ExecutionMode.SAME_THREAD)
@@ -86,6 +88,64 @@ class LiteralAlternationUtf8Test {
         }
       }
     }
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {1, 32})
+  void denseLongLiteralEndpointsLetTheDfaSearchFirst(int repeat) {
+    String literal = "ababbbaaabbbbabb".repeat(repeat);
+    String regex = literal + "|" + "baaaabbbabaabbaa".repeat(repeat);
+    Pattern pattern = Pattern.compile(regex);
+    assertThat(pattern.preparedMatchRunner(false))
+        .isInstanceOf(Matcher.LiteralAlternationPreparedRunner.class);
+    Pattern.setDiagnostics(recorder);
+    String prefix = "aabb".repeat(4096);
+    for (String header : List.of("", "x".repeat(512), "a" + "x".repeat(512))) {
+      String text = header + prefix + literal;
+      assertThat(pattern.matcher(header + prefix).find()).isFalse();
+      assertThat(pattern.matcher(text).find()).isTrue();
+      assertThat(operations.getLast().forwardDfaSearchCount()).isPositive();
+      Utf8Input input = Utf8Input.validated(text.getBytes(UTF_8));
+      assertThat(pattern.find(input)).isTrue();
+      assertThat(operations.getLast().forwardDfaSearchCount()).isPositive();
+      assertThat(pattern.matcher(input).find()).isTrue();
+      assertThat(operations.getLast().forwardDfaSearchCount()).isPositive();
+    }
+
+    // The initial scan can rule out most of the input before it reaches the dense tail.
+    String shortTail = "x".repeat(32_768) + "aabb".repeat(1_024);
+    assertThat(pattern.matcher(shortTail).find()).isFalse();
+    assertThat(operations.getLast().boundaryStrategy())
+        .isEqualTo(MatchStrategy.LITERAL_ALTERNATION);
+    assertThat(pattern.find(Utf8Input.validated(shortTail.getBytes(UTF_8)))).isFalse();
+    assertThat(operations.getLast().boundaryStrategy())
+        .isEqualTo(MatchStrategy.LITERAL_ALTERNATION);
+  }
+
+  @Test
+  void continuationCanUseLongLiteralsWhenTheDfaFillsItsCache() {
+    String regex = "banana|" + "a".repeat(4096) + "z|cherry";
+    Pattern pattern = Pattern.compile(regex);
+    String gap = "a".repeat(16_384);
+    String text = "banana" + gap + "cherry";
+    Pattern.setDiagnostics(recorder);
+    Matcher matcher = pattern.matcher(text);
+    assertThat(matcher.find()).isTrue();
+    assertThat(matcher.find()).isTrue();
+    assertThat(matcher.start()).isEqualTo(6 + gap.length());
+    assertThat(operations.getLast().boundaryStrategy())
+        .isEqualTo(MatchStrategy.LITERAL_ALTERNATION);
+    assertThat(matcher.find()).isFalse();
+
+    Utf8Matcher utf8 = pattern.matcher(Utf8Input.validated(text.getBytes(UTF_8)));
+    assertThat(utf8.find()).isTrue();
+    assertThat(utf8.find()).isTrue();
+    assertThat(utf8.start()).isEqualTo(6 + gap.length());
+    assertThat(operations.getLast().boundaryStrategy())
+        .isEqualTo(MatchStrategy.LITERAL_ALTERNATION);
+    assertThat(utf8.find()).isFalse();
+    assertThat(pattern.matcher(text).replaceAll("_")).isEqualTo("_" + gap + "_");
+    assertThat(pattern.split(text, -1)).containsExactly("", gap, "");
   }
 
   @Test
