@@ -152,6 +152,10 @@ final class MultiAnchorCompiler {
   }
 
   static MultiAnchorDescriptor compile(Regexp re, int flags) {
+    return compile(re, flags, false);
+  }
+
+  static MultiAnchorDescriptor compile(Regexp re, int flags, boolean hasWordBoundary) {
     if (re == null) {
       return null;
     }
@@ -168,7 +172,8 @@ final class MultiAnchorCompiler {
             && node.subs.get(0).op == RegexpOp.BEGIN_TEXT;
 
     Analysis analysis = analyze(factored, flags);
-    MultiAnchorDescriptor.StartPlan startPlan = extractStartPlan(factored, true, analysis.root());
+    MultiAnchorDescriptor.StartPlan startPlan =
+        extractStartPlan(factored, true, analysis.root(), hasWordBoundary);
     MultiAnchorDescriptor.RejectPlan rejectPlan =
         extractRejectPlan(factored, startPlan, anchorStart, analysis);
 
@@ -192,11 +197,14 @@ final class MultiAnchorCompiler {
     if (metadataAst == null) {
       return MultiAnchorDescriptor.StartPlan.None.INSTANCE;
     }
-    return extractStartPlan(metadataAst, allowLeadingExpansion, analyze(metadataAst));
+    return extractStartPlan(metadataAst, allowLeadingExpansion, analyze(metadataAst), false);
   }
 
   private static MultiAnchorDescriptor.StartPlan extractStartPlan(
-      Regexp metadataAst, boolean allowLeadingExpansion, NodeAnalysis analysis) {
+      Regexp metadataAst,
+      boolean allowLeadingExpansion,
+      NodeAnalysis analysis,
+      boolean hasWordBoundary) {
     StartFacets start = analysis.start();
 
     if (start.startAcceleration() != null) {
@@ -208,7 +216,7 @@ final class MultiAnchorCompiler {
         }
       }
       return new MultiAnchorDescriptor.StartPlan.LineAnchor(
-          start.startAcceleration(), extractLineAnchorInnerPlan(start));
+          start.startAcceleration(), extractLineAnchorInnerPlan(start, hasWordBoundary));
     }
 
     String prefix = start.prefix().prefix();
@@ -347,7 +355,14 @@ final class MultiAnchorCompiler {
     CharClassScanInfo requiredMatchClass = null;
     if (!anchorStart && !skipRequiredCharClass && endAnchoredCharClass == null) {
       CharClass reqClass = reject.bestRequiredClass();
-      if (reqClass != null) {
+      // Line-anchor fallback checks only the first unit of an exact literal. Drop a class
+      // already required at that position, and keep independent filters for the rest of the match.
+      boolean lineAnchorLiteralStartsInRequiredClass =
+          reqClass != null
+              && startPlan instanceof StartPlan.LineAnchor
+              && drivingLiteral != null
+              && reqClass.contains(drivingLiteral.codePointAt(0));
+      if (reqClass != null && !lineAnchorLiteralStartsInRequiredClass) {
         if (ccPrefix == null) {
           requiredMatchClass = CharClassScanInfo.fromCharClass(reqClass);
         } else {
@@ -425,7 +440,7 @@ final class MultiAnchorCompiler {
    * poisonous. Non-ASCII case-insensitive literals fall through to {@code charClassPrefix} so both
    * String and UTF-8 line-anchor accelerators stay stateless and symmetric.
    */
-  private static StartPlan extractLineAnchorInnerPlan(StartFacets start) {
+  private static StartPlan extractLineAnchorInnerPlan(StartFacets start, boolean hasWordBoundary) {
     if (!start.startAcceleration().requireLineStart) {
       return null;
     }
@@ -438,7 +453,8 @@ final class MultiAnchorCompiler {
       return new StartPlan.Literal(prefix, prefixFoldCase);
     }
     CharClassScanInfo cc = start.charClassPrefix();
-    if (cc != null && cc.isSelective()) {
+    // Both substrates disable line-anchor class scans for word-boundary programs.
+    if (!hasWordBoundary && cc != null && cc.isSelective()) {
       return new StartPlan.CharClass(cc);
     }
     return null;
@@ -593,8 +609,7 @@ final class MultiAnchorCompiler {
       case StartPlan.LeadingExpansion unusedLe -> false;
       case StartPlan.CharClass unusedCc -> false;
       case StartPlan.MultiLiteral unusedMl -> false;
-      case StartPlan.LineAnchor la ->
-          la.innerPlan() instanceof StartPlan.Literal lit && !lit.foldCase();
+      case StartPlan.LineAnchor unusedLa -> false;
       case StartPlan.None unusedNone -> false;
     };
   }

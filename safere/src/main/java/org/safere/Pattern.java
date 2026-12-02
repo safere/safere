@@ -603,7 +603,8 @@ public final class Pattern implements Serializable {
     // simplification deliberately lowers away.
     Regexp metadataAst = prepared.simplifiedSource();
     AstAnalysis astAnalysis = AstAnalysis.analyze(re);
-    MultiAnchorDescriptor multiAnchor = MultiAnchorCompiler.compile(metadataAst, effectiveFlags);
+    MultiAnchorDescriptor multiAnchor =
+        MultiAnchorCompiler.compile(metadataAst, effectiveFlags, compiled.hasWordBoundary());
     MatchDescriptor matchDescriptor = extractMatchDescriptor(metadataAst, astAnalysis, flags);
     boolean startsWithGcb =
         compiled.hasGraphemeSemantics() && startsWithGraphemeClusterBoundary(metadataAst);

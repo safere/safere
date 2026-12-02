@@ -23,11 +23,10 @@ class LineAnchorAccelerationTest {
 
   @Test
   void extractsExpectedInnerPlansPoliciesAndRejectDeduplication() {
-    // Exact-case literals (including single selective ASCII '[' and non-ASCII 'é', and patterns
-    // with word boundaries) attach a Literal inner plan and suppress duplicate reject prefilters.
+    // Exact-case literals, including single non-ASCII runes and patterns with word boundaries,
+    // attach a Literal inner plan and suppress duplicate reject prefilters.
     for (String regex :
-        List.of(
-            "(?m)^ERROR:.*$", "(?m)^\\[.*\\].*$", "(?m)^From:.*", "(?m)^é.*", "(?m)^ERROR\\b.*")) {
+        List.of("(?m)^ERROR:.*$", "(?m)^\\[.*$", "(?m)^From:.*", "(?m)^é.*", "(?m)^ERROR\\b.*")) {
       Pattern pattern = Pattern.compile(regex);
       assertThat(pattern.startPlan()).as(regex).isInstanceOf(StartPlan.LineAnchor.class);
       StartPlan.LineAnchor plan = (StartPlan.LineAnchor) pattern.startPlan();
@@ -109,6 +108,31 @@ class LineAnchorAccelerationTest {
           .isInstanceOf(StringStartAccelerator.LineAnchor.class);
       assertThat(pattern.utf8StartAccelerator()).as(regex).isNull();
     }
+  }
+
+  @Test
+  void retainsRequiredClassWhenWordBoundaryDisablesLineStartAcceleration() {
+    for (String regex : List.of("(?m)^[#;]\\b.*", "(?dm)^[#;]\\B.*", "(?m)^[é;]\\b.*")) {
+      Pattern pattern = Pattern.compile(regex);
+      assertThat(pattern.stringStartAccelerator()).as(regex).isNull();
+      assertThat(pattern.utf8StartAccelerator()).as(regex).isNull();
+      assertThat(pattern.multiAnchor().rejectPlan())
+          .as(regex)
+          .isInstanceOf(RejectPlan.RequiredCharClass.class);
+    }
+  }
+
+  @Test
+  void retainsRequiredClassThatIsIndependentOfLeadingLiteral() {
+    Pattern pattern = Pattern.compile("(?m)^\\[.*\\].*$");
+    assertThat(pattern.stringStartAccelerator().policy())
+        .isEqualTo(AcceleratorPolicy.LINE_ANCHOR_LITERAL);
+    assertThat(pattern.utf8StartAccelerator().policy())
+        .isEqualTo(AcceleratorPolicy.LINE_ANCHOR_LITERAL);
+    assertThat(pattern.multiAnchor().rejectPlan())
+        .isInstanceOfSatisfying(
+            RejectPlan.RequiredCharClass.class,
+            required -> assertThat(required.scanInfo().contains(']')).isTrue());
   }
 
   @Test
