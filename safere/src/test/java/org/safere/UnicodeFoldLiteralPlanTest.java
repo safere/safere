@@ -104,6 +104,14 @@ class UnicodeFoldLiteralPlanTest {
   }
 
   @Test
+  void wideLeadingExpansionDoesNotSearchForAFoldedCharacterClassInUtf8() {
+    Pattern pattern = Pattern.compile("(?iu).*sherlock");
+    assertThat(pattern.stringStartAccelerator())
+        .isInstanceOf(StringStartAccelerator.LeadingExpansion.class);
+    assertThat(pattern.utf8StartAccelerator()).isNull();
+  }
+
+  @Test
   void nonSimpleFoldClosuresAndMixedFlagsAreRejected() {
     // 'i' has Unicode closure {I, i, U+0130, U+0131} which is not an Inst.simpleFold cycle.
     Pattern item = Pattern.compile("(?iu)item");
