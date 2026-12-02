@@ -1397,11 +1397,12 @@ class DfaTest {
 
     @Test
     void startAccelerationUsesOnlyTheActiveInputSubstrate() {
-      Pattern pattern = Pattern.compile("(?m)^foo");
+      Pattern pattern = Pattern.compile("(?iu)[0-9]*Шерлок Холмс");
       Dfa dfa = pattern.forwardFirstMatchDfa();
 
-      assertThat(dfa.hasStartAcceleration(new StringInputScanner("foo"))).isTrue();
-      assertThat(dfa.hasStartAcceleration(new Utf8InputScanner("foo".getBytes(UTF_8)))).isFalse();
+      assertThat(dfa.hasStartAcceleration(new StringInputScanner("12Шерлок Холмс"))).isTrue();
+      assertThat(dfa.hasStartAcceleration(new Utf8InputScanner("12Шерлок Холмс".getBytes(UTF_8))))
+          .isFalse();
     }
 
     @Test

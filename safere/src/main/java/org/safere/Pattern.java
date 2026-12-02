@@ -373,7 +373,8 @@ public final class Pattern implements Serializable {
     this.charClassPrefix = this.multiAnchor.charClassPrefix();
     this.anchoredCharClassPrefix = this.multiAnchor.anchoredCharClassPrefix();
     this.utf8StartAccelerator =
-        Utf8StartAccelerator.create(this.multiAnchor, prog.hasWordBoundary());
+        Utf8StartAccelerator.create(
+            this.multiAnchor, prog.hasWordBoundary(), prog.lineStartUnixLines());
     boolean wideLeadingExpansion =
         this.multiAnchor.startPlan() instanceof MultiAnchorDescriptor.StartPlan.LeadingExpansion le
             && MultiAnchorCompiler.isWideLeadingClass(le.leadingClass());

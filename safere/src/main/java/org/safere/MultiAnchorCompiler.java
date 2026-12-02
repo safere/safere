@@ -207,7 +207,8 @@ final class MultiAnchorCompiler {
           return leadingExpansion;
         }
       }
-      return new MultiAnchorDescriptor.StartPlan.LineAnchor(start.startAcceleration());
+      return new MultiAnchorDescriptor.StartPlan.LineAnchor(
+          start.startAcceleration(), extractLineAnchorInnerPlan(start));
     }
 
     String prefix = start.prefix().prefix();
@@ -417,6 +418,33 @@ final class MultiAnchorCompiler {
   }
 
   /**
+   * Returns a selective literal or character-class plan that must match immediately at a required
+   * line start, or {@code null} when scanning should step between line starts directly.
+   *
+   * <p>Exact-case literals of any script and ASCII case-insensitive literals are eligible when not
+   * poisonous. Non-ASCII case-insensitive literals fall through to {@code charClassPrefix} so both
+   * String and UTF-8 line-anchor accelerators stay stateless and symmetric.
+   */
+  private static StartPlan extractLineAnchorInnerPlan(StartFacets start) {
+    if (!start.startAcceleration().requireLineStart) {
+      return null;
+    }
+    String prefix = start.prefix().prefix();
+    boolean prefixFoldCase = start.prefix().foldCase();
+    if (prefix != null
+        && !prefix.isEmpty()
+        && (!prefixFoldCase || Ascii.isAscii(prefix))
+        && !RarityOracle.isPoisonousAnchor(prefix, prefixFoldCase)) {
+      return new StartPlan.Literal(prefix, prefixFoldCase);
+    }
+    CharClassScanInfo cc = start.charClassPrefix();
+    if (cc != null && cc.isSelective()) {
+      return new StartPlan.CharClass(cc);
+    }
+    return null;
+  }
+
+  /**
    * Returns the literal the start accelerator will scan for, unwrapping a leading expansion, or
    * {@code null} if the start plan is not literal-driven.
    */
@@ -432,7 +460,8 @@ final class MultiAnchorCompiler {
           isWideLeadingClass(le.leadingClass()) ? null : drivingLiteral(le.innerPlan());
       case StartPlan.CharClass unusedCc -> null;
       case StartPlan.MultiLiteral unusedMl -> null;
-      case StartPlan.LineAnchor unusedLa -> null;
+      case StartPlan.LineAnchor la ->
+          la.innerPlan() instanceof StartPlan.Literal lit && !lit.foldCase() ? lit.prefix() : null;
       case StartPlan.None unusedNone -> null;
     };
   }
@@ -454,7 +483,8 @@ final class MultiAnchorCompiler {
       case StartPlan.MultiLiteral ml -> ml.fallbackClass();
       case StartPlan.LeadingExpansion le -> leadingExpansionDrivingClass(le);
       case StartPlan.Literal unusedLit -> null;
-      case StartPlan.LineAnchor unusedLa -> null;
+      case StartPlan.LineAnchor la ->
+          la.innerPlan() instanceof StartPlan.CharClass cc ? cc.scanInfo() : null;
       case StartPlan.None unusedNone -> null;
     };
   }
@@ -563,7 +593,8 @@ final class MultiAnchorCompiler {
       case StartPlan.LeadingExpansion unusedLe -> false;
       case StartPlan.CharClass unusedCc -> false;
       case StartPlan.MultiLiteral unusedMl -> false;
-      case StartPlan.LineAnchor unusedLa -> false;
+      case StartPlan.LineAnchor la ->
+          la.innerPlan() instanceof StartPlan.Literal lit && !lit.foldCase();
       case StartPlan.None unusedNone -> false;
     };
   }
