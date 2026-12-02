@@ -37,15 +37,20 @@ final class UnicodeCaseFolding {
   }
 
   static boolean hasUnicodeCaseVariant(int cp) {
-    return Character.toUpperCase(cp) != cp
-        || Character.toLowerCase(cp) != cp
-        || Character.toTitleCase(cp) != cp
-        || Character.toLowerCase(Character.toUpperCase(cp)) != cp
-        || Character.toUpperCase(Character.toLowerCase(cp)) != cp;
+    return cycleFoldRune(cp) != cp || hasExtraCaseLink(cp);
+  }
+
+  private static boolean hasExtraCaseLink(int cp) {
+    for (int[] link : UnicodeGeneratedTables.CaseFold.EXTRA_LINKS) {
+      if (link[0] == cp || link[1] == cp) {
+        return true;
+      }
+    }
+    return false;
   }
 
   static int cycleFoldRune(int r) {
-    int[][] cf = UnicodeTables.CASE_FOLD;
+    int[][] cf = UnicodeGeneratedTables.CaseFold.TABLE;
     int idx = lookupCaseFold(r);
     if (idx < 0) {
       return r;
@@ -54,7 +59,7 @@ final class UnicodeCaseFolding {
   }
 
   private static int lookupCaseFold(int r) {
-    int[][] cf = UnicodeTables.CASE_FOLD;
+    int[][] cf = UnicodeGeneratedTables.CaseFold.TABLE;
     int lo = 0;
     int hi = cf.length - 1;
     while (lo <= hi) {
@@ -73,18 +78,10 @@ final class UnicodeCaseFolding {
 
   private static int applyFold(int[] entry, int r) {
     int delta = entry[2];
-    if (delta == UnicodeTables.EVEN_ODD_SKIP) {
-      if ((r - entry[0]) % 2 != 0) return r;
-      delta = UnicodeTables.EVEN_ODD;
-    }
-    if (delta == UnicodeTables.ODD_EVEN_SKIP) {
-      if ((r - entry[0]) % 2 != 0) return r;
-      delta = UnicodeTables.ODD_EVEN;
-    }
-    if (delta == UnicodeTables.EVEN_ODD) {
+    if (delta == UnicodeGeneratedTables.CaseFold.EVEN_ODD) {
       return (r % 2 == 0) ? r + 1 : r - 1;
     }
-    if (delta == UnicodeTables.ODD_EVEN) {
+    if (delta == UnicodeGeneratedTables.CaseFold.ODD_EVEN) {
       return (r % 2 == 1) ? r + 1 : r - 1;
     }
     return r + delta;
@@ -122,14 +119,16 @@ final class UnicodeCaseFolding {
     }
 
     private static long[] buildTargetToSourcePairs() {
-      // Gather only nontrivial single-code-point casing and simple-fold links. Most Unicode
-      // code points have no links and need no entry in the component arrays.
+      // Build closure directly from the generated simple-fold table and extra casing links so
+      // initialization neither scans all Unicode code points nor depends on the runtime JDK.
       LongArrayBuilder links = new LongArrayBuilder();
-      for (int cp = 0; cp <= Utils.MAX_RUNE; cp++) {
-        addLink(links, cp, Character.toUpperCase(cp));
-        addLink(links, cp, Character.toLowerCase(cp));
-        addLink(links, cp, Character.toTitleCase(cp));
-        addLink(links, cp, cycleFoldRune(cp));
+      for (int[] entry : UnicodeGeneratedTables.CaseFold.TABLE) {
+        for (int cp = entry[0]; cp <= entry[1]; cp++) {
+          addLink(links, cp, applyFold(entry, cp));
+        }
+      }
+      for (int[] link : UnicodeGeneratedTables.CaseFold.EXTRA_LINKS) {
+        addLink(links, link[0], link[1]);
       }
       long[] edges = links.toArray();
       int[] codePoints = new int[edges.length * 2];

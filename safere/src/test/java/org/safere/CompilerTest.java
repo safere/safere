@@ -6,7 +6,9 @@
 package org.safere;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.regex.PatternSyntaxException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -420,6 +422,76 @@ class CompilerTest {
       Prog prog = compile("a+");
       assertThat(prog).isNotNull();
       assertThat(prog.toString()).isNotNull();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Instruction limits
+  // ---------------------------------------------------------------------------
+
+  @Nested
+  @DisplayName("Instruction limits")
+  class InstructionLimits {
+
+    @Test
+    void unanchoredDotStarExceedingMaxInstReturnsNull() {
+      Compiler.Prepared prepared = Compiler.prepare(Parser.parse("[ab]c", DEFAULT_FLAGS));
+      int fullSize = Compiler.compile(prepared, false).size();
+
+      for (boolean reversed : new boolean[] {false, true}) {
+        for (boolean forDfa : new boolean[] {false, true}) {
+          // Body + MATCH(0) fit, but dotStar() fails on ANY (fullSize - 2) or ALT (fullSize - 1).
+          assertThat(Compiler.compile(prepared, reversed, forDfa, fullSize - 2)).isNull();
+          assertThat(Compiler.compile(prepared, reversed, forDfa, fullSize - 1)).isNull();
+
+          Prog ok = Compiler.compile(prepared, reversed, forDfa, fullSize);
+          assertThat(ok).isNotNull();
+          assertThat(ok.size()).isEqualTo(fullSize);
+          assertThat(ok.start()).isPositive();
+          assertThat(ok.startUnanchored()).isPositive();
+          Prog flat = ok.flattenedCopy();
+          if (!reversed) {
+            Dfa dfa = new Dfa(flat, 10_000, Dfa.buildSetup(flat), false);
+            assertThat(dfa.doSearch("ac", true, false).matched()).isTrue();
+            assertThat(dfa.doSearch("ac", false, false).matched()).isTrue();
+            assertThat(dfa.doSearch("zac", false, false).matched()).isTrue();
+          }
+        }
+      }
+    }
+
+    @Test
+    void anchoredPatternAtExactPostMatchLimitSucceedsWithoutDotStar() {
+      Compiler.Prepared prepared = Compiler.prepare(Parser.parse("\\A[ab]c", DEFAULT_FLAGS));
+      int exactSize = Compiler.compile(prepared, false).size();
+
+      assertThat(Compiler.compile(prepared, false, false, exactSize - 1)).isNull();
+
+      Prog ok = Compiler.compile(prepared, false, false, exactSize);
+      assertThat(ok).isNotNull();
+      assertThat(ok.anchorStart()).isTrue();
+      assertThat(ok.start()).isPositive();
+      assertThat(ok.startUnanchored()).isEqualTo(ok.start());
+    }
+
+    @Test
+    void defaultLimitRejectsPatternWhoseUnanchoredPrefixExceedsLimit() {
+      // "[ab]" + "c".repeat(n) compiles to n + 3 instructions through MATCH(0) (FAIL, [a-b],
+      // n literals, MATCH) and n + 5 instructions once .*? (ANY + ALT) is prepended.
+      Prog small = compile("[ab]c");
+      assertThat(small).isNotNull();
+      int overheadWithDotStar = small.size() - 1;
+      int maxNWithDotStar = Compiler.DEFAULT_MAX_INST - overheadWithDotStar;
+
+      // One and two instructions over the limit: the pattern + MATCH(0) fit, but prepending .*?
+      // overflows the instruction limit.
+      for (int n : new int[] {maxNWithDotStar + 1, maxNWithDotStar + 2}) {
+        String regex = "[ab]" + "c".repeat(n);
+        assertThatThrownBy(() -> Pattern.compile(regex))
+            .isInstanceOf(PatternSyntaxException.class)
+            .extracting(e -> ((PatternSyntaxException) e).getDescription())
+            .isEqualTo("compiled program too large");
+      }
     }
   }
 

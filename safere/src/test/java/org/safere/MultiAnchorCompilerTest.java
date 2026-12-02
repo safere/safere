@@ -507,6 +507,72 @@ class MultiAnchorCompilerTest {
         .toList();
   }
 
+  @Test
+  void groupedWideLeadingRepeatsGetLeadingExpansion() {
+    for (String regex :
+        List.of("(.*error): (\\w+)", "(?:.*error): \\w+", "((.*)error)x", "(\\b.*error)y")) {
+      StartPlan plan = Pattern.compile(regex).startPlan();
+      assertThat(plan).as(regex).isInstanceOf(StartPlan.LeadingExpansion.class);
+      StartPlan.LeadingExpansion le = (StartPlan.LeadingExpansion) plan;
+      assertThat(MultiAnchorCompiler.isWideLeadingClass(le.leadingClass())).as(regex).isTrue();
+      assertThat(le.innerPlan()).as(regex).isEqualTo(new StartPlan.Literal("error", false));
+      assertThat(le.hasLeadingAssertions()).as(regex).isEqualTo(regex.contains("\\b"));
+    }
+  }
+
+  @Test
+  @Tag("work-counter")
+  void nestedLeadingGroupsUseLinearPlanningWork() {
+    long shallow = nestedLeadingGroupPlanningWork(32);
+    long deep = nestedLeadingGroupPlanningWork(128);
+
+    assertThat(deep).isLessThanOrEqualTo(5 * shallow);
+  }
+
+  private static long nestedLeadingGroupPlanningWork(int depth) {
+    String regex = "(".repeat(depth) + ".*error" + ")x".repeat(depth);
+    Regexp ast = Parser.parse(regex, Pattern.toParseFlags(0));
+    return WorkCounter.countForTesting(() ->
+        assertThat(MultiAnchorCompiler.extractStartPlan(ast))
+            .isInstanceOf(StartPlan.LeadingExpansion.class));
+  }
+
+  @Test
+  void groupedNarrowLeadingRepeatsKeepTheirPlans() {
+    // Splicing a group is limited to wide classes, so these keep the plan they had without it.
+    for (String regex : List.of("(\\d+error): (\\w+)", "(\\s*error)x", "([a-z]+error)x")) {
+      assertThat(Pattern.compile(regex).startPlan())
+          .as(regex)
+          .isNotInstanceOf(StartPlan.LeadingExpansion.class);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"(.*error): (\\w+)", "(?:.*error): \\w+", "(\\b.*error)y"})
+  void groupedLeadingExpansionsKeepTheRejectPlanOfNoStartPlan(String regex) {
+    // A wide expansion's inner literal stays in the reject plan, as for a leading `.*`.
+    int flags = Pattern.toParseFlags(0);
+    Regexp ast = Parser.parse(regex, flags);
+    MultiAnchorDescriptor descriptor = MultiAnchorCompiler.compile(ast, flags);
+    assertThat(descriptor.startPlan()).isInstanceOf(StartPlan.LeadingExpansion.class);
+    RejectPlan withoutStart =
+        MultiAnchorCompiler.extractRejectPlan(
+            MultiAnchorCompiler.factorAlternations(ast), flags, StartPlan.None.INSTANCE, false);
+    assertThat(rejectPlans(descriptor.rejectPlan()).map(MultiAnchorCompilerTest::describe))
+        .containsExactlyElementsOf(
+            rejectPlans(withoutStart).map(MultiAnchorCompilerTest::describe).toList());
+  }
+
+  private static String describe(RejectPlan plan) {
+    return switch (plan) {
+      case RejectPlan.DisjointLiterals disjoint ->
+          "Disjoint" + Arrays.toString(disjoint.literals());
+      case RejectPlan.RequiredCharClass required ->
+          "Class" + Arrays.toString(required.scanInfo().ranges());
+      default -> plan.toString();
+    };
+  }
+
   private static Stream<MultiAnchorDescriptor.RejectPlan> rejectPlans(
       MultiAnchorDescriptor.RejectPlan plan) {
     if (plan instanceof MultiAnchorDescriptor.RejectPlan.Composite composite) {
@@ -909,11 +975,97 @@ class MultiAnchorCompilerTest {
   }
 
   @Test
+  void lineAnchoredLeadingClassOfWholeLinesGetsLeadingExpansion() {
+    // A leading class that matches everything but line terminators reads whole lines in the DFA
+    // anyway, so the inner literal drives the start plan, and the walk back stops at the line
+    // start.
+    for (String regex :
+        List.of(
+            "(?m)^.*ERROR.*$",
+            "(?dm)^.*ERROR.*$",
+            "(?m)^.*?ERROR",
+            "(?m)^.+ERROR",
+            "(?m)^(.*)ERROR(.*)$",
+            "(?m)^[^\\n]*ERROR",
+            "(?m)^[^\\r\\n]*ERROR",
+            "(?im)^.*error.*$",
+            "(?m)^(?d:.*)ERROR",
+            "(?dm)^(?-d:.*)ERROR")) {
+      StartPlan plan = Pattern.compile(regex).startPlan();
+      assertThat(plan).as(regex).isInstanceOf(StartPlan.LeadingExpansion.class);
+      StartPlan.LeadingExpansion le = (StartPlan.LeadingExpansion) plan;
+      assertThat(le.hasLeadingAssertions()).as(regex).isTrue();
+      assertThat(le.lineAnchored()).as(regex).isTrue();
+      assertThat(le.innerPlan()).as(regex).isInstanceOf(StartPlan.Literal.class);
+    }
+    // A fixed-offset inner literal is just as sparse.
+    for (String regex : List.of("(?m)^.*[0-9]{2}ERROR", "(?m)^.+(?:bz{8}|a)ERROR")) {
+      StartPlan plan = Pattern.compile(regex).startPlan();
+      assertThat(plan).as(regex).isInstanceOf(StartPlan.LeadingExpansion.class);
+      assertThat(((StartPlan.LeadingExpansion) plan).innerPlan())
+          .as(regex)
+          .isInstanceOf(StartPlan.FixedOffset.class);
+    }
+    // An eligible literal-set inner plan searches for each literal directly too.
+    for (String regex :
+        List.of("(?m)^.*(?:ERROR|WARN).*$", "(?dm)^.*(?:ERROR|WARN).*$", "(?m)^.*(?:ERROR|WARN)")) {
+      StartPlan plan = Pattern.compile(regex).startPlan();
+      assertThat(plan).as(regex).isInstanceOf(StartPlan.LeadingExpansion.class);
+      StartPlan.LeadingExpansion le = (StartPlan.LeadingExpansion) plan;
+      assertThat(le.hasLeadingAssertions()).as(regex).isTrue();
+      assertThat(le.lineAnchored()).as(regex).isTrue();
+      assertThat(le.innerPlan()).as(regex).isInstanceOf(StartPlan.MultiLiteral.class);
+    }
+  }
+
+  @Test
+  void lineAnchoredLeadingClassThatStopsWithinALineKeepsLineAnchor() {
+    for (String regex :
+        List.of(
+            // Narrow classes, and wide classes that stop at other characters too: the line-anchor
+            // DFA can skip to the next line once the run ends.
+            "(?m)^\\w+: ",
+            "(?m)^[a-z]+ERROR",
+            "(?m)^\\s*ERROR",
+            "(?m)^\\S+ERROR",
+            // A class containing `\n` would walk back across lines.
+            "(?m)^[^,]*,ERROR",
+            // DOTALL `.` never stops before the search start.
+            "(?sm)^.*ERROR",
+            "(?m)^(?s:.*)ERROR",
+            // Wide leading classes only pay for the walk with an exact literal or eligible
+            // literal-set inner plan.
+            "(?m)^.*(?:OK|ERR)",
+            "(?m)^.*[0-9]")) {
+      assertThat(Pattern.compile(regex).startPlan())
+          .as(regex)
+          .isInstanceOf(StartPlan.LineAnchor.class);
+    }
+  }
+
+  @Test
+  @Tag("work-counter")
+  void ineligibleLineAnchoredLeadingClassAnalyzesAstOnce() {
+    for (String regex :
+        List.of("(?m)^\\w+: ERROR", "(?m)^[a-z]+ERROR", "(?m)^\\S+ERROR", "(?m)^[^,]*,ERROR")) {
+      Regexp ast = Parser.parse(regex, Pattern.toParseFlags(0));
+      long singlePass =
+          WorkCounter.countForTesting(() -> MultiAnchorCompiler.extractStartPlan(ast, false));
+      long withExpansion =
+          WorkCounter.countForTesting(() -> MultiAnchorCompiler.extractStartPlan(ast, true));
+      assertThat(withExpansion).as(regex).isEqualTo(singlePass);
+    }
+  }
+
+  @Test
   void wideLeadingExpansionSubsumesFindRejectWhenItsLiteralImpliesThePlan() {
     assertThat(startSubsumesFindReject(".*error: \\w+")).isTrue();
     assertThat(startSubsumesFindReject("[^\\n]*\\bSCRUB:strip_line\\b[^\\n]*\\n?")).isTrue();
-    // The reject plan requires a different literal, which still filters on its own.
+    assertThat(startSubsumesFindReject(".*(?:apple|banana|cherry).*")).isTrue();
+    assertThat(startSubsumesFindReject("(?m)^.*(?:ERROR|WARN).*$")).isTrue();
+    // The reject plan requires a different literal or class, which still filters on its own.
     assertThat(startSubsumesFindReject(".*error:\\[[A-Z]+\\]\\s+code:500\\s+msg:crash")).isFalse();
+    assertThat(startSubsumesFindReject(".*(?:error|fatal|panic):? \\w+")).isFalse();
     // Narrow leading classes and DOTALL keep the reject prefilter.
     assertThat(startSubsumesFindReject("[a-z]+error")).isFalse();
     assertThat(startSubsumesFindReject("(?s).*error: \\w+")).isFalse();

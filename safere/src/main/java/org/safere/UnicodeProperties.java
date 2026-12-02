@@ -12,8 +12,8 @@ import java.util.Map;
 /**
  * Unicode property lookups for JDK-compatible {@code \p{...}} syntax extensions.
  *
- * <p>SafeRE-owned Unicode property tables are generated from the maintainer JDK and checked into
- * the repository. They do not depend on the JDK running SafeRE.
+ * <p>SafeRE-owned Unicode property tables are generated from pinned ICU4J data and checked into the
+ * repository. They do not depend on the JDK running SafeRE.
  */
 final class UnicodeProperties {
   private UnicodeProperties() {}

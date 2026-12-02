@@ -29,7 +29,7 @@ import java.util.List;
 final class Compiler extends Walker<Compiler.Frag> {
 
   /** Maximum number of instructions allowed by default. */
-  private static final int DEFAULT_MAX_INST = 1_000_000;
+  static final int DEFAULT_MAX_INST = 1_000_000;
 
   private final Prog prog;
   private boolean failed;
@@ -38,10 +38,6 @@ final class Compiler extends Walker<Compiler.Frag> {
 
   private final int maxInst;
   private int nextLoopReg;
-
-  private Compiler() {
-    this(DEFAULT_MAX_INST);
-  }
 
   private Compiler(int maxInst) {
     this.prog = new Prog();
@@ -149,10 +145,14 @@ final class Compiler extends Walker<Compiler.Frag> {
   }
 
   private static Prog compile(Prepared prepared, boolean reversed, boolean forDfa) {
+    return compile(prepared, reversed, forDfa, DEFAULT_MAX_INST);
+  }
+
+  static Prog compile(Prepared prepared, boolean reversed, boolean forDfa, int maxInst) {
     if (prepared == null) {
       return null;
     }
-    Compiler c = new Compiler();
+    Compiler c = new Compiler(maxInst);
     c.reversed = reversed;
     c.forDfa = forDfa;
 
@@ -185,6 +185,9 @@ final class Compiler extends Walker<Compiler.Frag> {
     if (!c.prog.anchorStart()) {
       // Prepend .*? loop for unanchored matching.
       all = c.cat(c.dotStar(), all);
+      if (c.failed) {
+        return null;
+      }
     }
     c.prog.setStartUnanchored(all.begin);
 

@@ -21,7 +21,18 @@ final class WorkCounter {
     private int largestQuarantine;
     private long startRegisterRankLookups;
     private long startRegisterStackSlots;
+    private long reverseInnerHits;
+    private long reverseInnerResumes;
+    private long reverseInnerUnits;
   }
+
+  /**
+   * Work of the reverse-inner searches in a task: literal hits processed, searches that handed over
+   * to the ordinary path, and the input units the searches themselves read (literal scan, prefix
+   * walk or reverse DFA, forward confirmation). {@code totalWork} is the task's whole work, units
+   * plus forward DFA steps, as {@link #countWithForwardDfaStepsForTesting} reports it.
+   */
+  record ReverseInnerWork(long hits, long resumes, long units, long totalWork) {}
 
   record StartAccelerationWork(
       long calls, long skippedUnits, long quarantines, int largestQuarantine) {}
@@ -85,6 +96,36 @@ final class WorkCounter {
     Counter counter = COUNTER.get();
     if (counter != null) {
       counter.startRegisterStackSlots += slots;
+    }
+  }
+
+  static ReverseInnerWork countReverseInnerForTesting(Runnable task) {
+    Counter counter = count(task);
+    return new ReverseInnerWork(
+        counter.reverseInnerHits,
+        counter.reverseInnerResumes,
+        counter.reverseInnerUnits,
+        counter.units + counter.forwardDfaSteps);
+  }
+
+  static void recordReverseInnerHit() {
+    Counter counter = COUNTER.get();
+    if (counter != null) {
+      counter.reverseInnerHits++;
+    }
+  }
+
+  static void recordReverseInnerResume() {
+    Counter counter = COUNTER.get();
+    if (counter != null) {
+      counter.reverseInnerResumes++;
+    }
+  }
+
+  static void recordReverseInnerUnits(long units) {
+    Counter counter = COUNTER.get();
+    if (counter != null) {
+      counter.reverseInnerUnits += units;
     }
   }
 

@@ -30,6 +30,8 @@ abstract class ByteSwarScan {
 
   static final int FILTER_LENGTH_FACTOR = 40;
 
+  static final int NON_ASCII_SKIP_MIN_LENGTH = 128;
+
   private static final VarHandle LONG_VIEW = byteArrayViewVarHandle(long[].class, nativeOrder());
 
   private static final boolean LITTLE_ENDIAN = nativeOrder() == ByteOrder.LITTLE_ENDIAN;
@@ -373,6 +375,45 @@ abstract class ByteSwarScan {
       }
     }
     return -1;
+  }
+
+  /** Only ASCII bytes can match either target. Skip non-ASCII blocks before the exact scan. */
+  static int indexOfAsciiPairAfterNonAsciiPrefix(
+      byte[] bytes, int offset, int length, byte first, byte second, int start) {
+    int position = start;
+    int blockSize = 4 * Long.BYTES;
+    int blockEnd = lastLoadStart(length, 0, blockSize);
+    while (position <= blockEnd) {
+      long word = (long) LONG_VIEW.get(bytes, offset + position);
+      if ((word & BYTE_HIGH_BITS) == BYTE_HIGH_BITS) {
+        long secondWord = (long) LONG_VIEW.get(bytes, offset + position + Long.BYTES);
+        long third = (long) LONG_VIEW.get(bytes, offset + position + 2 * Long.BYTES);
+        long fourth = (long) LONG_VIEW.get(bytes, offset + position + 3 * Long.BYTES);
+        if ((secondWord & third & fourth & BYTE_HIGH_BITS) == BYTE_HIGH_BITS) {
+          position += blockSize;
+          continue;
+        }
+        if ((secondWord & BYTE_HIGH_BITS) != BYTE_HIGH_BITS) {
+          position += Long.BYTES;
+          word = secondWord;
+        } else if ((third & BYTE_HIGH_BITS) != BYTE_HIGH_BITS) {
+          position += 2 * Long.BYTES;
+          word = third;
+        } else {
+          position += 3 * Long.BYTES;
+          word = fourth;
+        }
+      }
+      long ascii = ~word & BYTE_HIGH_BITS;
+      position += firstAsciiByteInWord(ascii);
+      byte value = bytes[offset + position];
+      if (value == first || value == second) {
+        return position;
+      }
+      position++;
+      break;
+    }
+    return indexOfBytePair(bytes, offset, length, first, second, position);
   }
 
   static int indexOfBytePair(
@@ -855,5 +896,46 @@ abstract class ByteSwarScan {
       position += 4 * Long.BYTES;
     }
     return position;
+  }
+
+  /**
+   * Finds the first ASCII byte, or returns {@code length} if the range contains none. The caller
+   * must leave at least {@link #NON_ASCII_SKIP_MIN_LENGTH} bytes in the range.
+   */
+  static int firstAsciiAfterNonAsciiPrefix(byte[] bytes, int offset, int length, int start) {
+    int position = start;
+    int blockSize = 4 * Long.BYTES;
+    // Probe one word at a time until there is a full block of non-ASCII bytes.
+    // An escape in this prefix can then be handled without loading the rest of the block.
+    int prefixEnd = start + blockSize;
+    while (position < prefixEnd) {
+      long word = (long) LONG_VIEW.get(bytes, offset + position);
+      long ascii = ~word & BYTE_HIGH_BITS;
+      if (ascii != 0) {
+        return position + firstAsciiByteInWord(ascii);
+      }
+      position += Long.BYTES;
+    }
+    if (length - position >= NON_ASCII_SKIP_MIN_LENGTH) {
+      position = skipNonAsciiBlocks(bytes, offset, length, position);
+    }
+    int wordEnd = lastLoadStart(length, 0, Long.BYTES);
+    while (position <= wordEnd) {
+      long word = (long) LONG_VIEW.get(bytes, offset + position);
+      long ascii = ~word & BYTE_HIGH_BITS;
+      if (ascii != 0) {
+        return position + firstAsciiByteInWord(ascii);
+      }
+      position += Long.BYTES;
+    }
+    while (position < length && bytes[offset + position] < 0) {
+      position++;
+    }
+    return position;
+  }
+
+  private static int firstAsciiByteInWord(long ascii) {
+    return (LITTLE_ENDIAN ? Long.numberOfTrailingZeros(ascii) : Long.numberOfLeadingZeros(ascii))
+        >>> 3;
   }
 }

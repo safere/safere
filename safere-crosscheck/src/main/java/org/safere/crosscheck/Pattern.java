@@ -6,11 +6,15 @@ package org.safere.crosscheck;
 import java.io.ObjectStreamException;
 import java.io.Serializable;
 import java.util.Arrays;
+import java.util.Iterator;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Spliterator;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.regex.PatternSyntaxException;
 import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 
 /**
  * A crosscheck wrapper that compiles and executes regular expressions on both SafeRE and {@code
@@ -34,6 +38,7 @@ import java.util.stream.Stream;
 public final class Pattern implements Serializable {
 
   private static final long serialVersionUID = 1L;
+  private static final int SPLIT_STREAM_CHARACTERISTICS = Spliterator.ORDERED | Spliterator.NONNULL;
 
   // Flag constants — identical to java.util.regex.Pattern and org.safere.Pattern.
   public static final int UNIX_LINES = java.util.regex.Pattern.UNIX_LINES;
@@ -218,9 +223,16 @@ public final class Pattern implements Serializable {
     return sr;
   }
 
-  /** Splits the input lazily around matches of this pattern. */
+  /**
+   * Splits the input lazily around matches of this pattern, comparing elements from both engines as
+   * the stream is consumed.
+   *
+   * @throws CrosscheckException if the engines produce different split elements or stream lengths
+   */
   public Stream<String> splitAsStream(CharSequence input) {
-    return saferePattern.splitAsStream(input);
+    SplitAsStreamBridge bridge = new SplitAsStreamBridge(input);
+    return StreamSupport.stream(bridge::createSpliterator, SPLIT_STREAM_CHARACTERISTICS, false)
+        .onClose(bridge::close);
   }
 
   /** Creates a predicate that returns true when this pattern is found in the input. */
@@ -275,6 +287,96 @@ public final class Pattern implements Serializable {
 
   private static String quote(CharSequence s) {
     return "\"" + s + "\"";
+  }
+
+  private final class SplitAsStreamBridge {
+
+    private final CharSequence input;
+    private Stream<String> safereStream;
+    private Stream<String> jdkStream;
+
+    private SplitAsStreamBridge(CharSequence input) {
+      this.input = input;
+    }
+
+    private Spliterator<String> createSpliterator() {
+      safereStream = saferePattern.splitAsStream(input);
+      jdkStream = jdkPattern.splitAsStream(input);
+      Iterator<String> safereIterator = safereStream.iterator();
+      Iterator<String> jdkIterator = jdkStream.iterator();
+      return new Spliterator<>() {
+        @Override
+        public boolean tryAdvance(Consumer<? super String> action) {
+          Objects.requireNonNull(action);
+          boolean srHasNext = safereIterator.hasNext();
+          boolean jrHasNext = jdkIterator.hasNext();
+          if (srHasNext != jrHasNext) {
+            throw new CrosscheckException(
+                "Pattern.splitAsStream.hasNext",
+                quote(input),
+                String.valueOf(srHasNext),
+                String.valueOf(jrHasNext),
+                "(no trace — Pattern method)");
+          }
+          if (!srHasNext) {
+            return false;
+          }
+          String sr = safereIterator.next();
+          String jr = jdkIterator.next();
+          if (!Objects.equals(sr, jr)) {
+            throw new CrosscheckException(
+                "Pattern.splitAsStream.next",
+                quote(input),
+                sr == null ? "null" : quote(sr),
+                jr == null ? "null" : quote(jr),
+                "(no trace — Pattern method)");
+          }
+          action.accept(sr);
+          return true;
+        }
+
+        @Override
+        public Spliterator<String> trySplit() {
+          // Batching would compare tokens ahead of demand in parallel short-circuit operations.
+          return null;
+        }
+
+        @Override
+        public long estimateSize() {
+          return Long.MAX_VALUE;
+        }
+
+        @Override
+        public int characteristics() {
+          return SPLIT_STREAM_CHARACTERISTICS;
+        }
+      };
+    }
+
+    private void close() {
+      RuntimeException failure = null;
+      if (safereStream != null) {
+        try {
+          safereStream.close();
+        } catch (RuntimeException e) {
+          failure = e;
+        }
+      }
+      if (jdkStream != null) {
+        try {
+          jdkStream.close();
+        } catch (RuntimeException e) {
+          if (failure == null) {
+            failure = e;
+          } else {
+            failure.addSuppressed(e);
+          }
+        }
+      }
+      if (failure != null) {
+        throw failure;
+      }
+    }
   }
 
   private record SerializedForm(String regex, int flags) implements Serializable {

@@ -14,6 +14,7 @@ import java.lang.invoke.MutableCallSite;
 import java.lang.ref.SoftReference;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Deque;
 import java.util.EnumSet;
@@ -137,11 +138,11 @@ public final class Pattern implements Serializable {
   private final transient int[] literalMatchFailure;
   private final transient int[] literalMatchShifts;
   private final transient int literalMatchRareByteOffset;
+  private final transient StringLiteralSearch.Plan literalSearchPlan;
   private final transient byte[] prefixUtf8;
   private final transient String anchoredPrefix;
   private final transient byte[] anchoredPrefixUtf8;
   private final transient boolean startsWithGraphemeClusterBoundary;
-  private final transient boolean hasInternalGraphemeClusterBoundary;
   private final transient CharClassScanInfo charClassPrefix;
   private final transient CharClassScanInfo anchoredCharClassPrefix;
   private final transient Utf8StartAccelerator utf8StartAccelerator;
@@ -149,6 +150,14 @@ public final class Pattern implements Serializable {
   private final transient EnginePathOptions enginePathOptions;
   private final transient LiteralAlternation literalAlternation;
   private final transient InnerLiteralSearch innerLiteralSearch;
+
+  /**
+   * Reverse-inner literal search plan, or null. Built after the find plan, from the same simplified
+   * AST the start plan comes from. It leaves the start plan and the find plan unchanged; when set,
+   * the default prepared runner is wrapped in a {@link Matcher.ReverseInnerPreparedRunner}.
+   */
+  private final transient ReverseInnerSearch reverseInnerSearch;
+
   // Not final: a lazy ShiftDfa runner replaces itself once its analysis resolves. Volatile because
   // that replacement happens on whichever thread first calls matches(). Every runner has only final
   // fields, so a racy read was already safe, but volatile makes the publication explicit.
@@ -186,9 +195,9 @@ public final class Pattern implements Serializable {
   private transient volatile boolean innerCapturesObserved;
 
   /**
-   * DFA equivalence-class setup for the forward program, shared across all Matcher instances. Built
-   * during construction unless the default {@code find()} runner is a literal runner; then built on
-   * first request.
+   * DFA equivalence-class setup for the forward DFA program ({@link #flatDfaProg()}), shared across
+   * all Matcher instances. Built during construction unless the default {@code find()} runner is a
+   * literal runner; then built on first request.
    */
   private transient volatile Dfa.Setup forwardDfaSetup;
 
@@ -198,6 +207,13 @@ public final class Pattern implements Serializable {
    * inputs, need it.
    */
   private transient volatile Prog flatReverseDfaProg;
+
+  /**
+   * Whether reverse DFA compilation has been attempted, including failed compilations. Written last
+   * inside {@link #flatReverseDfaProg()} so a {@code true} read publishes {@link
+   * #flatReverseDfaProg}, {@link #reverseDfaSetup}, and {@link #contextFreeReverseLanguage}.
+   */
+  private transient volatile boolean reverseDfaPrepared;
 
   /**
    * Set before publishing the volatile reverse DFA program. Readers that have not acquired the
@@ -230,6 +246,7 @@ public final class Pattern implements Serializable {
     Dfa forwardExistenceDfa;
     Dfa forwardLongestMatchDfa;
     Dfa reverseDfa;
+    Dfa reverseInnerDfa;
     StartRegisterSearch startRegister;
     boolean startRegisterLookedUp;
   }
@@ -308,9 +325,9 @@ public final class Pattern implements Serializable {
       AstAnalysis astAnalysis,
       MatchDescriptor matchDescriptor,
       boolean startsWithGraphemeClusterBoundary,
-      boolean hasInternalGraphemeClusterBoundary,
       MultiAnchorDescriptor multiAnchor,
-      EnginePathOptions enginePathOptions) {
+      EnginePathOptions enginePathOptions,
+      int reverseInnerMinInputUnits) {
     this.patternId = nextPatternId();
     this.pattern = pattern;
     this.flags = flags;
@@ -348,8 +365,11 @@ public final class Pattern implements Serializable {
         literalMatchUtf8 == null || this.matchDescriptor.literalFoldCase()
             ? -1
             : RarityOracle.rarestUtf8LiteralByteOffset(literalMatchUtf8);
+    this.literalSearchPlan =
+        literalMatch == null || this.matchDescriptor.literalFoldCase()
+            ? null
+            : StringLiteralSearch.Plan.compile(literalMatch);
     this.startsWithGraphemeClusterBoundary = startsWithGraphemeClusterBoundary;
-    this.hasInternalGraphemeClusterBoundary = hasInternalGraphemeClusterBoundary;
     this.charClassPrefix = this.multiAnchor.charClassPrefix();
     this.anchoredCharClassPrefix = this.multiAnchor.anchoredCharClassPrefix();
     this.utf8StartAccelerator =
@@ -419,6 +439,9 @@ public final class Pattern implements Serializable {
                 && enginePathOptions.startAcceleration()
                 && this.utf8StartAccelerator != null
                 && !prog.anchorStart()
+                // A wide expansion leaves short inputs to the forward search without scanning,
+                // so it doesn't cover disjoint literals there.
+                && !FindPlan.isWideLeadingExpansion(this.multiAnchor.startPlan())
             ? RejectPrefilter.withoutDisjointLiterals(baseFindReject)
             : baseFindReject;
     this.findPlan =
@@ -430,6 +453,23 @@ public final class Pattern implements Serializable {
                 && !prog.anchorStart()
                 && stringStartAccelerator != null
                 && utf8StartAccelerator != null);
+    this.reverseInnerSearch =
+        ReverseInnerSearch.compile(
+            prepared.simplifiedSource(),
+            this.multiAnchor.startPlan(),
+            reverseInnerPatternRejection(),
+            reverseInnerMinInputUnits);
+    if (reverseInnerSearch != null) {
+      // Only the default runner gets the search: regions keep the ordinary path.
+      RejectPrefilter reject = findPlan.reject(false);
+      this.defaultPreparedMatchRunner =
+          new Matcher.ReverseInnerPreparedRunner(
+              reverseInnerSearch,
+              defaultPreparedMatchRunner,
+              reverseInnerReject(reverseInnerSearch, reject),
+              reverseInnerTailReject(reverseInnerSearch, reject),
+              prog.numCaptures());
+    }
 
     SafeReMatchDiagnostics listener = diagnostics();
     if (SafeReMatchDiagnostics.isEnabled(listener)) {
@@ -533,6 +573,19 @@ public final class Pattern implements Serializable {
   }
 
   static Pattern compile(String regex, int flags, EnginePathOptions enginePathOptions) {
+    return compile(regex, flags, enginePathOptions, ReverseInnerSearch.RI_MIN_INPUT);
+  }
+
+  /**
+   * Compiles with a different minimum remaining input, in UTF-16 units, for the reverse-inner
+   * search (see {@link ReverseInnerSearch#minInputUnits()}), for tests and benchmarks.
+   */
+  static Pattern compileWithReverseInnerMinInput(String regex, int flags, int minInputUnits) {
+    return compile(regex, flags, EnginePathOptions.allEnabled(), minInputUnits);
+  }
+
+  private static Pattern compile(
+      String regex, int flags, EnginePathOptions enginePathOptions, int reverseInnerMinInputUnits) {
     validateFlags(flags);
     Objects.requireNonNull(enginePathOptions, "enginePathOptions");
     int effectiveFlags = effectiveFlags(flags);
@@ -553,8 +606,6 @@ public final class Pattern implements Serializable {
     MatchDescriptor matchDescriptor = extractMatchDescriptor(metadataAst, astAnalysis, flags);
     boolean startsWithGcb =
         compiled.hasGraphemeSemantics() && startsWithGraphemeClusterBoundary(metadataAst);
-    boolean hasInternalGcb =
-        compiled.hasGraphemeSemantics() && hasInternalExplicitGraphemeBoundary(re);
     if (compiled.hasGraphemeSemantics()) {
       // Ordinary search and capture recovery reach these tables for grapheme programs in both
       // representations. Keep that initialization out of first execution, even when the other
@@ -571,9 +622,9 @@ public final class Pattern implements Serializable {
         astAnalysis,
         matchDescriptor,
         startsWithGcb,
-        hasInternalGcb,
         multiAnchor,
-        enginePathOptions);
+        enginePathOptions,
+        reverseInnerMinInputUnits);
   }
 
   /**
@@ -1440,10 +1491,11 @@ public final class Pattern implements Serializable {
     if (matchDescriptor.minMatchLength() > 0 && length < matchDescriptor.minMatchLength()) {
       return false;
     }
-    // literalMatchUtf8 is non-null only when literal fast paths are enabled.
-    if (literalMatchUtf8 != null && !literalFoldCase()) {
-      String literal = matchDescriptor.literalMatch();
-      return prog.anchorStart() ? input.startsWith(literal) : input.indexOf(literal) >= 0;
+    // literalSearchPlan is non-null only for exact-case literals with literal fast paths enabled.
+    if (literalSearchPlan != null) {
+      return prog.anchorStart()
+          ? input.startsWith(literalSearchPlan.literal())
+          : literalSearchPlan.indexOf(input, 0) >= 0;
     }
     StringInputScanner scanner = new StringInputScanner(input);
     if (enginePathOptions.keywordAlternationFastPath()
@@ -1586,8 +1638,13 @@ public final class Pattern implements Serializable {
    */
   void replacePreparedMatchRunner(
       Matcher.PreparedMatchRunner lazy, Matcher.PreparedMatchRunner resolved) {
-    if (defaultPreparedMatchRunner == lazy) {
+    Matcher.PreparedMatchRunner current = defaultPreparedMatchRunner;
+    if (current == lazy) {
       defaultPreparedMatchRunner = resolved;
+    } else if (current instanceof Matcher.ReverseInnerPreparedRunner reverseInner
+        && reverseInner.fallback() == lazy) {
+      // Keep the reverse-inner wrapper, but let matches() reach the resolved runner directly.
+      defaultPreparedMatchRunner = reverseInner.withFallback(resolved);
     }
   }
 
@@ -1609,6 +1666,7 @@ public final class Pattern implements Serializable {
       return new Matcher.LiteralPreparedRunner(
           literal,
           matchDescriptor.literalFoldCase(),
+          literalSearchPlan,
           literalMatchUtf8,
           literalMatchFailure,
           literalMatchShifts,
@@ -1776,9 +1834,8 @@ public final class Pattern implements Serializable {
   static final int MAX_DFA_STATES = 10_000;
 
   /**
-   * Returns the thread-local cached forward DFA, creating it on first access. The DFA state cache
-   * persists across Matcher instances, so repeated {@code pattern.matcher(t).find()} calls benefit
-   * from warm DFA transitions.
+   * Returns the flattened copy of {@link #prog}, building it lazily on first access when DFA
+   * execution is enabled. Returns {@code null} when DFA execution is disabled.
    */
   Prog flatProg() {
     Prog p = flatProg;
@@ -1807,10 +1864,16 @@ public final class Pattern implements Serializable {
     return prepared != null ? prepared : source;
   }
 
+  /**
+   * Returns the flattened program executed by forward DFAs and {@link StartRegisterSearch},
+   * building it lazily when the pattern has no loop registers. Returns {@code null} when DFA
+   * execution is disabled.
+   */
   Prog flatDfaProg() {
     Prog p = flatDfaProg;
     if (p == null && enginePathOptions.dfa()) {
       // Only reached without loop registers, where the DFA program is the flattened program.
+      // Unsynchronized publication is benign because flatProg() returns one shared instance.
       p = flatProg();
       flatDfaProg = p;
     }
@@ -2166,6 +2229,109 @@ public final class Pattern implements Serializable {
     return multiAnchor.startPlan();
   }
 
+  /** Returns the reverse-inner literal search plan, or {@code null}. */
+  ReverseInnerSearch reverseInnerSearch() {
+    return reverseInnerSearch;
+  }
+
+  /**
+   * Returns this thread's reverse prefix DFA for the reverse-inner search, creating it on first
+   * access; null in WALK mode or without a plan.
+   */
+  Dfa reverseInnerDfa(ThreadCache cache) {
+    Dfa dfa = cache.reverseInnerDfa;
+    if (dfa == null && reverseInnerSearch != null && reverseInnerSearch.usesPrefixDfa()) {
+      dfa =
+          new Dfa(
+              reverseInnerSearch.reversePrefixProg(),
+              MAX_DFA_STATES,
+              reverseInnerSearch.reversePrefixSetup(),
+              true);
+      cache.reverseInnerDfa = dfa;
+    }
+    return dfa;
+  }
+
+  /** Returns the current thread's reverse prefix DFA without creating it, for tests. */
+  Dfa cachedReverseInnerDfa() {
+    ThreadCache cache = existingThreadCache();
+    return cache != null ? cache.reverseInnerDfa : null;
+  }
+
+  /**
+   * Returns the reject prefilter a reverse-inner search runs before scanning, or null.
+   *
+   * <p>A search that finds no literal hit has to be no slower than the ordinary path's reject. When
+   * the reject starts with a scan for the same literal, the search's own literal scan uses the same
+   * kernel ({@link StringLiteralSearch#indexOf} or a single-character scan), so it needs no reject.
+   * A multi-unit literal that the reject doesn't scan for could be slower to scan for than what the
+   * reject scans, for example a required character class, so the search runs the reject first.
+   */
+  private static RejectPrefilter reverseInnerReject(
+      ReverseInnerSearch search, RejectPrefilter reject) {
+    if (reject == null || search.literalUnits() == 1) {
+      return null;
+    }
+    RejectPrefilter first =
+        reject instanceof RejectPrefilter.Composite composite ? composite.filters()[0] : reject;
+    return first instanceof RejectPrefilter.Literal literal
+            && literal.literal().equals(search.literal())
+        ? null
+        : reject;
+  }
+
+  /**
+   * Returns the filters of a composite reject prefilter that the search's literal scan doesn't
+   * cover, or null.
+   *
+   * <p>When the reject isn't run first (see {@link #reverseInnerReject}), the literal scan stands
+   * in for it. A composite reject can also require, say, a character class that the literal doesn't
+   * contain, and reject an input where the literal occurs but the class doesn't, which the ordinary
+   * path does in two scans while the search would process every literal hit until its selection
+   * policy hands over. The search runs these filters at its first hit (see {@link
+   * ReverseInnerSearch#find}). Filters that any occurrence of the literal satisfies are left out.
+   */
+  private static RejectPrefilter reverseInnerTailReject(
+      ReverseInnerSearch search, RejectPrefilter reject) {
+    if (!(reject instanceof RejectPrefilter.Composite composite)
+        || reverseInnerReject(search, reject) != null) {
+      return null;
+    }
+    List<RejectPrefilter> tail = new ArrayList<>();
+    for (RejectPrefilter filter : composite.filters()) {
+      if ((filter instanceof RejectPrefilter.Literal || filter instanceof RejectPrefilter.CharClass)
+          && filter.canReject(search.literal(), null, 0, EnginePathOptions.allEnabled())) {
+        tail.add(filter);
+      }
+    }
+    return switch (tail.size()) {
+      case 0 -> null;
+      case 1 -> tail.get(0);
+      default -> new RejectPrefilter.Composite(tail.toArray(new RejectPrefilter[0]));
+    };
+  }
+
+  /** Returns the first pattern-level reverse-inner gate that fails, or {@code null}. */
+  private ReverseInnerSearch.Rejection reverseInnerPatternRejection() {
+    if (!enginePathOptions.dfa()
+        || !enginePathOptions.reverseDfa()
+        || !enginePathOptions.startAcceleration()
+        || !enginePathOptions.literalFastPaths()) {
+      return ReverseInnerSearch.Rejection.ENGINE_OPTIONS;
+    }
+    // The forward and reverse DFA bounds must be authoritative for group zero, as for the sandwich.
+    if (!forwardDfaSupported || !dfaGroupZeroReliable() || !canUseReverseDfa()) {
+      return ReverseInnerSearch.Rejection.DFA_TRUST;
+    }
+    return null;
+  }
+
+  /** Re-runs the reverse-inner analysis with every gate's outcome, for tests. */
+  ReverseInnerSearch.Analysis reverseInnerAnalysis() {
+    return ReverseInnerSearch.analyze(
+        Compiler.prepare(ast).simplifiedSource(), startPlan(), reverseInnerPatternRejection());
+  }
+
   /** Returns whole-input rejection prefilter, or {@code null}. */
   RejectPrefilter rejectPrefilter() {
     return rejectPrefilter;
@@ -2236,11 +2402,14 @@ public final class Pattern implements Serializable {
 
   Prog flatReverseDfaProg() {
     Prog frp = flatReverseDfaProg;
-    if (frp == null) {
-      // Build once, so that reverseDfaSetup always describes the published flatReverseDfaProg.
+    if (frp != null) {
+      return frp;
+    }
+    if (!reverseDfaPrepared) {
+      // Build once, so that reverseDfaSetup always describes the published flatReverseDfaProg
+      // and a failed reverse compile is not retried on every call.
       synchronized (this) {
-        frp = flatReverseDfaProg;
-        if (frp == null) {
+        if (!reverseDfaPrepared) {
           Compiler.Prepared prepared = Compiler.prepare(ast);
           Prog graph = Compiler.compile(prepared, true);
           if (graph != null) {
@@ -2252,15 +2421,17 @@ public final class Pattern implements Serializable {
             }
             // The reverse DFA executes only the flattened program.
             frp = graph.flattenedCopy();
-            reverseDfaSetup = Dfa.buildSetup(frp);
+            // Share the forward program's class table when the classes are the same.
+            reverseDfaSetup = Dfa.buildSetup(frp, forwardDfaSetup());
             contextFreeReverseLanguage =
                 hasContextFreeLanguage(prog) && hasContextFreeLanguage(frp);
             flatReverseDfaProg = frp;
           }
+          reverseDfaPrepared = true;
         }
       }
     }
-    return frp;
+    return flatReverseDfaProg;
   }
 
   Dfa.Setup forwardDfaSetup() {
@@ -2269,8 +2440,8 @@ public final class Pattern implements Serializable {
       synchronized (this) {
         setup = forwardDfaSetup;
         if (setup == null) {
-          Prog flat = flatProg();
-          setup = Dfa.buildSetup(flat != null ? flat : prog);
+          Prog dfaProg = flatDfaProg();
+          setup = Dfa.buildSetup(dfaProg != null ? dfaProg : prog);
           forwardDfaSetup = setup;
         }
       }
@@ -2308,6 +2479,10 @@ public final class Pattern implements Serializable {
     return literalMatchShifts;
   }
 
+  StringLiteralSearch.Plan literalSearchPlan() {
+    return literalSearchPlan;
+  }
+
   byte[] prefixUtf8() {
     return prefixUtf8;
   }
@@ -2319,10 +2494,6 @@ public final class Pattern implements Serializable {
 
   boolean startsWithGraphemeClusterBoundary() {
     return startsWithGraphemeClusterBoundary;
-  }
-
-  boolean hasInternalGraphemeClusterBoundary() {
-    return hasInternalGraphemeClusterBoundary;
   }
 
   /** Returns the parsed AST. */
@@ -2623,176 +2794,6 @@ public final class Pattern implements Serializable {
   private static boolean startsWithGraphemeClusterBoundary(Regexp re) {
     Regexp first = firstMeaningfulNode(re);
     return first != null && first.op == RegexpOp.GRAPHEME_CLUSTER_BOUNDARY;
-  }
-
-  private static boolean hasInternalExplicitGraphemeBoundary(Regexp re) {
-    return new GraphemeBoundaryContextWalker()
-        .walk(re, GraphemeBoundaryContext.noMatch())
-        .hasInternalExplicitBoundary();
-  }
-
-  private record GraphemeBoundaryContext(
-      boolean canMatchEmpty,
-      boolean canConsume,
-      boolean startsWithExplicitBoundary,
-      boolean endsWithExplicitBoundary,
-      boolean hasInternalExplicitBoundary) {
-    static GraphemeBoundaryContext noMatch() {
-      return new GraphemeBoundaryContext(false, false, false, false, false);
-    }
-
-    static GraphemeBoundaryContext empty() {
-      return new GraphemeBoundaryContext(true, false, false, false, false);
-    }
-
-    static GraphemeBoundaryContext consuming() {
-      return new GraphemeBoundaryContext(false, true, false, false, false);
-    }
-
-    static GraphemeBoundaryContext explicitBoundary() {
-      return new GraphemeBoundaryContext(true, false, true, true, false);
-    }
-  }
-
-  private static final class GraphemeBoundaryContextWalker extends Walker<GraphemeBoundaryContext> {
-
-    @Override
-    protected GraphemeBoundaryContext shortVisit(Regexp re, GraphemeBoundaryContext parentArg) {
-      return GraphemeBoundaryContext.noMatch();
-    }
-
-    @Override
-    protected GraphemeBoundaryContext copy(GraphemeBoundaryContext arg) {
-      return arg;
-    }
-
-    @Override
-    protected GraphemeBoundaryContext postVisit(
-        Regexp re,
-        GraphemeBoundaryContext parentArg,
-        GraphemeBoundaryContext preArg,
-        List<GraphemeBoundaryContext> childArgs) {
-      return switch (re.op) {
-        case NO_MATCH -> GraphemeBoundaryContext.noMatch();
-        case EMPTY_MATCH,
-            BEGIN_LINE,
-            END_LINE,
-            BEGIN_TEXT,
-            PREVIOUS_MATCH_END,
-            END_TEXT,
-            WORD_BOUNDARY,
-            NO_WORD_BOUNDARY,
-            HAVE_MATCH ->
-            GraphemeBoundaryContext.empty();
-        case LITERAL, LITERAL_STRING, ANY_CHAR, ANY_BYTE, CHAR_CLASS, GRAPHEME_CLUSTER ->
-            GraphemeBoundaryContext.consuming();
-        case GRAPHEME_CLUSTER_BOUNDARY -> GraphemeBoundaryContext.explicitBoundary();
-        case CONCAT -> concatBoundaryContext(childArgs);
-        case ALTERNATE -> alternateBoundaryContext(childArgs);
-        case STAR, QUEST -> optionalBoundaryContext(childArgs);
-        case PLUS, NON_CAPTURE, CAPTURE -> childBoundaryContext(childArgs);
-        case REPEAT -> repeatBoundaryContext(re, childArgs);
-      };
-    }
-
-    private static GraphemeBoundaryContext concatBoundaryContext(
-        List<GraphemeBoundaryContext> childArgs) {
-      boolean canMatchEmpty = true;
-      boolean canConsume = false;
-      boolean startsWithExplicitBoundary = false;
-      boolean canStillStartAtChild = true;
-      boolean hasInternalExplicitBoundary = false;
-      boolean hasConsumingPrefix = false;
-      boolean[] consumingSuffix = new boolean[childArgs.size()];
-      boolean hasConsumingSuffix = false;
-      for (int i = childArgs.size() - 1; i >= 0; i--) {
-        consumingSuffix[i] = hasConsumingSuffix;
-        hasConsumingSuffix |= childArgs.get(i).canConsume();
-      }
-      for (int i = 0; i < childArgs.size(); i++) {
-        GraphemeBoundaryContext child = childArgs.get(i);
-        canMatchEmpty &= child.canMatchEmpty();
-        canConsume |= child.canConsume();
-        if (canStillStartAtChild && child.startsWithExplicitBoundary()) {
-          startsWithExplicitBoundary = true;
-        }
-        canStillStartAtChild &= child.canMatchEmpty();
-        hasInternalExplicitBoundary |= child.hasInternalExplicitBoundary();
-        if ((child.startsWithExplicitBoundary() || child.endsWithExplicitBoundary())
-            && hasConsumingPrefix
-            && consumingSuffix[i]) {
-          hasInternalExplicitBoundary = true;
-        }
-        hasConsumingPrefix |= child.canConsume();
-      }
-
-      boolean endsWithExplicitBoundary = false;
-      boolean canStillEndAtChild = true;
-      for (int i = childArgs.size() - 1; i >= 0; i--) {
-        GraphemeBoundaryContext child = childArgs.get(i);
-        if (canStillEndAtChild && child.endsWithExplicitBoundary()) {
-          endsWithExplicitBoundary = true;
-        }
-        canStillEndAtChild &= child.canMatchEmpty();
-      }
-      return new GraphemeBoundaryContext(
-          canMatchEmpty,
-          canConsume,
-          startsWithExplicitBoundary,
-          endsWithExplicitBoundary,
-          hasInternalExplicitBoundary);
-    }
-
-    private static GraphemeBoundaryContext alternateBoundaryContext(
-        List<GraphemeBoundaryContext> childArgs) {
-      boolean canMatchEmpty = childArgs.isEmpty();
-      boolean canConsume = false;
-      boolean startsWithExplicitBoundary = false;
-      boolean endsWithExplicitBoundary = false;
-      boolean hasInternalExplicitBoundary = false;
-      for (GraphemeBoundaryContext child : childArgs) {
-        canMatchEmpty |= child.canMatchEmpty();
-        canConsume |= child.canConsume();
-        startsWithExplicitBoundary |= child.startsWithExplicitBoundary();
-        endsWithExplicitBoundary |= child.endsWithExplicitBoundary();
-        hasInternalExplicitBoundary |= child.hasInternalExplicitBoundary();
-      }
-      return new GraphemeBoundaryContext(
-          canMatchEmpty,
-          canConsume,
-          startsWithExplicitBoundary,
-          endsWithExplicitBoundary,
-          hasInternalExplicitBoundary);
-    }
-
-    private static GraphemeBoundaryContext optionalBoundaryContext(
-        List<GraphemeBoundaryContext> childArgs) {
-      GraphemeBoundaryContext child = childBoundaryContext(childArgs);
-      return new GraphemeBoundaryContext(
-          true,
-          child.canConsume(),
-          child.startsWithExplicitBoundary(),
-          child.endsWithExplicitBoundary(),
-          child.hasInternalExplicitBoundary());
-    }
-
-    private static GraphemeBoundaryContext repeatBoundaryContext(
-        Regexp re, List<GraphemeBoundaryContext> childArgs) {
-      GraphemeBoundaryContext child = childBoundaryContext(childArgs);
-      boolean canMatchEmpty = re.min == 0 || child.canMatchEmpty();
-      boolean canConsume = re.max != 0 && child.canConsume();
-      return new GraphemeBoundaryContext(
-          canMatchEmpty,
-          canConsume,
-          child.startsWithExplicitBoundary(),
-          child.endsWithExplicitBoundary(),
-          child.hasInternalExplicitBoundary());
-    }
-
-    private static GraphemeBoundaryContext childBoundaryContext(
-        List<GraphemeBoundaryContext> childArgs) {
-      return childArgs.isEmpty() ? GraphemeBoundaryContext.noMatch() : childArgs.getFirst();
-    }
   }
 
   /**

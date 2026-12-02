@@ -428,6 +428,48 @@ class CrosscheckTest {
       Pattern p = Pattern.compile(",");
       assertThat(p.splitWithDelimiters("a,b,c", -1)).containsExactly("a", ",", "b", ",", "c");
     }
+
+    @Test
+    @DisplayName("splitAsStream compares elements lazily against the JDK")
+    void splitAsStream() {
+      Pattern p = Pattern.compile(",");
+      StringBuilder mutable = new StringBuilder("a,b");
+      var stream = p.splitAsStream(mutable);
+
+      mutable.setLength(0);
+      mutable.append("x,y,z,");
+
+      assertThat(stream.toList()).containsExactly("x", "y", "z");
+      assertThat(p.splitAsStream("a,b,c,d").limit(2).toList()).containsExactly("a", "b");
+    }
+
+    @Test
+    @DisplayName("splitAsStream reports element and length divergence")
+    void splitAsStreamReportsDivergence() {
+      // SafeRE preserves GB3 (no grapheme boundary inside CRLF); JDK splits after consuming \r.
+      Pattern p = Pattern.compile("a\\r\\b{g}\\n");
+
+      assertThatThrownBy(() -> p.splitAsStream("a\r\nb").toList())
+          .isInstanceOf(CrosscheckException.class)
+          .hasMessageContaining("Pattern.splitAsStream.next");
+      assertThatThrownBy(() -> p.splitAsStream("a\r\n").toList())
+          .isInstanceOf(CrosscheckException.class)
+          .hasMessageContaining("Pattern.splitAsStream.hasNext");
+    }
+
+    @Test
+    void splitAsStreamOnlyCrosschecksTheConsumedPrefix() {
+      // The engines agree on the first token and disagree about a delimiter in the unread tail.
+      Pattern p = Pattern.compile(",|a\\r\\b{g}\\n");
+      String input = "first,second a\r\nlast";
+
+      assertThat(p.splitAsStream(input).findFirst()).contains("first");
+      assertThatThrownBy(() -> p.splitAsStream(input).toList())
+          .isInstanceOf(CrosscheckException.class)
+          .hasMessageContaining("Pattern.splitAsStream.next");
+      assertThat(p.splitAsStream(input).parallel().findFirst()).contains("first");
+      assertThat(p.splitAsStream(input).parallel().limit(1).toList()).containsExactly("first");
+    }
   }
 
   // ---------------------------------------------------------------------------

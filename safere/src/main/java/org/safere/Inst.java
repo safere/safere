@@ -315,29 +315,7 @@ final class Inst {
    * For characters with no case folding, returns {@code r}.
    */
   static int simpleFold(int r) {
-    // Use Unicode case folding tables.
-    for (int[] fold : UnicodeTables.CASE_FOLD) {
-      if (r < fold[0]) {
-        return r; // Past the relevant range.
-      }
-      if (r > fold[1]) {
-        continue; // Before this range.
-      }
-      int delta = fold[2];
-      if (delta == UnicodeTables.EVEN_ODD) {
-        // Even code points add 1, odd subtract 1.
-        return (r % 2 == 0) ? r + 1 : r - 1;
-      } else if (delta == UnicodeTables.ODD_EVEN) {
-        // Odd code points add 1 (wrapping), even subtract 1.
-        return (r % 2 == 1) ? r + 1 : r - 1;
-      } else if (delta == UnicodeTables.EVEN_ODD_SKIP || delta == UnicodeTables.ODD_EVEN_SKIP) {
-        // These are more complex folding cases; for now treat as simple delta.
-        return r;
-      } else {
-        return r + delta;
-      }
-    }
-    return r;
+    return UnicodeCaseFolding.cycleFoldRune(r);
   }
 
   @Override

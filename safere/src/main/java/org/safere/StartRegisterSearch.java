@@ -55,7 +55,16 @@ final class StartRegisterSearch {
    * The start register only pays for itself on matches (it saves their reverse scan); long
    * stretches without one are better served by the forward DFA's start-state acceleration.
    */
-  static final int HANDOFF_DISTANCE = 256;
+  static final int HANDOFF_DISTANCE = 1024;
+
+  /**
+   * The shorter {@link #HANDOFF_DISTANCE} of a search that has not left its start-like states, so
+   * no attempt has outlived the state it started in. Such a search is walking input that can't
+   * start a match, where the forward DFA's start-state acceleration is the better tool. A search
+   * that leaves and re-enters start-like states, as on inputs dense with near misses, hands over
+   * after the full distance only.
+   */
+  static final int START_LOOP_HANDOFF_DISTANCE = 256;
 
   /**
    * Events after which a search may give up when the oldest live attempt has no register. Such a
@@ -152,6 +161,7 @@ final class StartRegisterSearch {
   private final Prog prog;
   private final StringStartAccelerator stringAccelerator;
   private final Utf8StartAccelerator utf8Accelerator;
+  private final LeadingExpansionCursor leadingExpansionCursor;
   private final boolean flat;
   private final int unanchoredStart;
   private final boolean hasWordBoundary;
@@ -166,7 +176,13 @@ final class StartRegisterSearch {
   /** Lower bounds of the non-ASCII equivalence classes, starting with 128; null if too many. */
   private final int[] nonAsciiBounds;
 
-  /** Columns per state: ASCII, non-ASCII classes (doubled for Unicode word-ness), end of text. */
+  /** ASCII columns for UTF-8-only use, widened on the first String search. */
+  private int[] lowColumns;
+
+  /**
+   * Columns per state: ASCII, non-ASCII classes (doubled for Unicode word-ness), end of text, and
+   * the unfilled column when non-ASCII columns are not cached.
+   */
   private final int row;
 
   private final int eotColumn;
@@ -216,6 +232,11 @@ final class StartRegisterSearch {
     this.prog = prog;
     this.stringAccelerator = stringAccelerator;
     this.utf8Accelerator = utf8Accelerator;
+    this.leadingExpansionCursor =
+        stringAccelerator instanceof StringStartAccelerator.LeadingExpansion
+                || utf8Accelerator instanceof Utf8StartAccelerator.LeadingExpansion
+            ? new LeadingExpansionCursor()
+            : null;
     this.flat = prog.didFlatten();
     this.unanchoredStart = prog.startUnanchored();
     this.hasWordBoundary = prog.hasWordBoundary();
@@ -236,7 +257,7 @@ final class StartRegisterSearch {
       this.nonAsciiBounds = null;
       this.eotColumn = 128;
     }
-    this.row = eotColumn + 1;
+    this.row = nonAsciiBounds != null ? eotColumn + 1 : eotColumn + 2;
     // Per-row metadata includes one int, four flags, two references, and hash table buckets.
     this.cacheRowBytes = (row + 1L) * Integer.BYTES + 4L * Byte.BYTES + 5L * REFERENCE_BYTES;
     // Four rows fit easily even at the maximum width allowed above. Program-sized search
@@ -307,7 +328,7 @@ final class StartRegisterSearch {
       }
       clearCache();
     }
-    long result = text.isCodePointBoundary(startPos) ? search(text, startPos) : FALLBACK;
+    long result = text.isCodePointBoundary(startPos) ? searchWithColumns(text, startPos) : FALLBACK;
     if (result == FALLBACK) {
       credit -= FALLBACK_COST;
       if (credit <= 0) {
@@ -350,7 +371,7 @@ final class StartRegisterSearch {
     if (overflowed) {
       clearCache();
     }
-    return text.isCodePointBoundary(startPos) ? search(text, startPos) : FALLBACK;
+    return text.isCodePointBoundary(startPos) ? searchWithColumns(text, startPos) : FALLBACK;
   }
 
   /** The remaining credit, for tests. */
@@ -374,6 +395,17 @@ final class StartRegisterSearch {
   /** Number of cache resets, for tests. */
   int resetsForTesting() {
     return resets;
+  }
+
+  private long searchWithColumns(InputScanner text, int startPos) {
+    if (leadingExpansionCursor != null) {
+      leadingExpansionCursor.reset();
+    }
+    // The UTF-8 scalar loop reads only ASCII here. Decoded code points use nonAsciiColumn.
+    if (lowColumns == null || (lowColumns.length == 128 && !(text instanceof Utf8InputScanner))) {
+      lowColumns = text instanceof Utf8InputScanner ? AsciiColumns.COLUMNS : buildLowColumns();
+    }
+    return search(text, startPos);
   }
 
   @MaxBytecodeSize(
@@ -403,12 +435,16 @@ final class StartRegisterSearch {
         startPolicy(text) != null ? AdaptiveBackoff.resumePos(startBackoff) : Integer.MAX_VALUE;
     // Set on entering a start-like state, with no match seen, when a handoff or skip may be due.
     boolean startEntry = false;
+    // Where a handoff becomes due. Leaving the start-like states takes an event (the attempt that
+    // leaves needs a register), which moves it out to the full distance.
+    int handoffPos = handoffLimit(startPos, START_LOOP_HANDOFF_DISTANCE);
+    int fullHandoffPos = handoffLimit(startPos, HANDOFF_DISTANCE);
     int blindEvents = 0;
     while (true) {
       if (startEntry) {
         // Every attempt but the fresh one died: no match starts before pos.
         startEntry = false;
-        if (pos - startPos > HANDOFF_DISTANCE) {
+        if (pos > handoffPos) {
           return stop(HANDOFF - pos, pos);
         }
         if (pos >= resumePos) {
@@ -422,18 +458,19 @@ final class StartRegisterSearch {
           pos = (int) (restart >>> 32);
         }
       }
-      // Plain cached ASCII transitions keep both registers. On exit, ch and t describe pos.
+      // Plain cached transitions on code points below Dfa.LOW_LIMIT keep both registers. On exit,
+      // ch and t describe pos.
       int ch = -1;
       int t = 0;
       while (pos < len) {
-        ch = text.asciiAt(pos);
+        ch = text.lowAt(pos);
         if (ch < 0) {
           break;
         }
         if (WorkCounterConfig.ENABLED) {
           WorkCounter.recordForwardDfaStep();
         }
-        t = transitions[sid * row + ch];
+        t = transitions[sid * row + lowColumns[ch]];
         if (t <= 0) {
           break;
         }
@@ -451,7 +488,7 @@ final class StartRegisterSearch {
           } else {
             t -= START_ENTRY;
             // No start-like state follows a recorded match: the match cuts the unanchored loop.
-            if (pos - startPos > HANDOFF_DISTANCE || pos >= resumePos) {
+            if (pos > handoffPos || pos >= resumePos) {
               sid = t;
               startEntry = true;
               break;
@@ -474,7 +511,7 @@ final class StartRegisterSearch {
       } else if (ch >= 0) {
         cp = ch;
         nextPos = pos + 1;
-        column = ch;
+        column = lowColumns[ch];
       } else {
         if (WorkCounterConfig.ENABLED) {
           WorkCounter.recordForwardDfaStep();
@@ -483,9 +520,6 @@ final class StartRegisterSearch {
         cp = InputScanner.codePoint(decoded);
         nextPos = InputScanner.position(decoded);
         column = nonAsciiColumn(cp);
-        if (column < 0) {
-          return stop(FALLBACK, pos);
-        }
         t = transitions[sid * row + column];
       }
       if (t == ACCEL) {
@@ -527,9 +561,10 @@ final class StartRegisterSearch {
         matchEnd = pos;
       }
       int n0 = register(infoSrc0[info], r0, r1, pos);
-      int n1 = register(infoSrc1[info], r0, r1, pos);
+      r1 = register(infoSrc1[info], r0, r1, pos);
       r0 = n0;
-      r1 = n1;
+      // The search may have left the start-like states.
+      handoffPos = fullHandoffPos;
       int next = infoNext[info];
       int rank = matchRankOf[next];
       if (rank != NONE) {
@@ -539,7 +574,7 @@ final class StartRegisterSearch {
       if (stopOf[next] || cp < 0) {
         return stop(finish(matchStart, matchEnd), nextPos);
       }
-      if (r0 < 0 && ++blindEvents > BLIND_EVENTS && blindFallback(startPos, nextPos, blindEvents)) {
+      if (r0 < 0 && blindFallback(startPos, nextPos, ++blindEvents)) {
         return FALLBACK;
       }
       sid = next;
@@ -613,13 +648,20 @@ final class StartRegisterSearch {
     int candidate =
         switch (text) {
           case Utf8InputScanner utf8 ->
-              Utf8StartAccelerator.findNextCandidate(utf8Accelerator, utf8, pos);
+              utf8Accelerator instanceof Utf8StartAccelerator.LeadingExpansion le
+                  ? le.findCandidate(utf8, pos, leadingExpansionCursor)
+                  : Utf8StartAccelerator.findNextCandidate(utf8Accelerator, utf8, pos);
           case StringInputScanner string ->
-              StringStartAccelerator.findNextCandidate(
-                  stringAccelerator, string.text(), pos, prog.lineStartUnixLines());
+              stringAccelerator instanceof StringStartAccelerator.LeadingExpansion le
+                  ? le.findCandidate(
+                      string.text(), pos, prog.lineStartUnixLines(), leadingExpansionCursor)
+                  : StringStartAccelerator.findNextCandidate(
+                      stringAccelerator, string.text(), pos, prog.lineStartUnixLines());
           case StringRegionInputScanner region ->
-              StringStartAccelerator.findNextCandidate(
-                  stringAccelerator, region, pos, prog.lineStartUnixLines());
+              stringAccelerator instanceof StringStartAccelerator.LeadingExpansion le
+                  ? le.findCandidate(region, pos, prog.lineStartUnixLines(), leadingExpansionCursor)
+                  : StringStartAccelerator.findNextCandidate(
+                      stringAccelerator, region, pos, prog.lineStartUnixLines());
         };
     if (WorkCounterConfig.ENABLED) {
       WorkCounter.recordStartScan(candidate < 0 ? len - pos : candidate - pos);
@@ -630,13 +672,19 @@ final class StartRegisterSearch {
     return candidate;
   }
 
+  /** Computes the handoff position without overflowing the input index. */
+  static int handoffLimit(int start, int distance) {
+    return start + Math.min(distance, Integer.MAX_VALUE - start);
+  }
+
   /**
-   * Returns whether a search should fall back: it scanned more than {@link #HANDOFF_DISTANCE} and
-   * at least a quarter of its steps were events that left the oldest live attempt untracked.
+   * Returns whether a search should fall back: it ran more than {@link #BLIND_EVENTS} events that
+   * left the oldest live attempt untracked, scanned more than {@link #HANDOFF_DISTANCE}, and at
+   * least a quarter of its steps were such events.
    */
   private static boolean blindFallback(int startPos, int pos, int blindEvents) {
     int scanned = pos - startPos;
-    return scanned > HANDOFF_DISTANCE && blindEvents >= scanned / 4;
+    return blindEvents > BLIND_EVENTS && scanned > HANDOFF_DISTANCE && blindEvents >= scanned / 4;
   }
 
   /** Start of the attempt with rank {@code rank} in a state entered at {@code entry}. */
@@ -670,13 +718,14 @@ final class StartRegisterSearch {
   }
 
   /**
-   * Returns the transition column of a non-ASCII code point, or -1 when non-ASCII columns are not
-   * cached for this program.
+   * Returns the transition column of a non-ASCII code point. When non-ASCII columns are not cached
+   * for this program, that is the unfilled column after {@link #eotColumn}, whose transitions stay
+   * unknown and make {@link #computeTransition} fall back.
    */
   private int nonAsciiColumn(int cp) {
     int[] bounds = nonAsciiBounds;
     if (bounds == null) {
-      return -1;
+      return eotColumn + 1;
     }
     int index = Arrays.binarySearch(bounds, cp);
     if (index < 0) {
@@ -686,6 +735,87 @@ final class StartRegisterSearch {
       index = 2 * index + (Nfa.isUnicodeWordChar(cp) ? 1 : 0);
     }
     return 128 + index;
+  }
+
+  /** Unfilled fallback column index when non-ASCII columns are not cached (eotColumn == 128). */
+  private static final int UNFILLED_FALLBACK_COLUMN = 128 + 1;
+
+  /** Shared identity columns for UTF-8-only searches. */
+  private static final class AsciiColumns {
+    private static final int[] COLUMNS = newColumns(128);
+  }
+
+  /** Shared {@link #lowColumns} for programs with no boundaries in {@code [128, Dfa.LOW_LIMIT)}. */
+  private static final class PlainLowColumns {
+    private static final int[] COLUMNS = buildSharedLowColumns(false, false);
+  }
+
+  /** Shared {@link #lowColumns} for word-boundary programs with no boundaries in the low range. */
+  private static final class WordLowColumns {
+    private static final int[] COLUMNS = buildSharedLowColumns(true, false);
+  }
+
+  /**
+   * Shared {@link #lowColumns} when non-ASCII columns are not cached (unfilled fallback column).
+   */
+  private static final class UnfilledLowColumns {
+    private static final int[] COLUMNS = buildSharedLowColumns(false, true);
+  }
+
+  private static int[] newColumns(int size) {
+    int[] columns = new int[size];
+    for (int c = 0; c < 128; c++) {
+      columns[c] = c;
+    }
+    return columns;
+  }
+
+  private static int[] buildSharedLowColumns(boolean wordBoundary, boolean unfilled) {
+    int[] columns = newColumns(Dfa.LOW_LIMIT);
+    if (unfilled) {
+      Arrays.fill(columns, 128, Dfa.LOW_LIMIT, UNFILLED_FALLBACK_COLUMN);
+    } else if (wordBoundary) {
+      for (int cp = 128; cp < Dfa.LOW_LIMIT; cp++) {
+        columns[cp] = 128 + (Dfa.isLowUnicodeWordChar(cp) ? 1 : 0);
+      }
+    } else {
+      Arrays.fill(columns, 128, Dfa.LOW_LIMIT, 128);
+    }
+    return columns;
+  }
+
+  /** Builds {@link #lowColumns} like {@link #nonAsciiColumn}, one interval at a time. */
+  private int[] buildLowColumns() {
+    int[] bounds = nonAsciiBounds;
+    if (bounds == null) {
+      assert eotColumn + 1 == UNFILLED_FALLBACK_COLUMN;
+      return UnfilledLowColumns.COLUMNS;
+    }
+    if (bounds.length == 1 || bounds[1] >= Dfa.LOW_LIMIT) {
+      return hasWordBoundary ? WordLowColumns.COLUMNS : PlainLowColumns.COLUMNS;
+    }
+    int[] columns = newColumns(Dfa.LOW_LIMIT);
+    for (int i = 0; i < bounds.length && bounds[i] < Dfa.LOW_LIMIT; i++) {
+      int end = i + 1 < bounds.length ? Math.min(bounds[i + 1], Dfa.LOW_LIMIT) : Dfa.LOW_LIMIT;
+      if (hasWordBoundary) {
+        for (int cp = bounds[i]; cp < end; cp++) {
+          columns[cp] = 128 + 2 * i + (Dfa.isLowUnicodeWordChar(cp) ? 1 : 0);
+        }
+      } else {
+        Arrays.fill(columns, bounds[i], end, 128 + i);
+      }
+    }
+    return columns;
+  }
+
+  /** Returns the initialized String column table for testing, or null before first use. */
+  int[] lowColumnsForTesting() {
+    return lowColumns != null && lowColumns.length == Dfa.LOW_LIMIT ? lowColumns : null;
+  }
+
+  /** Returns {@link #nonAsciiColumn} for testing. */
+  int nonAsciiColumnForTesting(int cp) {
+    return nonAsciiColumn(cp);
   }
 
   /** Clears every cached state and transition after the cache budget ran out. */
@@ -926,6 +1056,10 @@ final class StartRegisterSearch {
 
   /** Computes and caches a transition; returns 0 when the cache budget ran out. */
   private int computeTransition(St s, int cp, int column) {
+    if (column > eotColumn) {
+      // The unfilled column of non-ASCII input when non-ASCII columns are not cached: fall back.
+      return 0;
+    }
     if (!accelChecked[s.id]) {
       accelChecked[s.id] = true;
       if (analyzeAcceleration(s) && transitions[s.id * row + column] != 0) {

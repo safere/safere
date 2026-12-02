@@ -200,6 +200,13 @@ final class MultiAnchorCompiler {
     StartFacets start = analysis.start();
 
     if (start.startAcceleration() != null) {
+      if (allowLeadingExpansion) {
+        MultiAnchorDescriptor.StartPlan.LeadingExpansion leadingExpansion =
+            extractLineLeadingExpansion(metadataAst);
+        if (leadingExpansion != null) {
+          return leadingExpansion;
+        }
+      }
       return new MultiAnchorDescriptor.StartPlan.LineAnchor(start.startAcceleration());
     }
 
@@ -1397,8 +1404,47 @@ final class MultiAnchorCompiler {
     return re;
   }
 
+  /**
+   * Returns a leading expansion for a line-anchored pattern, or {@code null} to keep the
+   * line-anchor plan.
+   *
+   * <p>A line-anchor plan runs the DFA from every line start. When the leading class matches
+   * everything but line terminators, as non-DOTALL {@code .} does in {@code (?m)^.*ERROR.*$}, the
+   * DFA has to read each whole line anyway, while scanning for the inner literal and walking back
+   * to the line start only visits the lines that contain it. As for any wide leading class, the
+   * inner plan must be an exact or fixed-offset literal, or a literal set ({@link
+   * #isWideInnerLiteralSet}). The class must exclude {@code \n}, so that the walk stops at the line
+   * start; a class like {@code [^,]} would walk across lines. A class that also stops elsewhere on
+   * a line, such as {@code \S} or {@code \w}, keeps the line-anchor plan, whose DFA can skip to the
+   * next line once the class run ends. The leading {@code ^} only removes candidates, and the DFA
+   * still checks it at the walked-back start, so the candidate stays a lower bound for the leftmost
+   * match, as it does without the anchor.
+   */
+  private static MultiAnchorDescriptor.StartPlan.LeadingExpansion extractLineLeadingExpansion(
+      Regexp re) {
+    return extractStartLeadingExpansion(re, true);
+  }
+
+  private static boolean isWholeLineLeadingClass(CharClassScanInfo leadingClass) {
+    int[] excluded = excludedCodePoints(leadingClass);
+    if (excluded == null || Arrays.binarySearch(excluded, '\n') < 0) {
+      return false;
+    }
+    for (int cp : excluded) {
+      if (!Nfa.isLineTerminator(cp)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   private static MultiAnchorDescriptor.StartPlan.LeadingExpansion extractStartLeadingExpansion(
       Regexp re) {
+    return extractStartLeadingExpansion(re, false);
+  }
+
+  private static MultiAnchorDescriptor.StartPlan.LeadingExpansion extractStartLeadingExpansion(
+      Regexp re, boolean lineAnchored) {
     if (re == null) {
       return null;
     }
@@ -1407,17 +1453,48 @@ final class MultiAnchorCompiler {
       return null;
     }
 
+    List<Regexp> elements = re.subs;
+    Deque<List<Regexp>> outerTails = null;
     int idx = 0;
-    while (idx < re.nsub() && isLeadingZeroWidth(re.subs.get(idx))) {
-      idx++;
-    }
-    if (idx >= re.nsub() - 1) {
-      return null;
-    }
-
-    Regexp first = unwrapCaptures(re.subs.get(idx));
-    if (first == null) {
-      return null;
+    boolean hasLeadingAssertions = false;
+    boolean splicedGroup = false;
+    Regexp first;
+    while (true) {
+      while (idx < elements.size() && isLeadingZeroWidth(elements.get(idx))) {
+        idx++;
+      }
+      hasLeadingAssertions |= idx > 0;
+      if (idx >= elements.size() - 1 && (outerTails == null || outerTails.isEmpty())) {
+        return null;
+      }
+      if (idx == elements.size()) {
+        // This group contained only leading assertions. Continue in the enclosing sequence.
+        elements = outerTails.removeFirst();
+        idx = 0;
+        continue;
+      }
+      first = unwrapCaptures(elements.get(idx));
+      if (first == null) {
+        return null;
+      }
+      if (first.op != RegexpOp.CONCAT || first.nsub() == 0) {
+        break;
+      }
+      // Descend through a group such as `(.*foo)bar`. Group boundaries do not affect the
+      // candidate start. Keep outer suffixes as slices so each element is copied at most
+      // once when assembling the tail. The exact engine still resolves the captures.
+      if (idx + 1 < elements.size()) {
+        if (outerTails == null) {
+          outerTails = new ArrayDeque<>();
+        }
+        outerTails.addFirst(elements.subList(idx + 1, elements.size()));
+      }
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record();
+      }
+      elements = first.subs;
+      idx = 0;
+      splicedGroup = true;
     }
 
     int minRepetition;
@@ -1486,11 +1563,45 @@ final class MultiAnchorCompiler {
     if (wideLeadingClass && Utils.MAX_RUNE + 1 - numRunes > MAX_LEADING_CLASS_COMPLEMENT) {
       return null;
     }
+    if (lineAnchored && (!wideLeadingClass || !isWholeLineLeadingClass(leadingClass))) {
+      return null;
+    }
+    // Splicing a group is only measured for wide classes, where it adds the line-start walk.
+    // Narrow classes keep their existing start and reject plans.
+    if (splicedGroup && !wideLeadingClass) {
+      return null;
+    }
 
-    List<Regexp> tailSubs = re.subs.subList(idx + 1, re.nsub());
+    List<Regexp> tailSubs = elements.subList(idx + 1, elements.size());
+    if (outerTails != null && !outerTails.isEmpty()) {
+      List<Regexp> joinedTail = new ArrayList<>(tailSubs);
+      for (List<Regexp> outerTail : outerTails) {
+        joinedTail.addAll(outerTail);
+      }
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record(joinedTail.size());
+      }
+      tailSubs = joinedTail;
+    }
     Regexp tail = tailSubs.size() == 1 ? tailSubs.getFirst() : Regexp.concat(tailSubs, 0);
 
     MultiAnchorDescriptor.StartPlan inner = extractStartPlan(tail, false);
+    if (wideLeadingClass
+        && !(inner instanceof MultiAnchorDescriptor.StartPlan.Literal
+            || inner instanceof MultiAnchorDescriptor.StartPlan.FixedOffset)) {
+      // A tail's start plan only reports its leading literal alternation when the alternation is
+      // the whole tail, as in `.*(?:apple|banana)`. With more after it, as in
+      // `.*(?:apple|banana)\b.*`, every match still starts with one of the literals.
+      String[] literals = extractLiteralAlternation(firstPrefixCandidate(tail));
+      if (literals != null && isWideInnerLiteralSet(literals)) {
+        inner =
+            new MultiAnchorDescriptor.StartPlan.MultiLiteral(
+                literals,
+                inner instanceof MultiAnchorDescriptor.StartPlan.CharClass cc
+                    ? cc.scanInfo()
+                    : null);
+      }
+    }
     if (inner == null
         || inner instanceof MultiAnchorDescriptor.StartPlan.None
         // Keep class offsets scoped to their exact ASCII prefix, without a backward-expansion
@@ -1501,10 +1612,13 @@ final class MultiAnchorCompiler {
     }
     // Before a wide class, only an exact literal search finds inner candidates sparse enough to
     // pay for walking back to the line start. Class and multi-literal scans may report every
-    // position, or decline and report the search start.
+    // position, or decline and report the search start. A few longer literals get their own exact
+    // search instead (see isWideInnerLiteralSet).
     if (wideLeadingClass
         && !(inner instanceof MultiAnchorDescriptor.StartPlan.Literal
-            || inner instanceof MultiAnchorDescriptor.StartPlan.FixedOffset)) {
+            || inner instanceof MultiAnchorDescriptor.StartPlan.FixedOffset
+            || (inner instanceof MultiAnchorDescriptor.StartPlan.MultiLiteral ml
+                && isWideInnerLiteralSet(ml.literals())))) {
       return null;
     }
     // An optional leading character in front of a class too common to scan for, such as `-?\d+`,
@@ -1518,7 +1632,30 @@ final class MultiAnchorCompiler {
     }
 
     return new MultiAnchorDescriptor.StartPlan.LeadingExpansion(
-        leadingClass, minRepetition, maxRepetition, idx > 0, inner);
+        leadingClass, minRepetition, maxRepetition, hasLeadingAssertions, lineAnchored, inner);
+  }
+
+  /**
+   * Returns whether a wide leading expansion may search for {@code literals} as its inner plan.
+   *
+   * <p>The general multi-literal accelerators can report a candidate per first-byte hit, or decline
+   * and report the search start. {@link InnerLiteralSet} instead reports only exact literal starts,
+   * so a wide expansion treats it like a single literal. It searches for each literal separately,
+   * so the set is kept small, and every literal has at least {@link
+   * InnerLiteralSet#MIN_LITERAL_LENGTH} characters, which keeps a hit about as rare as one on a
+   * single literal of that length.
+   */
+  static boolean isWideInnerLiteralSet(String[] literals) {
+    if (literals.length < 2 || literals.length > InnerLiteralSet.MAX_LITERALS) {
+      return false;
+    }
+    for (String literal : literals) {
+      if (literal.length() < InnerLiteralSet.MIN_LITERAL_LENGTH
+          || literal.length() > InnerLiteralSet.MAX_LITERAL_LENGTH) {
+        return false;
+      }
+    }
+    return true;
   }
 
   static PrefixResult extractPrefix(Regexp re) {
@@ -2598,7 +2735,7 @@ final class MultiAnchorCompiler {
     return false;
   }
 
-  private static CharClass literalCharClass(int cp, int flags) {
+  static CharClass literalCharClass(int cp, int flags) {
     CharClassBuilder ccb = new CharClassBuilder();
     if ((flags & ParseFlags.FOLD_CASE) == 0) {
       ccb.addRange(cp, cp);

@@ -125,6 +125,7 @@ Accepted implementations illustrate the boundaries:
 | [#982: reverse DFA](https://github.com/safere/safere/pull/982#pullrequestreview-5497761816) | Conditional reverse preparation can be lazy; measure first searches that need it and those that do not. |
 | [#987: literal runners](https://github.com/safere/safere/pull/987#pullrequestreview-5481319501) | Defer forward preparation bypassed by the literal search runner while preserving other operations and concurrency. |
 | [#1011: ShiftDfa](https://github.com/safere/safere/pull/1011#pullrequestreview-5677115296) | Whole-input-only preparation can be lazy; preserve other APIs' fallbacks and check compile-plus-first-`matches()` and repeated `matches()`. |
+| Reverse-inner search | Compile the reversed prefix program eagerly to enforce `MAX_PREFIX_PROGRAM_SIZE`, and defer `Dfa.Setup` and per-thread DFA lookup until the first DFA-mode literal hit needs them. Scope v1 to patterns whose start plan has no inner-literal accelerator (`None` and `CharClass`), leaving `LeadingExpansion` and `FixedOffset` on their existing paths, and isolate execution in `Matcher.ReverseInnerPreparedRunner` so `Matcher.doFindCore` stays unchanged. |
 
 The [ShiftDfa follow-up](https://github.com/safere/safere/pull/1011#issuecomment-6439548353) removed
 measured steady-state overhead by replacing the lazy runner after resolution, including failed
@@ -142,6 +143,7 @@ choices in the code, not API guarantees.
 |---|---|
 | Literal, character-class, and keyword paths | Execute recognized pattern shapes directly |
 | Prefix/start acceleration | Skip positions that cannot start a match |
+| Reverse-inner search | Scan for a required inner literal, locate the prefix start backward, and confirm with the forward DFA |
 | OnePass | Match an unambiguous program with captures in one pass |
 | Forward DFA | Reject impossible matches and, when eligible, establish bounds |
 | Reverse DFA | Narrow candidate starts or reject end-constrained searches |
@@ -177,6 +179,23 @@ already-required exact fallback; anchored operations retain their capture prefer
 If an optimization cannot establish the required semantics, dispatch uses an
 eligible exact path. See [engine invariants](INVARIANTS.md#engines-agree-on-public-observations).
 
+For unanchored `String` `find()` calls without an active region or diagnostics,
+patterns with an exact required inner literal that satisfies the leftmost-first
+witness condition (see [semantic invariants](INVARIANTS.md#engines-agree-on-public-observations))
+and no inner-literal start plan (`None` or `CharClass`) can use
+`ReverseInnerSearch` behind `Matcher.ReverseInnerPreparedRunner`. The wrapper
+wraps only the default prepared match runner, preserving lazy `ShiftDfa`
+resolution for `matches()` and leaving `Matcher.doFindCore` untouched. From each
+literal hit, it finds the leftmost prefix start either by walking backward over
+a single repeated class or literal (`Mode.WALK`) or by running a bounded per-thread
+reverse prefix DFA (`Mode.DFA`), then confirms with the anchored forward DFA.
+When a search from index 0 hits within `START_MATCH_WINDOW` units, it tries an
+anchored match at 0 first and reuses a failed scan if the hit's prefix starts at 0.
+Remaining composite reject filters not covered by the literal scan run at the
+first hit. On any watermark, DFA-budget, ambiguity, or `AdaptiveBackoff`
+hand-over, `ReverseInnerPreparedRunner` continues the fallback runner on the same
+matcher from the first unrefuted position and restores `searchFrom`.
+
 Use [diagnostics](DIAGNOSTICS.md) to observe actual execution. Static pattern
 capabilities alone do not predict which path an operation will take.
 
@@ -207,26 +226,28 @@ and SQL-engine types out of the core public API.
 
 ## Unicode data
 
-SafeRE bundles Unicode property and simple-fold tables with the library.
-General categories, scripts, blocks, and binary-property membership use these
-tables. General categories, scripts, blocks, and most binary properties are
-generated using a maintainer-selected JDK's supported `Character` APIs.
-Grapheme properties (`Grapheme_Cluster_Break`, `Indic_Conjunct_Break`, and
-`Extended_Pictographic`) come from ICU4J (`UCharacter` and `UnicodeSet`), without
-consulting private JDK classifiers. Generated data is checked into the repository,
-and the generated source records its provenance.
+SafeRE bundles Unicode property, grapheme, and case-folding tables with the
+library. General categories, scripts, blocks, binary properties, grapheme
+properties (`Grapheme_Cluster_Break`, `Indic_Conjunct_Break`, and
+`Extended_Pictographic`), default simple case-fold orbits, and extra
+single-code-point casing links are all generated from ICU4J (`UCharacter`,
+`UCharacterCategory`, `UScript`, `CharacterProperties`, and `UnicodeSet`),
+without consulting runtime JDK `Character` data or private JDK classifiers.
+Generated data is checked into the repository, and the generated source records
+its provenance (`GENERATOR_ICU_VERSION` and `UNICODE_DATA_VERSION`).
 
 Unicode upgrades are intentional maintenance changes: update the ICU4J generator
-dependency and test fixture, select a JDK with the same Unicode version for the
-remaining properties, regenerate and review the output, and run focused Unicode
-compatibility tests. The [Unicode generator guide](../safere-unicode/README.md)
+dependency and test fixture, regenerate and review the output, and run focused
+Unicode compatibility tests. The [Unicode generator guide](../safere-unicode/README.md)
 describes the workflow.
 
-Some Unicode behavior also uses the runtime JDK: the Java case mappings
-incorporated into the case-equivalence closure. Record the JDK when investigating these behaviors.
-A difference caused by Unicode-version skew must be distinguished from a
-matching-engine bug. Intentional case-fold and boundary differences are recorded
-in the [compatibility policy](../INTENTIONAL_DIVERGENCES.md).
+Unicode property membership and case-equivalence closure use bundled data,
+including property membership for `java*` character classes. Script and block
+alias fallback, named character escapes, and Unicode word boundaries still
+consult the runtime JDK. A difference caused by Unicode-version skew against
+`java.util.regex` must be distinguished from a matching-engine bug. Intentional
+case-fold and boundary differences are recorded in the
+[compatibility policy](../INTENTIONAL_DIVERGENCES.md).
 
 ## Source map
 
@@ -236,7 +257,7 @@ Library sources are under [org/safere](../safere/src/main/java/org/safere/).
 |---|---|
 | Public API | `Pattern`, `Matcher`, `PatternSet`, `Utf8Input`, `Utf8Matcher`, `Utf8Sink` |
 | Compilation | `Parser`, `Regexp`, `Simplifier`, `Compiler`, `Prog`, `Inst` |
-| Execution | `Dfa`, `OnePass`, `BitState`, `Nfa` |
+| Execution | `Dfa`, `OnePass`, `BitState`, `Nfa`, `ReverseInnerSearch` |
 | Representation and boundaries | `InputScanner`, `EngineContext`, `GraphemeSupport` |
 | Character semantics | `CharClass`, `UnicodeTables`, `UnicodeProperties`, `UnicodeCaseFolding` |
 | Engine equivalence | `EnginePathContract`, `EnginePathOptions` |

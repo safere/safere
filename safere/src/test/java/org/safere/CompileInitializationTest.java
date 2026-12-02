@@ -20,6 +20,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 @DisabledForCrosscheck("checks SafeRE's compiler initialization")
 class CompileInitializationTest {
+  private static final String CASE_FOLD_INIT =
+      "Initializing 'org/safere/UnicodeGeneratedTables$CaseFold'";
   private static final String INDEX_NAME = "org/safere/UnicodeCaseFolding$UnicodeCaseClosureIndex";
   // Generated crosscheck tests copy this disabled test without its SafeRE-only probe class.
   private static final String PROBE_CLASS_NAME = "org.safere.CompileInitializationProbe";
@@ -57,6 +59,13 @@ class CompileInitializationTest {
   }
 
   @ParameterizedTest
+  @ValueSource(strings = {"(\\w+)", "\\p{ASCII}+", "(?i)\\w+"})
+  void builtInClassesWithoutUnicodeCaseDoNotInitializeCaseFoldTable(String regex)
+      throws IOException, InterruptedException, URISyntaxException {
+    assertThat(runFreshProcess(regex)).doesNotContain(CASE_FOLD_INIT);
+  }
+
+  @ParameterizedTest
   @ValueSource(strings = {"\\p{L}+", "\\p{script=Latin}+", "(?U)\\w+", "\\p{IsEmoji}+"})
   void unicodeClassesStillInitializeGeneratedUnicodeTables(String regex)
       throws IOException, InterruptedException, URISyntaxException {
@@ -90,7 +99,7 @@ class CompileInitializationTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"([a-z])", "(\\w+)", "(\\w+)\\X", "(\\w+)\\b{g}"})
+  @ValueSource(strings = {"([a-z])", "(\\w+)", "(\\w+)\\X", "(\\w+)\\b{g}", "(?iu)([A-Z]+)"})
   void firstCaptureDoesNotInitializeSharedUnicodeTables(String regex)
       throws IOException, InterruptedException, URISyntaxException {
     String output = runFreshProcess(regex, "", "search");
@@ -99,11 +108,13 @@ class CompileInitializationTest {
     assertThat(output.substring(output.indexOf(marker) + marker.length()))
         .as("Unicode table initialization after compilation for %s", regex)
         .doesNotContain("Initializing 'org/safere/UnicodeGeneratedTables'")
-        .doesNotContain("Initializing 'org/safere/GraphemeSupport'");
+        .doesNotContain("Initializing 'org/safere/GraphemeSupport'")
+        .doesNotContain(CASE_FOLD_INIT)
+        .doesNotContain(INDEX_NAME);
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"(\\w+)\\X", "(\\w+)\\b{g}"})
+  @ValueSource(strings = {"(\\w+)\\X", "(\\w+)\\b{g}", "(?iu)([A-Z]+)"})
   void concurrentCompilationsAndFirstSearchesReturnExpectedCaptures(String regex)
       throws IOException, InterruptedException, URISyntaxException {
     runFreshProcess(regex, "", "concurrent");
@@ -132,7 +143,7 @@ class CompileInitializationTest {
   @Test
   void unicodeCaseClassBuildsIndexWithinSmallHeap()
       throws IOException, InterruptedException, URISyntaxException {
-    assertThat(runFreshProcess("(?iu)[K-K]")).contains(INDEX_NAME);
+    assertThat(runFreshProcess("(?iu)[K-K]")).contains(CASE_FOLD_INIT, INDEX_NAME);
   }
 
   @ParameterizedTest
@@ -140,6 +151,14 @@ class CompileInitializationTest {
   void fourMemberFoldClassStillBuildsIndexDuringCompilation(String locale)
       throws IOException, InterruptedException, URISyntaxException {
     assertThat(runFreshProcess("[Θθϑϴ]", locale)).contains(INDEX_NAME);
+  }
+
+  @Test
+  void dfaCompilationWithoutWordBoundariesDoesNotInitializeNfa()
+      throws IOException, InterruptedException, URISyntaxException {
+    assertThat(runFreshProcess("[a-z]+"))
+        .contains("Initializing 'org/safere/Dfa'")
+        .doesNotContain("Initializing 'org/safere/Nfa'");
   }
 
   @Test

@@ -31,7 +31,7 @@ public final class ParserStackSafetyFuzzer {
     }
 
     int depth = data.consumeInt(0, 512);
-    switch (data.consumeInt(0, 4)) {
+    switch (data.consumeInt(0, 5)) {
       case 0 -> FuzzSupport.assertFullMatchesJdk(nestedCharacterClass(depth), 0, INPUTS);
       case 1 -> FuzzSupport.assertFullMatchesJdk(nestedGroups(depth), 0, INPUTS);
       case 2 -> FuzzSupport.assertFullMatchesJdk(quantifiedNestedCaptures(depth), 0, INPUTS);
@@ -39,6 +39,11 @@ public final class ParserStackSafetyFuzzer {
         String quantifier = data.pickValue(List.of("{0}", "{1}", "{0,2}", "{1,2}"));
         FuzzSupport.assertFullMatchesJdk(nestedCountedRepeat(depth, quantifier), 0, INPUTS);
       }
+      case 4 ->
+          FuzzSupport.assertFullMatchesJdk(
+              nestedCapturesAroundPivot(depth, data.consumeBoolean()),
+              0,
+              List.of("key=", "key=a", "key =a", "key!"));
       default ->
           FuzzSupport.assertFullMatchesJdk(nestedQuantifiers(data.consumeInt(0, 64)), 0, INPUTS);
     }
@@ -54,6 +59,11 @@ public final class ParserStackSafetyFuzzer {
 
   private static String quantifiedNestedCaptures(int depth) {
     return "(".repeat(depth) + "a" + ")".repeat(depth) + "*";
+  }
+
+  private static String nestedCapturesAroundPivot(int depth, boolean beforePivot) {
+    String capture = "(".repeat(depth) + (beforePivot ? "\\w+" : "a") + ")".repeat(depth);
+    return beforePivot ? capture + "\\s*=" : "\\w+\\s*=" + capture;
   }
 
   private static String nestedCountedRepeat(int depth, String quantifier) {

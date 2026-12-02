@@ -25,7 +25,7 @@ import org.junit.jupiter.api.Test;
  * checked-in tables.
  */
 @DisabledForCrosscheck(
-    "SafeRE pins Unicode 17 grapheme tables across runtime JDKs and treats unassigned Other code"
+    "SafeRE pins Unicode 18 grapheme tables across runtime JDKs and treats unassigned Other code"
         + " points as bases; see INTENTIONAL_DIVERGENCES.md")
 class GraphemeBreakConformanceTest {
   private static final Pattern SAFERE_GRAPHEME = Pattern.compile("\\X");
@@ -34,7 +34,7 @@ class GraphemeBreakConformanceTest {
       java.util.regex.Pattern.compile("\\X");
 
   @Test
-  void unicode17GraphemeBreakTestTable() throws IOException {
+  void unicode18GraphemeBreakTestTable() throws IOException {
     int count = 0;
     try (InputStream in =
             Objects.requireNonNull(
@@ -87,14 +87,14 @@ class GraphemeBreakConformanceTest {
         assertThat(utf8Clusters).as(line).isEqualTo(expectedClusters);
       }
     }
-    assertThat(count).isEqualTo(766);
+    assertThat(count).isEqualTo(853);
   }
 
   @Test
   void assignedCodePointsMatchJdkAcrossGraphemeContexts() {
     assumeTrue(
         runtimeJdkUnicodeMatchesGeneratedTables(),
-        "Runtime JDK Unicode repertoire differs from the generator JDK");
+        "Runtime JDK Unicode repertoire differs from the bundled Unicode tables");
 
     String[][] contexts = {
       {"a", ""},
@@ -139,7 +139,7 @@ class GraphemeBreakConformanceTest {
   }
 
   @Test
-  void ahomVowelSignsUseUnicode17GraphemeBoundaries() {
+  void ahomVowelSignsUseUnicode18GraphemeBoundaries() {
     for (int cp : new int[] {0x11720, 0x11721}) {
       String sign = Character.toString(cp);
       String text = "a" + sign;

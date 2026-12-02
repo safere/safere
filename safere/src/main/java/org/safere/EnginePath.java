@@ -7,6 +7,10 @@ package org.safere;
 
 /** Engine paths that can be forced or disabled by package-private equivalence tests. */
 enum EnginePath {
+  /**
+   * Whole-pattern literal fast paths and {@link LiteralAlternation}, plus literal-based {@link
+   * RejectPrefilter} variants and {@link InnerLiteralSearch} forward-DFA narrowing.
+   */
   LITERAL_FAST_PATHS,
   CHAR_CLASS_MATCH_FAST_PATHS,
   CHAR_CLASS_REPLACEMENT_FAST_PATH,

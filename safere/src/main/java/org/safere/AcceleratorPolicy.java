@@ -153,6 +153,15 @@ record AcceleratorPolicy(
   /** Default fallback policy for generic or composite accelerators. */
   static final AcceleratorPolicy DEFAULT = of(32, false, null);
 
+  /**
+   * Policy for choosing between a reverse-inner search and the pattern's ordinary find path. A
+   * literal skip shorter than {@code minProfitableSkip} adds the shortfall to the deficit, and so
+   * does a hit the forward search refutes. Of the break-even skips 16, 32 and 64 (and strike
+   * budgets 8 and 16), 16 gave the largest speedup on sparse literal hits while still handing
+   * dense-literal inputs back to the ordinary path.
+   */
+  static final AcceleratorPolicy REVERSE_INNER = of(16, false, null);
+
   /** Returns this policy carrying {@code strategy} for diagnostic attribution. */
   AcceleratorPolicy withStrategy(MatchStrategy strategy) {
     return new AcceleratorPolicy(

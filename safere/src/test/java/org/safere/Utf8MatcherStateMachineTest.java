@@ -437,7 +437,7 @@ class Utf8MatcherStateMachineTest {
   }
 
   @Test
-  @DisabledForCrosscheck("SafeRE uses Unicode 17 grapheme rule GB9c while JDK 21 uses Unicode 15.0")
+  @DisabledForCrosscheck("SafeRE uses Unicode 18 grapheme rule GB9c while JDK 21 uses Unicode 15.0")
   void indicConjunctGraphemePatternsWorkAcrossUtf8ScalarsOnEverySupportedJdk() {
     assertGraphemePatternsWorkAcrossUtf8Scalars("क्‍षx");
   }

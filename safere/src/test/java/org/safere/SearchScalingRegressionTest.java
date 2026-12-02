@@ -729,15 +729,24 @@ class SearchScalingRegressionTest {
     Pattern pattern = Pattern.compile("(delim)");
     String input = "item delim ".repeat(1_000);
 
+    long dfaSteps =
+        WorkCounter.countForwardDfaStepsForTesting(() -> {
+          String[] parts = pattern.split(input);
+          assertThat(parts).hasSize(1_001);
+        });
     long work =
         WorkCounter.countForTesting(() -> {
           String[] parts = pattern.split(input);
           assertThat(parts).hasSize(1_001);
         });
 
-    assertThat(work)
+    assertThat(dfaSteps)
         .as("Literal split on parenthesized pattern should execute on fast path without DFA work")
-        .isEqualTo(0);
+        .isZero();
+    assertThat(work)
+        .as("Literal split on parenthesized pattern should scan linearly via StringLiteralSearch")
+        .isPositive()
+        .isLessThanOrEqualTo(2L * input.length());
   }
 
   @Test
@@ -942,9 +951,13 @@ class SearchScalingRegressionTest {
     long work =
         WorkCounter.countForTesting(() -> assertThat(pattern.matcher(input).find()).isTrue());
 
+    // The leading expansion scans for each of the three literals once and, finding no line
+    // terminator before the hit, checks for each of the five that non-DOTALL `.` excludes, before
+    // the forward search starts at the search start. Its literal search stands in for the reject
+    // prefilter's.
     assertThat(work)
         .as("a positive disjoint-literal candidate should not repeat every full-input scan")
-        .isLessThan(input.length() * 5L);
+        .isLessThan(input.length() * 9L);
   }
 
   @Test
