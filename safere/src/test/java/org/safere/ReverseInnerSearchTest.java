@@ -361,9 +361,9 @@ class ReverseInnerSearchTest {
     assertRejection("\\w+\\s*=\\z", Rejection.PROGRAM_ASSERTION);
     assertRejection("^\\w+\\s*=", Rejection.DFA_TRUST);
     assertRejection("\\w+\\s*\\G=", Rejection.DFA_TRUST);
-    assertRejection("(a*)*\\s*=", Rejection.DFA_TRUST);
     assertRejection("\\w+\\s*=\\X", Rejection.DFA_TRUST);
     assertRejection("[a-z]{1,64}(?:@|#)", Rejection.NO_PIVOT);
+    assertThat(Pattern.compile("(a*)*\\s*=").reverseInnerAnalysis().rejection()).isNull();
   }
 
   @Test

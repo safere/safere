@@ -9,6 +9,7 @@ package org.safere;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.List;
 
 /**
@@ -35,6 +36,7 @@ final class Compiler extends Walker<Compiler.Frag> {
   private boolean failed;
   private boolean reversed;
   private boolean forDfa;
+  private boolean enforceEmptyStop;
 
   private final int maxInst;
   private int nextLoopReg;
@@ -141,20 +143,35 @@ final class Compiler extends Walker<Compiler.Frag> {
   }
 
   static Prog compileForDfa(Prepared prepared, boolean reversed) {
-    return compile(prepared, reversed, true);
+    return compile(prepared, reversed, true, !reversed, DEFAULT_MAX_INST);
+  }
+
+  static Prog compileForDfa(Prepared prepared, boolean reversed, boolean enforceEmptyStop) {
+    return compile(prepared, reversed, true, enforceEmptyStop, DEFAULT_MAX_INST);
+  }
+
+  static Prog compileForDfa(
+      Prepared prepared, boolean reversed, boolean enforceEmptyStop, int maxInst) {
+    return compile(prepared, reversed, true, enforceEmptyStop, maxInst);
   }
 
   private static Prog compile(Prepared prepared, boolean reversed, boolean forDfa) {
-    return compile(prepared, reversed, forDfa, DEFAULT_MAX_INST);
+    return compile(prepared, reversed, forDfa, false, DEFAULT_MAX_INST);
   }
 
   static Prog compile(Prepared prepared, boolean reversed, boolean forDfa, int maxInst) {
+    return compile(prepared, reversed, forDfa, false, maxInst);
+  }
+
+  private static Prog compile(
+      Prepared prepared, boolean reversed, boolean forDfa, boolean enforceEmptyStop, int maxInst) {
     if (prepared == null) {
       return null;
     }
     Compiler c = new Compiler(maxInst);
     c.reversed = reversed;
     c.forDfa = forDfa;
+    c.enforceEmptyStop = forDfa && enforceEmptyStop && !reversed;
 
     // Walk the AST to produce fragments.
     Frag all = c.walkExponential(prepared.root, Frag.NO_MATCH, 2 * c.maxInst);
@@ -518,6 +535,27 @@ final class Compiler extends Walker<Compiler.Frag> {
       return new Frag(entryId, pl, true);
     }
 
+    if (a.nullable && enforceEmptyStop) {
+      SplitFrag split = splitEmpty(a);
+      if (split.begin == 0) {
+        return Frag.NO_MATCH;
+      }
+      int id = allocInst();
+      if (id < 0) {
+        return Frag.NO_MATCH;
+      }
+      long pl;
+      if (nongreedy) {
+        prog.mutableInst(id).initAlt(0, split.begin);
+        pl = PatchList.mk(id << 1);
+      } else {
+        prog.mutableInst(id).initAlt(split.begin, 0);
+        pl = PatchList.mk((id << 1) | 1);
+      }
+      PatchList.patch(prog, split.nonEmptyEnd, id);
+      return new Frag(split.begin, PatchList.append(prog, split.emptyEnd, pl), true);
+    }
+
     int id = allocInst();
     if (id < 0) {
       return Frag.NO_MATCH;
@@ -578,6 +616,30 @@ final class Compiler extends Walker<Compiler.Frag> {
   private Frag finiteRepeat(List<Frag> copies, int minimum, boolean nongreedy) {
     int maximum = copies.size();
     if (forDfa) {
+      if (enforceEmptyStop) {
+        int first = Math.max(0, minimum - 1);
+        Frag suffix = copies.get(maximum - 1);
+        for (int i = maximum - 2; i >= first; i--) {
+          SplitFrag split = splitEmpty(copies.get(i));
+          if (split.begin == 0) {
+            return Frag.NO_MATCH;
+          }
+          Frag optionalNext = quest(suffix, nongreedy);
+          if (isNoMatch(optionalNext)) {
+            return Frag.NO_MATCH;
+          }
+          PatchList.patch(prog, split.nonEmptyEnd, optionalNext.begin);
+          suffix =
+              new Frag(split.begin, PatchList.append(prog, split.emptyEnd, optionalNext.end), true);
+        }
+        if (minimum == 0) {
+          return quest(suffix, nongreedy);
+        }
+        for (int i = first - 1; i >= 0; i--) {
+          suffix = cat(copies.get(i), suffix);
+        }
+        return suffix;
+      }
       // Unguarded copies preserve full-match existence, but not ordered paths or captures.
       // matches() can fix group zero to the whole region and defer guarded capture extraction;
       // prefix/search matching uses these copies only as a rejection filter.
@@ -621,6 +683,100 @@ final class Compiler extends Walker<Compiler.Frag> {
       suffix = cat(copies.get(i), suffix);
     }
     return suffix;
+  }
+
+  private record SplitFrag(int begin, long emptyEnd, long nonEmptyEnd) {
+    static final SplitFrag NO_MATCH = new SplitFrag(0, PatchList.EMPTY, PatchList.EMPTY);
+  }
+
+  private static boolean isEpsilonOp(InstOp op) {
+    return op == InstOp.ALT
+        || op == InstOp.NOP
+        || op == InstOp.CAPTURE
+        || op == InstOp.EMPTY_WIDTH
+        || op == InstOp.PREVIOUS_MATCH_END;
+  }
+
+  /**
+   * Splits a nullable loop body into zero-width exits ({@code emptyEnd}) and consuming exits
+   * ({@code nonEmptyEnd}) by cloning only instructions reachable via epsilon transitions from
+   * {@code a.begin}. Any consuming instruction transitions into the original body, whose exits all
+   * land in {@code nonEmptyEnd}.
+   */
+  private SplitFrag splitEmpty(Frag a) {
+    if (isNoMatch(a)) {
+      return SplitFrag.NO_MATCH;
+    }
+    BitSet exitSlots = new BitSet();
+    int cur = PatchList.head(a.end);
+    while (cur != 0) {
+      exitSlots.set(cur);
+      Inst ip = prog.mutableInst(cur >> 1);
+      cur = (cur & 1) != 0 ? ip.out1 : ip.out;
+    }
+
+    int[] cloneOf = new int[prog.size()];
+    IntArrayList worklist = new IntArrayList(8);
+    int begin = cloneIfEpsilon(a.begin, cloneOf, worklist);
+    if (failed) {
+      return SplitFrag.NO_MATCH;
+    }
+
+    long emptyEnd = PatchList.EMPTY;
+    while (!worklist.isEmpty()) {
+      int origId = worklist.removeLast();
+      int copyId = cloneOf[origId];
+      Inst orig = prog.mutableInst(origId);
+      Inst copy = prog.mutableInst(copyId);
+
+      if (exitSlots.get(origId << 1)) {
+        copy.out = 0;
+        emptyEnd = PatchList.append(prog, emptyEnd, PatchList.mk(copyId << 1));
+      } else {
+        copy.out = cloneIfEpsilon(orig.out, cloneOf, worklist);
+      }
+
+      if (orig.op == InstOp.ALT) {
+        if (exitSlots.get((origId << 1) | 1)) {
+          copy.out1 = 0;
+          emptyEnd = PatchList.append(prog, emptyEnd, PatchList.mk((copyId << 1) | 1));
+        } else {
+          copy.out1 = cloneIfEpsilon(orig.out1, cloneOf, worklist);
+        }
+      }
+      if (failed) {
+        return SplitFrag.NO_MATCH;
+      }
+    }
+    return new SplitFrag(begin, emptyEnd, a.end);
+  }
+
+  private int cloneIfEpsilon(int id, int[] cloneOf, IntArrayList worklist) {
+    if (id == 0) {
+      return 0;
+    }
+    Inst orig = prog.mutableInst(id);
+    if (!isEpsilonOp(orig.op)) {
+      return id;
+    }
+    int existing = cloneOf[id];
+    if (existing != 0) {
+      return existing;
+    }
+    int copyId = allocInst();
+    if (copyId < 0) {
+      return 0;
+    }
+    Inst copy = prog.mutableInst(copyId);
+    copy.op = orig.op;
+    copy.opCode = orig.opCode;
+    copy.arg = orig.arg;
+    copy.foldCase = orig.foldCase;
+    copy.out = 0;
+    copy.out1 = 0;
+    cloneOf[id] = copyId;
+    worklist.add(id);
+    return copyId;
   }
 
   private Frag charRange(int lo, int hi, boolean foldCase) {

@@ -238,14 +238,14 @@ class PatternInternalTest {
   }
 
   @Test
-  void progressGuardedFiniteRepeatsRequireAnExactEngine() {
+  void progressGuardedFiniteRepeatsUseDfaGroupZeroWithoutOnePass() {
     for (String regex : List.of("(?:a?){0,2}b", "((?:a?)?){1,3}b")) {
       Pattern pattern = Pattern.compile(regex);
       assertThat(pattern.prog().numLoopRegs()).isPositive();
       assertThat(pattern.canOnePassPrimary()).isFalse();
       assertThat(pattern.canOnePassFind()).isFalse();
       assertThat(pattern.canOnePassSubmatch()).isFalse();
-      assertThat(pattern.dfaGroupZeroReliable()).isFalse();
+      assertThat(pattern.dfaGroupZeroReliable()).isTrue();
     }
   }
 

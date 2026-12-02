@@ -9,7 +9,9 @@ package org.safere;
 public enum PatternLimitation {
   GRAPHEME_REQUIRES_EXACT_ENGINE,
   /**
-   * Prefix/search selection and captures require progress checks; full-match existence does not.
+   * Inner captures (and group-zero bounds if empty-stop DFA compilation exceeds the instruction
+   * budget) require progress checks; full-match existence and empty-stop DFA group-zero bounds do
+   * not.
    */
   NULLABLE_LOOP_REQUIRES_EXACT_ENGINE,
   LAZY_SEMANTICS_LIMIT_ONE_PASS,

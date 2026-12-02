@@ -1170,17 +1170,21 @@ class DiagnosticsTest {
                   new StrategyParticipation(MatchStrategy.DFA, StrategyRole.REJECT_PREFILTER));
         });
 
-    assertThat(pattern.matcher("aaaaX").find()).isTrue();
+    Matcher match = pattern.matcher("aaaaX");
+    assertThat(match.find()).isTrue();
     assertThat(operationsFor(pattern).getLast())
         .satisfies(event -> {
-          assertThat(event.boundaryStrategy()).isEqualTo(MatchStrategy.NFA);
+          assertThat(event.boundaryStrategy()).isEqualTo(MatchStrategy.DFA);
+          assertThat(event.captureStrategy()).isEqualTo(MatchStrategy.NONE);
           assertThat(event.strategyDecisions())
-              .contains(
+              .doesNotContain(
                   new StrategyDecision(
                       MatchStrategy.DFA,
                       StrategyDisposition.BYPASSED,
                       StrategyReason.EXACT_NULLABLE_LOOP_SEMANTICS_REQUIRED));
         });
+    assertThat(match.group()).isEqualTo("aaaaX");
+    assertThat(match.group(1)).isEqualTo("a");
   }
 
   @Test

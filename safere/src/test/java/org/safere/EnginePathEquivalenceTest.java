@@ -410,13 +410,16 @@ class EnginePathEquivalenceTest {
     assertThat(coldLoopMatcher.group(1)).isEmpty();
     assertThat(coldLoop.innerCapturesObserved()).isTrue();
 
-    // Warm nullable-loop find skips deferredFind and resolves captures eagerly.
+    // Warm unanchored nullable-loop find skips deferredFind, uses DFA group-zero bounds, and
+    // defers inner captures.
     Pattern warmLoop = Pattern.compile("(a?\\b?)*X");
     warmUp(warmLoop, "aaX zz aX");
     assertThat(warmLoop.innerCapturesObserved()).isTrue();
     Matcher warmLoopMatcher = warmLoop.matcher("aaX zz aX");
     assertThat(warmLoopMatcher.find()).isTrue();
     assertThat(isDeferredFind(warmLoopMatcher)).isFalse();
+    assertThat(warmLoopMatcher.capturesResolved()).isFalse();
+    assertThat(warmLoopMatcher.group(1)).isEmpty();
     assertThat(warmLoopMatcher.capturesResolved()).isTrue();
 
     // Cold exact-engine fallback keeps lazyFallbackCaptures active across multi-match group-0

@@ -46,12 +46,12 @@ The compiler emits distinct copies sharing source capture identities, with one
 invocation-local progress register starting at the final required iteration.
 An empty iteration then exits once the minimum is met; required earlier empty
 iterations still count. The same progress instructions and register rollback
-used by unbounded loops handle these finite boundaries. DFA copies without
-progress guards preserve full-match existence: unnecessary empty iterations can
-be removed without changing input positions or violating the minimum. `matches()`
-can therefore publish the fixed whole-region bounds and defer captures to the
-guarded program. Prefix/search bounds and captures still require exact progress
-semantics; the unguarded DFA cannot select their prioritized result.
+used by unbounded loops handle these finite boundaries. Forward DFA compilation
+splits epsilon-reachable nodes of each nullable loop body so zero-width
+iterations exit immediately while consuming iterations continue the loop,
+preserving prioritized group-zero bounds without loop registers (failing closed
+to an unguarded existence DFA if the instruction budget is exceeded). Inner
+captures still require the guarded program on the selected match slice.
 Proved capture-preserving equivalences, such as compact statically zero-width
 repetition, can avoid these copies and guards.
 

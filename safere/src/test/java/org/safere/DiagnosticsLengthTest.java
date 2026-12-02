@@ -129,16 +129,18 @@ class DiagnosticsLengthTest {
             .charClassMatchFastPaths(false)
             .keywordAlternationFastPath(false)
             .startAcceleration(false)
+            .startRegister(false)
+            .reverseDfa(false)
             .onePass(false)
-            .bitState(false)
             .build();
-    Pattern pattern = Pattern.compile("(?:(a)?)*X", 0, options);
+    Pattern pattern = Pattern.compile("a+X", 0, options);
+    String longInput = "a".repeat(100_000) + "X";
 
     assertThat(pattern.find(Utf8Input.trusted(new byte[0]))).isFalse();
     assertThat(pattern.matcher("").find()).isFalse();
-    assertThat(pattern.matcher("aaaaX").find()).isTrue();
+    assertThat(pattern.matcher(longInput).find()).isTrue();
     // Replacement aggregates an engine match and a terminal minimum-length rejection.
-    assertThat(pattern.matcher("aaaaX").replaceAll("done")).isEqualTo("done");
+    assertThat(pattern.matcher(longInput).replaceAll("done")).isEqualTo("done");
 
     assertLengthRejection(events.get(0));
     assertLengthRejection(events.get(1));
