@@ -29,6 +29,18 @@ final class Utf16 {
       }
       return -1;
     }
+    // Below the 2-gram table's minimum width, each direct comparison is bounded
+    // by three UTF-16 units. Avoid constructing a KMP table on every short match.
+    if (pattern.length() < 4) {
+      int lastStart = input.length() - pattern.length();
+      for (int i = from; i <= lastStart; ) {
+        if (regionMatchesUnicodeIgnoreCase(input, i, pattern)) {
+          return i;
+        }
+        i += Character.charCount(Character.codePointAt(input, i));
+      }
+      return -1;
+    }
     int[] patternCodePoints = pattern.codePoints().toArray();
     int[] failure = unicodeFailure(patternCodePoints);
     int matched = 0;
