@@ -149,6 +149,7 @@ class UnicodeFoldLiteralPlanTest {
             "(?iu)caf\u00e9s",
             "(?iu)\u00e5land",
             "(?iu)\uD801\uDC00\uD801\uDC01",
+            "(?iu)\uD801\uDC00s",
             "(?iu)test(?-u)s",
             "(?i)sherlock");
     List<String> inputs =
@@ -157,6 +158,7 @@ class UnicodeFoldLiteralPlanTest {
             "visit http\u017f://example.com and HTTPS://example.org",
             "\u212aelvin42 KELVIN99 sk \u017f\u212a \u212aey CAF\u00c9\u017f \u212bLAND",
             "\uD801\uDC28\uD801\uDC29 \uD801\uDC00\uD801\uDC29 te\u017fts te\u017ft\u017f",
+            "x\uD801\uDC28\u017f x\uD801\uDC00S",
             // Dense false-prefix input to exercise ClassHashChain work-budget KMP fallback.
             "sherloc".repeat(200) + "\u017fherloc\u212a" + "sherloc".repeat(50));
 
