@@ -3006,7 +3006,9 @@ public final class Matcher implements MatchResult {
     if (literalLen == 0) {
       return Math.min(Math.max(0, fromIndex), text.length());
     }
-    if (anchorOffset < 0) {
+    // The 2-gram table searches both anchor cases in one pass. Keep the intrinsic for a
+    // single-case anchor, such as punctuation.
+    if (anchorOffset < 0 || (low != high && classHashChain != null)) {
       return indexOfUnicodeIgnoreCase((CharSequence) text, literal, classHashChain, fromIndex);
     }
     int length = text.length();
