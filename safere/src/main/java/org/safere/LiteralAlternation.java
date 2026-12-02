@@ -18,9 +18,11 @@ import java.util.Arrays;
  * the DFA, and other searches switch to KMP.
  *
  * <p>Short-literal String searches with up to three distinct initial characters use per-literal
- * windows. With more initials, whole-String searches hop between candidates after the first window
- * and return to windowed search for dense candidates. String regions use the first-character scan
- * to skip candidate-free stretches and verify matches in short per-literal windows.
+ * windows. With more initials, whole-String searches hop between candidates after the first window.
+ * After a false initial, short tails use growing windows. On longer tails, dense initials trigger
+ * windowed searches that check each literal's final character before scanning for the whole
+ * literal. String regions skip candidate-free stretches and verify matches in short per-literal
+ * windows.
  *
  * <p>Short-literal UTF-8 searches use an exact first-byte accelerator when one is available. The
  * default provider can also scan a compact enclosing range on longer inputs. Dense range candidates
@@ -32,6 +34,8 @@ final class LiteralAlternation {
   private static final int PROBE_LENGTH = 1_024;
   private static final int MAX_ALTERNATIVES = 8;
   private static final int WINDOW_LENGTH = 256;
+  private static final int SHORT_TAIL_LIMIT = 128;
+  private static final int SHORT_TAIL_WINDOW = 64;
   // With both the literal length and the alternative count capped, String.indexOf on short
   // literals costs at most a constant times the scanned input. Charge that distance to
   // WorkCounter. Longer literals use bounded verification and KMP.
@@ -139,19 +143,19 @@ final class LiteralAlternation {
     }
     if (firstChars.length > 3) {
       int limit = Math.min(WINDOW_LENGTH, end);
-      long match = search(text, 0, limit, end, false);
+      long match = search(text, 0, limit, end, false, false);
       return match >= 0 || limit == end ? match : searchCandidates(text, limit, end, false);
     }
     if (!wholeInputRejection) {
       return searchFixedWindows(text, 0, end);
     }
     if (end <= PROBE_LENGTH * 4) {
-      return search(text, 0, end, end, false);
+      return search(text, 0, end, end, false, false);
     }
-    long match = search(text, 0, PROBE_LENGTH, end, false);
+    long match = search(text, 0, PROBE_LENGTH, end, false, false);
     return match >= 0
         ? match
-        : searchGrowingWindows(text, PROBE_LENGTH, end, PROBE_LENGTH * 2, false);
+        : searchGrowingWindows(text, PROBE_LENGTH, end, PROBE_LENGTH * 2, false, false);
   }
 
   /** Searches an opaque String region and returns region-relative bounds. */
@@ -185,7 +189,7 @@ final class LiteralAlternation {
   private long searchFixedWindows(String text, int start, int end) {
     while (start < end) {
       int limit = start + Math.min(WINDOW_LENGTH, end - start);
-      long match = search(text, start, limit, end, false);
+      long match = search(text, start, limit, end, false, false);
       if (match >= 0) {
         return match;
       }
@@ -222,7 +226,7 @@ final class LiteralAlternation {
         nextProbe = start + Math.min(width, end - start);
       }
       int limit = start + Math.min(WINDOW_LENGTH, nextProbe - start);
-      long match = search(text, start, limit, end, false);
+      long match = search(text, start, limit, end, false, false);
       if (match >= 0) {
         return match;
       }
@@ -252,6 +256,11 @@ final class LiteralAlternation {
         }
       }
       position = candidate + 1;
+      // Bound the extra scanning a sparse tail pays after one false initial. The first window
+      // also limits how far we scan before checking a nearby lower-priority literal.
+      if (longLiteralWindow == 0 && end - position <= SHORT_TAIL_LIMIT) {
+        return searchGrowingWindows(text, position, end, SHORT_TAIL_WINDOW, false, false);
+      }
       if (++candidates == DENSE_CANDIDATES) {
         // Limit full-length verifications even when false candidates are far apart.
         if (longLiteralWindow != 0) {
@@ -260,10 +269,11 @@ final class LiteralAlternation {
               position,
               end,
               longLiteralWindow,
+              false,
               tryDfaAfterProbe(tryDfa, start, position, end));
         }
         if (candidate - spanStart < DENSE_CANDIDATE_SPAN) {
-          return searchGrowingWindows(text, position, end, PROBE_LENGTH, false);
+          return searchGrowingWindows(text, position, end, PROBE_LENGTH, true, false);
         }
         candidates = 0;
         spanStart = candidate;
@@ -492,13 +502,14 @@ final class LiteralAlternation {
   }
 
   private long searchGrowingWindows(
-      String text, int start, int end, int windowLength, boolean tryDfa) {
+      String text, int start, int end, int windowLength, boolean denseInitials, boolean tryDfa) {
     while (start < end) {
       int remaining = end - start;
       int width = Math.min(windowLength, remaining);
-      // Combine a small final remainder with this window, avoiding another range search.
-      int limit = remaining - width <= PROBE_LENGTH * 4 ? end : start + width;
-      long match = search(text, start, limit, end, tryDfa);
+      // Merge a small remainder only after the windows have grown past the short-tail probe.
+      int limit =
+          width >= PROBE_LENGTH && remaining - width <= PROBE_LENGTH * 4 ? end : start + width;
+      long match = search(text, start, limit, end, denseInitials, tryDfa);
       if (match != NO_MATCH) {
         return match;
       }
@@ -511,7 +522,8 @@ final class LiteralAlternation {
   }
 
   /** Searches literal starts in [from, limit), allowing matches to end at or before {@code end}. */
-  private long search(String text, int from, int limit, int end, boolean tryDfa) {
+  private long search(
+      String text, int from, int limit, int end, boolean denseInitials, boolean tryDfa) {
     int bestStart = limit;
     int bestEnd = -1;
     for (int i = 0; i < literals.length; i++) {
@@ -524,12 +536,30 @@ final class LiteralAlternation {
           return FALLBACK;
         }
       } else {
+        int literalFrom = from;
+        if (denseInitials) {
+          // A match must end with the literal's final character. Skip starts whose ends precede
+          // its first occurrence, so a run of matching initials need not compare long prefixes.
+          int offset = literal.length() - 1;
+          if (searchEnd - from <= offset) {
+            continue;
+          }
+          int last = text.indexOf(literal.charAt(offset), from + offset, searchEnd);
+          if (WorkCounterConfig.ENABLED) {
+            WorkCounter.record((last < 0 ? searchEnd : last + 1) - (from + offset));
+          }
+          if (last < 0) {
+            continue;
+          }
+          literalFrom = last - offset;
+        }
         idx =
             searchEnd == text.length()
-                ? text.indexOf(literal, from)
-                : text.indexOf(literal, from, searchEnd);
+                ? text.indexOf(literal, literalFrom)
+                : text.indexOf(literal, literalFrom, searchEnd);
         if (WorkCounterConfig.ENABLED) {
-          WorkCounter.record(idx >= 0 ? idx - from + literal.length() : searchEnd - from);
+          WorkCounter.record(
+              idx >= 0 ? idx - literalFrom + literal.length() : searchEnd - literalFrom);
         }
       }
       if (idx >= 0 && idx < bestStart) {

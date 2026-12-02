@@ -164,6 +164,53 @@ class LiteralAlternationWorkTest {
   }
 
   @Test
+  void denseStringMissesWithFrequentFinalCharactersKeepLinearWork() {
+    Pattern pattern = Pattern.compile("north|south|east|west|upper|lower|front|back");
+    assertThat(pattern.preparedMatchRunner(false))
+        .isInstanceOf(Matcher.LiteralAlternationPreparedRunner.class);
+    // Every literal's initial and final characters recur close together, with no full matches.
+    // The dense search finds each final character near the start of every window and still
+    // searches for the full literal.
+    String segment = "nh sh et wt ur lr ft bk ";
+    String shorter = segment.repeat(2_000);
+    String longer = shorter.repeat(4);
+    long shortWork =
+        WorkCounter.countForTesting(() -> assertThat(pattern.matcher(shorter).find()).isFalse());
+    long longWork =
+        WorkCounter.countForTesting(() -> assertThat(pattern.matcher(longer).find()).isFalse());
+    assertThat(shortWork).isPositive();
+    assertThat(longWork).isLessThanOrEqualTo(shortWork * 5);
+  }
+
+  @Test
+  void anImmediateHitAfterTheFirstWindowDoesNotScanTheShortTail() {
+    Pattern pattern = Pattern.compile("red|green|blue|yellow|orange|purple");
+    for (String hit : new String[] {"purple", "ppurple", "ppppurple"}) {
+      String prefix = "x".repeat(256) + hit;
+      long shortWork = work(pattern, prefix + "x".repeat(16));
+      assertThat(shortWork).isPositive();
+      for (int length : new int[] {256, 512, 1_018, 1_024, 2_048}) {
+        assertThat(work(pattern, prefix + "x".repeat(length)))
+            .as("%s with tail length %s", hit, length)
+            .isLessThanOrEqualTo(shortWork * 2);
+      }
+    }
+  }
+
+  @Test
+  void nearbyHitAfterAFalseInitialOnlyScansTheFirstShortTailWindow() {
+    Pattern pattern = Pattern.compile("red|green|blue|yellow|orange|purple");
+    String prefix = "x".repeat(256) + "p";
+    String hit = "purple";
+    // Both tails following the false initial cover the first 64-position window and its overlap.
+    String shorter = prefix + hit + "x".repeat(96 - hit.length());
+    String longer = prefix + hit + "x".repeat(128 - hit.length());
+    long shortWork = work(pattern, shorter);
+    assertThat(shortWork).isPositive();
+    assertThat(work(pattern, longer)).isEqualTo(shortWork);
+  }
+
+  @Test
   void regionSearchWorkIsIndependentOfTheBackingStringTail() {
     Pattern pattern = Pattern.compile("north|south|east|west|upper|lower|front|back");
     for (String filler : new String[] {"x", "n"}) {
