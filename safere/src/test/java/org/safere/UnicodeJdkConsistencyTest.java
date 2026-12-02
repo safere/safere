@@ -14,6 +14,7 @@ import com.ibm.icu.lang.UProperty;
 import com.ibm.icu.lang.UScript;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -159,6 +160,56 @@ class UnicodeJdkConsistencyTest {
     assertThat(missing).as("CASE_FOLD should cover pinned Unicode symmetric case pairs").isEmpty();
   }
 
+  @Test
+  @DisplayName("CASE_FOLD matches pinned Unicode default simple case-folding orbits")
+  void caseFoldMatchesPinnedUnicodeOrbits() {
+    assertPinnedUnicodeVersion();
+    Map<Integer, List<Integer>> orbits = new LinkedHashMap<>();
+    for (int cp = 0; cp <= Character.MAX_CODE_POINT; cp++) {
+      int folded = UCharacter.foldCase(cp, true);
+      orbits.computeIfAbsent(folded, unused -> new ArrayList<>()).add(cp);
+    }
+    List<String> differences = new ArrayList<>();
+    for (List<Integer> orbit : orbits.values()) {
+      for (int i = 0; i < orbit.size(); i++) {
+        int cp = orbit.get(i);
+        int expected = orbit.get((i + 1) % orbit.size());
+        int actual = Inst.simpleFold(cp);
+        if (actual != expected && differences.size() < 10) {
+          differences.add(
+              String.format("U+%04X: expected U+%04X, got U+%04X", cp, expected, actual));
+        }
+      }
+    }
+    assertThat(differences).as("CASE_FOLD simple-fold orbit differences").isEmpty();
+  }
+
+  @Test
+  @DisplayName("Generated extra case links cover all JDK casing links outside CASE_FOLD")
+  @EnabledForJreRange(min = JRE.JAVA_26)
+  void caseClosureMatchesJdkWhenRepertoireMatches() {
+    assumeTrue(
+        runtimeJdkUnicodeMatchesGeneratedTables(),
+        "Runtime JDK Unicode repertoire differs from the bundled Unicode tables");
+    List<String> missing = new ArrayList<>();
+    for (int cp = 0; cp <= Character.MAX_CODE_POINT; cp++) {
+      int[] targets = {
+        Character.toUpperCase(cp), Character.toLowerCase(cp), Character.toTitleCase(cp)
+      };
+      for (int target : targets) {
+        if (target == cp || inFoldOrbit(cp, target)) {
+          continue;
+        }
+        CharClassBuilder ccb = new CharClassBuilder();
+        UnicodeCaseFolding.addUnicodeFoldedRange(ccb, cp, cp);
+        if (!ccb.contains(target) && missing.size() < 10) {
+          missing.add(String.format("U+%04X -> U+%04X", cp, target));
+        }
+      }
+    }
+    assertThat(missing).as("Missing JDK case-closure links").isEmpty();
+  }
+
   // --- Unicode White_Space canary ---
 
   @Test
@@ -185,11 +236,11 @@ class UnicodeJdkConsistencyTest {
       return;
     }
     if (!name.equals("Hex_Digit")) {
-      // JDK-derived property tables are compatibility-checked only when the runtime JDK
-      // and generator JDK use the same Unicode repertoire.
+      // Property tables are compatibility-checked against the runtime JDK only when the runtime
+      // JDK and bundled tables use the same Unicode repertoire.
       assumeTrue(
           runtimeJdkUnicodeMatchesGeneratedTables(),
-          "Runtime JDK Unicode repertoire differs from the generator JDK");
+          "Runtime JDK Unicode repertoire differs from the bundled Unicode tables");
     }
     java.util.regex.Matcher jdk =
         java.util.regex.Pattern.compile("\\p{Is" + name + "}").matcher("");
@@ -232,7 +283,7 @@ class UnicodeJdkConsistencyTest {
   void unicodePosixDerivedClassesMatchJdk() {
     assumeTrue(
         runtimeJdkUnicodeMatchesGeneratedTables(),
-        "Runtime JDK Unicode repertoire differs from the generator JDK");
+        "Runtime JDK Unicode repertoire differs from the bundled Unicode tables");
     Map<String, int[][]> groups = UnicodeTables.unicodePosixPropertyGroups();
     assertTableMatches(
         "Blank",
@@ -251,7 +302,7 @@ class UnicodeJdkConsistencyTest {
   void caseInsensitiveCasedPropertiesMatchJdk() {
     assumeTrue(
         runtimeJdkUnicodeMatchesGeneratedTables(),
-        "Runtime JDK Unicode repertoire differs from the generator JDK");
+        "Runtime JDK Unicode repertoire differs from the bundled Unicode tables");
     Matcher m = Pattern.compile("(?i)\\p{IsLowercase}").matcher("");
     List<String> differences = new ArrayList<>();
     for (int cp = 0; cp <= Character.MAX_CODE_POINT; cp++) {
@@ -291,7 +342,7 @@ class UnicodeJdkConsistencyTest {
   void javaClassesMatchJdk(String name) {
     assumeTrue(
         runtimeJdkUnicodeMatchesGeneratedTables(),
-        "Runtime JDK Unicode repertoire differs from the generator JDK");
+        "Runtime JDK Unicode repertoire differs from the bundled Unicode tables");
     assertTableMatches(
         name,
         requireNonNull(JavaCharacterClasses.lookup(name)),

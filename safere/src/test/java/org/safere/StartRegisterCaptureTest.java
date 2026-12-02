@@ -173,7 +173,7 @@ class StartRegisterCaptureTest {
   @Test
   void matchResultsAndReplacementsAgree() {
     for (String regex : PATTERNS) {
-      Pattern pattern = Pattern.compile(regex);
+      Pattern pattern = ordinaryPath(regex, 0);
       java.util.regex.Pattern jdk = java.util.regex.Pattern.compile(regex);
       for (String input : INPUTS) {
         assertThat(spans(pattern.matcher(input).results().toList()))
@@ -303,11 +303,19 @@ class StartRegisterCaptureTest {
   }
 
   /**
+   * Compiles {@code regex} without the reverse-inner search, which would otherwise answer String
+   * find() on long inputs before the start-register search runs.
+   */
+  private static Pattern ordinaryPath(String regex, int flags) {
+    return Pattern.compileWithReverseInnerMinInput(regex, flags, Integer.MAX_VALUE);
+  }
+
+  /**
    * Checks every group's span from find() loops against find() without the start-register search,
    * for String and UTF-8 input, and optionally against {@code java.util.regex}.
    */
   private static void assertSpansAgree(String regex, int flags, String input, boolean checkJdk) {
-    Pattern pattern = Pattern.compile(regex, flags);
+    Pattern pattern = ordinaryPath(regex, flags);
     Pattern reference = Pattern.compile(regex, flags, WITHOUT_START_REGISTER);
     List<List<Integer>> expected = allGroups(reference.matcher(input));
     assertThat(allGroups(pattern.matcher(input))).as("%s on %s", regex, input).isEqualTo(expected);

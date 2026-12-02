@@ -52,18 +52,12 @@ sealed interface Utf8StartAccelerator {
         }
         if (VectorScanProviders.vectorProviderAvailable()) {
           MultiLiteralInfo info = MultiLiteralInfo.create(ml.literals());
+          TeddyModel teddy = TeddyModel.compileForSelectedProvider(ml.literals());
           if (info != null) {
-            TeddyModel teddy =
-                VectorScanProviders.vectorProviderAvailable()
-                    ? TeddyModel.compileForSelectedProvider(ml.literals())
-                    : null;
             yield new MultiLiteral(info, teddy);
           }
-        }
-        if (VectorScanProviders.vectorProviderAvailable()) {
-          TeddyModel model = TeddyModel.compileForSelectedProvider(ml.literals());
-          if (model != null) {
-            yield new Teddy(model);
+          if (teddy != null) {
+            yield new Teddy(teddy);
           }
         }
         if (ml.fallbackClass() != null && ml.fallbackClass().isSelective()) {
@@ -72,7 +66,9 @@ sealed interface Utf8StartAccelerator {
         yield null;
       }
       case MultiAnchorDescriptor.StartPlan.LeadingExpansion le -> {
-        Utf8StartAccelerator inner = create(le.innerPlan(), hasWordBoundary);
+        InnerLiteralSet innerLiterals = StringStartAccelerator.LeadingExpansion.innerLiterals(le);
+        Utf8StartAccelerator inner =
+            innerLiterals != null ? null : create(le.innerPlan(), hasWordBoundary);
         // This wrapper does not retain the folded filter's per-search scan cursor, and an optional
         // single-character leading class before a non-ASCII inner class is faster in the UTF-8
         // byte DFA than running an un-memoized scalar UTF-8 code-point scan plus inner DFA check.
@@ -82,7 +78,7 @@ sealed interface Utf8StartAccelerator {
                 && !cc.scanInfo().isAscii())) {
           yield null;
         }
-        yield inner != null
+        yield inner != null || innerLiterals != null
             ? new LeadingExpansion(
                 le.leadingClass(),
                 le.minRepetition(),
@@ -90,7 +86,8 @@ sealed interface Utf8StartAccelerator {
                 le.hasLeadingAssertions(),
                 MultiAnchorCompiler.isWideLeadingClass(le.leadingClass()),
                 LeadingExpansion.ExcludedSet.of(le),
-                inner)
+                inner,
+                innerLiterals)
             : null;
       }
       case MultiAnchorDescriptor.StartPlan.LineAnchor unusedLa -> null;
@@ -876,7 +873,8 @@ sealed interface Utf8StartAccelerator {
       boolean hasLeadingAssertions,
       boolean wideLeadingClass,
       ExcludedSet excludedSet,
-      Utf8StartAccelerator inner)
+      Utf8StartAccelerator inner,
+      InnerLiteralSet innerLiterals)
       implements Utf8StartAccelerator {
 
     /**
@@ -952,7 +950,7 @@ sealed interface Utf8StartAccelerator {
           wideLeadingClass
               ? AcceleratorPolicy.WIDE_LEADING_EXPANSION
               : AcceleratorPolicy.LEADING_EXPANSION;
-      return policy.withStrategy(inner.policy().strategy());
+      return policy.withStrategy(inner != null ? inner.policy().strategy() : MatchStrategy.LITERAL);
     }
 
     /**
@@ -967,6 +965,9 @@ sealed interface Utf8StartAccelerator {
     }
 
     int findInnerCandidate(Utf8InputScanner scanner, int searchPos) {
+      if (innerLiterals != null) {
+        return innerLiterals.indexOf(scanner, searchPos);
+      }
       if (wideLeadingClass && inner instanceof Literal lit && lit.prefixUtf8() != null) {
         // Search the way the UTF-8 reject prefilter does, since find() skips that prefilter when
         // this search subsumes it (see Pattern.startSubsumesFindReject).
@@ -997,38 +998,64 @@ sealed interface Utf8StartAccelerator {
         count++;
         start = prevPos;
       }
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record(innerMatch - start + 1);
+      }
       return start;
     }
 
     int findCandidate(Utf8InputScanner scanner, int fromIndex) {
-      int searchPos = Math.max(0, fromIndex);
+      return findCandidate(scanner, fromIndex, null);
+    }
+
+    int findCandidate(Utf8InputScanner scanner, int fromIndex, LeadingExpansionCursor cursor) {
+      int floor = Math.max(0, fromIndex);
       int textLen = scanner.length();
       // A wide class's walk covers the rest of the line, so a skip shorter than
       // MIN_WIDE_LEADING_SKIP saves less than the literal scan and the walk cost. Such searches
       // start at the search start, as they would with no start plan.
-      if (wideLeadingClass && textLen - searchPos < MultiAnchorCompiler.MIN_WIDE_LEADING_SKIP) {
-        return searchPos;
+      if (wideLeadingClass && textLen - floor < MultiAnchorCompiler.MIN_WIDE_LEADING_SKIP) {
+        return floor;
+      }
+      boolean useCursor =
+          cursor != null
+              && (floor >= textLen
+                  || scanner.singleUnitCodePointAt(floor) >= 0
+                  || scanner.isCodePointBoundary(floor));
+      int searchPos = floor;
+      if (useCursor) {
+        int cached = cursor.cachedCandidate(floor);
+        if (cached != LeadingExpansionCursor.CACHE_MISS) {
+          if (WorkCounterConfig.ENABLED) {
+            WorkCounter.record();
+          }
+          return cached;
+        }
+        searchPos = cursor.nextInnerSearchPos(floor);
       }
       while (searchPos < textLen) {
         int innerMatch = findInnerCandidate(scanner, searchPos);
         if (innerMatch < 0) {
+          if (useCursor) {
+            cursor.recordExhausted(floor);
+          }
           return -1;
         }
-        if (wideLeadingClass
-            && innerMatch - fromIndex < MultiAnchorCompiler.MIN_WIDE_LEADING_SKIP) {
-          return Math.max(0, fromIndex);
+        if (wideLeadingClass && innerMatch - floor < MultiAnchorCompiler.MIN_WIDE_LEADING_SKIP) {
+          return floor;
         }
         // A forward scan can show that the walk would reach the search start. Probe only the
         // first hit: an excluded code point before it will also precede every later hit.
         if (excludedSet != null
-            && searchPos == fromIndex
-            && innerMatch > fromIndex
-            && !excludedSet.mayContain(scanner, fromIndex, innerMatch)) {
-          return fromIndex;
+            && searchPos == floor
+            && innerMatch > floor
+            && !excludedSet.mayContain(scanner, floor, innerMatch)) {
+          return floor;
         }
         int start = innerMatch;
         int count = 0;
-        while (start > fromIndex) {
+        int latestStart = minRepetition == 0 ? innerMatch : -1;
+        while (start > floor) {
           int cp = scanner.singleUnitCodePointBefore(start);
           int prevPos;
           if (cp >= 0) {
@@ -1046,11 +1073,23 @@ sealed interface Utf8StartAccelerator {
           }
           count++;
           start = prevPos;
+          if (count == minRepetition) {
+            latestStart = start;
+          }
+        }
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record(innerMatch - start + 1);
         }
         if (count >= minRepetition) {
+          if (useCursor) {
+            cursor.record(floor, start, latestStart, innerMatch);
+          }
           return start;
         }
         searchPos = innerMatch + 1;
+      }
+      if (useCursor) {
+        cursor.recordExhausted(floor);
       }
       return -1;
     }

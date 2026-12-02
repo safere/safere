@@ -153,7 +153,8 @@ public final class RegionBoundsFuzzer {
           new SafeReModelCase(".\\b{g}.", "\uD83C\uDDE6".repeat(2), 1, 3, List.of("1-3")),
           new SafeReModelCase(
               "(?:.\\b{g}.)|(?:\\Xz)", "\uD83C\uDDE6".repeat(2), 1, 3, List.of("1-3")),
-          new SafeReModelCase("\\X\\X", "\u0915\u094D\u0937", 0, 3, List.of("1-3")));
+          new SafeReModelCase("\\b{g}\\X\\b{g}", "\u0915\u094D\u0937", 1, 3, List.of("1-3")),
+          new SafeReModelCase("\\X\\X", "\u0915\u094D\u200D\u0937", 0, 4, List.of("2-4")));
 
   @FuzzTest(maxDuration = "30s")
   void regionBounds(FuzzedDataProvider data) {

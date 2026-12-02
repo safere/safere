@@ -55,7 +55,9 @@ final class Dfa {
   /** Result of a multi-match DFA search. */
   // TODO(#98): Replace int[] with Guava ImmutableIntArray to get proper value semantics.
   @SuppressWarnings("ArrayRecordComponent")
-  record ManyMatchResult(boolean matched, int[] matchIds) {}
+  record ManyMatchResult(boolean matched, int[] matchIds) {
+    static final ManyMatchResult NO_MATCH = new ManyMatchResult(false, new int[0]);
+  }
 
   /** Flag bit: this state contains a MATCH instruction. */
   private static final int FLAG_MATCH = 1 << 14;
@@ -171,29 +173,33 @@ final class Dfa {
   private static final class StateKey {
     private int[] insts;
     private int flags;
+    private int[] wordBoundaryMatchIds;
 
     StateKey() {}
 
-    StateKey(int[] insts, int flags) {
+    StateKey(int[] insts, int flags, int[] wordBoundaryMatchIds) {
       this.insts = insts;
       this.flags = flags;
+      this.wordBoundaryMatchIds = wordBoundaryMatchIds;
     }
 
-    void reset(int[] insts, int flags) {
+    void reset(int[] insts, int flags, int[] wordBoundaryMatchIds) {
       this.insts = insts;
       this.flags = flags;
+      this.wordBoundaryMatchIds = wordBoundaryMatchIds;
     }
 
     @Override
     public int hashCode() {
-      return Arrays.hashCode(insts) * 31 + flags;
+      return (Arrays.hashCode(insts) * 31 + flags) * 31 + Arrays.hashCode(wordBoundaryMatchIds);
     }
 
     @Override
     public boolean equals(Object o) {
       return (o instanceof StateKey other)
           && flags == other.flags
-          && Arrays.equals(insts, other.insts);
+          && Arrays.equals(insts, other.insts)
+          && Arrays.equals(wordBoundaryMatchIds, other.wordBoundaryMatchIds);
     }
   }
 
@@ -205,6 +211,7 @@ final class Dfa {
   private final int maxStates;
   private final boolean longest;
   private final boolean anyMatch;
+  private final boolean collectAllMatches;
   private final boolean hasGraphemeSemantics;
 
   /** Whether consuming transitions can depend on the absolute input position. */
@@ -222,6 +229,12 @@ final class Dfa {
   private final int crLfCacheBit;
   private final boolean hasCrLfContext;
 
+  /**
+   * Whether a reverse transition on a line feed depends on the character before it (see {@link
+   * #reverseTransitionDependsOnPosition}).
+   */
+  private final boolean lineFeedFollowsContext;
+
   /** Sorted code point boundaries defining equivalence classes. */
   private final int[] boundaries;
 
@@ -236,13 +249,13 @@ final class Dfa {
   private final boolean splitUnicodeWordClasses;
 
   /**
-   * Fast ASCII-to-class lookup table. For code points 0–127, {@code asciiClassMap[cp]} gives the
-   * equivalence class index directly, avoiding binary search. -1 means "not populated" (should not
-   * happen for valid ASCII).
+   * Class lookup table for code points below {@link #LOW_LIMIT}: {@code lowClassMap[cp]} is the
+   * equivalence class of {@code cp}, including the Unicode word split. Stored as {@code int[]}
+   * rather than {@code char[]} to avoid a narrowing load penalty in the hot DFA transition loops.
    */
-  private final int[] asciiClassMap;
+  private final int[] lowClassMap;
 
-  /** Cache for mapping code points >= 128 to their equivalence class. */
+  /** Cache for mapping code points >= {@link #LOW_LIMIT} to their equivalence class. */
   private final int[] cacheCps = new int[256];
 
   private final int[] cacheClasses = new int[256];
@@ -385,6 +398,7 @@ final class Dfa {
 
   private final Utf8StartAccelerator utf8StartAccelerator;
   private final StringStartAccelerator stringStartAccelerator;
+  private final LeadingExpansionCursor leadingExpansionCursor;
   private final InnerLiteralSearch innerLiteralSearch;
   private final boolean hasStartAcceleration;
 
@@ -393,20 +407,28 @@ final class Dfa {
   // ---------------------------------------------------------------------------
 
   /**
-   * Pre-computed immutable DFA setup: equivalence class boundaries and ASCII lookup table. These
-   * are derived solely from the compiled {@link Prog} and can be shared across all DFA instances
-   * for the same program (e.g., across multiple {@link org.safere.Matcher} instances).
+   * Pre-computed immutable DFA setup: equivalence class boundaries and low lookup table. These are
+   * derived solely from the compiled {@link Prog} and can be shared across all DFA instances for
+   * the same program (e.g., across multiple {@link org.safere.Matcher} instances).
    */
   // TODO(#98): Replace int[] with Guava ImmutableIntArray to get proper value semantics.
   @SuppressWarnings("ArrayRecordComponent")
   record Setup(
-      int[] boundaries, int numClasses, int[] asciiClassMap, boolean splitUnicodeWordClasses) {}
+      int[] boundaries, int numClasses, int[] lowClassMap, boolean splitUnicodeWordClasses) {}
 
   /**
    * Builds a reusable {@link Setup} from a compiled program. The result is immutable and can be
    * stored on a {@link org.safere.Pattern} for sharing across matchers.
    */
   static Setup buildSetup(Prog prog) {
+    return buildSetup(prog, null);
+  }
+
+  /**
+   * Builds a reusable {@link Setup}, returning {@code shared} instead when it describes the same
+   * classes, so that the forward and reverse programs of a pattern can share one lookup table.
+   */
+  static Setup buildSetup(Prog prog, Setup shared) {
     int[] boundaries = buildBoundaries(prog);
     boolean splitUnicodeWordClasses = false;
     for (int i = 0; i < prog.size(); i++) {
@@ -421,14 +443,14 @@ final class Dfa {
     // Unicode word membership is a separate discriminator, avoiding a transition column for
     // every Unicode word range. Each original interval needs at most two columns, and EOF
     // retains its own column. Classification must agree with computeNext's word predicate.
-    int numClasses = (boundaries.length + 1) * (splitUnicodeWordClasses ? 2 : 1) + 1;
-    int[] asciiClassMap = buildAsciiClassMap(boundaries);
-    if (splitUnicodeWordClasses) {
-      for (int cp = 0; cp < asciiClassMap.length; cp++) {
-        asciiClassMap[cp] = asciiClassMap[cp] * 2 + (Nfa.isWordChar(cp) ? 1 : 0);
-      }
+    if (shared != null
+        && shared.splitUnicodeWordClasses == splitUnicodeWordClasses
+        && Arrays.equals(shared.boundaries, boundaries)) {
+      return shared;
     }
-    return new Setup(boundaries, numClasses, asciiClassMap, splitUnicodeWordClasses);
+    int numClasses = (boundaries.length + 1) * (splitUnicodeWordClasses ? 2 : 1) + 1;
+    int[] lowClassMap = buildLowClassMap(boundaries, splitUnicodeWordClasses);
+    return new Setup(boundaries, numClasses, lowClassMap, splitUnicodeWordClasses);
   }
 
   Dfa(Prog prog, int maxStates, Setup setup, boolean longest) {
@@ -473,7 +495,34 @@ final class Dfa {
       StringStartAccelerator stringStartAccelerator,
       InnerLiteralSearch innerLiteralSearch,
       boolean anyMatch) {
+    this(
+        prog,
+        maxStates,
+        setup,
+        longest,
+        utf8StartAccelerator,
+        stringStartAccelerator,
+        innerLiteralSearch,
+        anyMatch,
+        false);
+  }
+
+  static Dfa forPatternSet(Prog prog, int maxStates, Setup setup) {
+    return new Dfa(prog, maxStates, setup, true, null, null, null, false, true);
+  }
+
+  private Dfa(
+      Prog prog,
+      int maxStates,
+      Setup setup,
+      boolean longest,
+      Utf8StartAccelerator utf8StartAccelerator,
+      StringStartAccelerator stringStartAccelerator,
+      InnerLiteralSearch innerLiteralSearch,
+      boolean anyMatch,
+      boolean collectAllMatches) {
     this.anyMatch = anyMatch;
+    this.collectAllMatches = collectAllMatches;
     this.matchEndAssertion =
         prog.dollarAnchorEnd() && !prog.reversed() && !longest && !anyMatch
             ? (prog.dollarAnchorUnixLines() ? EmptyOp.UNIX_DOLLAR_END : EmptyOp.DOLLAR_END)
@@ -484,10 +533,16 @@ final class Dfa {
     this.longest = longest;
     this.utf8StartAccelerator = utf8StartAccelerator;
     this.stringStartAccelerator = stringStartAccelerator;
+    this.leadingExpansionCursor =
+        utf8StartAccelerator instanceof Utf8StartAccelerator.LeadingExpansion
+                || stringStartAccelerator instanceof StringStartAccelerator.LeadingExpansion
+            ? new LeadingExpansionCursor()
+            : null;
     this.innerLiteralSearch = innerLiteralSearch;
     this.hasStartAcceleration = utf8StartAccelerator != null || stringStartAccelerator != null;
     this.hasGraphemeSemantics = prog.hasGraphemeSemantics();
     this.hasCrLfContext = hasStandardLineBoundary(prog);
+    this.lineFeedFollowsContext = prog.reversed() && hasCrLfContext;
     this.fastStartStates =
         !hasGraphemeSemantics && !prog.hasTextAnchor() && !hasCrLfContext
             ? new State[prog.hasWordBoundary() ? 64 : 4]
@@ -509,7 +564,7 @@ final class Dfa {
     this.numClasses = setup.numClasses;
     this.stateIdMultiplier = Math.ceilDiv(1L << Integer.SIZE, numClasses);
     this.splitUnicodeWordClasses = setup.splitUnicodeWordClasses;
-    this.asciiClassMap = setup.asciiClassMap;
+    this.lowClassMap = setup.lowClassMap;
     Arrays.fill(this.cacheCps, -1);
     this.expandVisitedGen = new int[prog.size()];
     this.expandStack = new int[prog.size()];
@@ -714,14 +769,49 @@ final class Dfa {
   }
 
   /**
-   * Builds a 128-element lookup table mapping ASCII code points (0–127) to their equivalence class
-   * indices. This avoids binary search for the most common characters.
+   * Exclusive upper bound of the code points that {@link #lowClassMap} maps directly. Every code
+   * point below it is a single UTF-16 unit, so the String fast loops can step through it like
+   * ASCII.
    */
-  private static int[] buildAsciiClassMap(int[] boundaries) {
-    int[] map = new int[128];
-    for (int cp = 0; cp < 128; cp++) {
-      int idx = Arrays.binarySearch(boundaries, cp);
-      map[cp] = (idx >= 0) ? idx : (-idx - 1) - 1;
+  static final int LOW_LIMIT = 0x800;
+
+  /** Initializes word membership only when a lookup table needs the Unicode word split. */
+  private static final class LowUnicodeWordChars {
+    private static final long[] BITS = buildLowUnicodeWordChars();
+  }
+
+  private static long[] buildLowUnicodeWordChars() {
+    long[] bits = new long[LOW_LIMIT / Long.SIZE];
+    for (int cp = 0; cp < LOW_LIMIT; cp++) {
+      if (Nfa.isUnicodeWordChar(cp)) {
+        bits[cp >>> 6] |= 1L << cp;
+      }
+    }
+    return bits;
+  }
+
+  /** Returns {@link Nfa#isUnicodeWordChar} for a code point below {@link #LOW_LIMIT}. */
+  static boolean isLowUnicodeWordChar(int cp) {
+    return (LowUnicodeWordChars.BITS[cp >>> 6] & (1L << cp)) != 0;
+  }
+
+  /**
+   * Builds the table mapping each code point below {@link #LOW_LIMIT} to its equivalence class, one
+   * fill per interval. This avoids binary search for the most common characters.
+   */
+  private static int[] buildLowClassMap(int[] boundaries, boolean splitUnicodeWordClasses) {
+    int[] map = new int[LOW_LIMIT];
+    // boundaries[0] is 0, and each interval [boundaries[i], boundaries[i + 1]) is class i.
+    for (int i = 0; i < boundaries.length && boundaries[i] < LOW_LIMIT; i++) {
+      int end = i + 1 < boundaries.length ? Math.min(boundaries[i + 1], LOW_LIMIT) : LOW_LIMIT;
+      Arrays.fill(map, boundaries[i], end, i);
+    }
+    if (splitUnicodeWordClasses) {
+      // Like classOf, which splits code points above ASCII by Unicode word membership.
+      for (int cp = 0; cp < LOW_LIMIT; cp++) {
+        boolean word = cp < 128 ? Nfa.isWordChar(cp) : isLowUnicodeWordChar(cp);
+        map[cp] = map[cp] * 2 + (word ? 1 : 0);
+      }
     }
     return map;
   }
@@ -731,8 +821,8 @@ final class Dfa {
     if (cp < 0) {
       return numClasses - 1;
     }
-    if (cp < 128) {
-      return asciiClassMap[cp];
+    if (cp < LOW_LIMIT) {
+      return lowClassMap[cp];
     }
     int cacheIdx = cp & 255;
     if (cacheCps[cacheIdx] == cp) {
@@ -762,7 +852,7 @@ final class Dfa {
    * fire).
    */
   private int[] expand(int[] seeds, int seedCount, int emptyFlags) {
-    int gen = ++expandGeneration;
+    int gen = nextExpandGeneration();
     int[] visitedGen = expandVisitedGen;
     int[] stack = expandStack;
     int[] frontier = expandFrontier;
@@ -911,10 +1001,19 @@ final class Dfa {
     return result;
   }
 
+  private int nextExpandGeneration() {
+    if (++expandGeneration == 0) {
+      // Zero marks unused entries. Clear obsolete stamps before reusing any generation.
+      Arrays.fill(expandVisitedGen, 0);
+      expandGeneration = 1;
+    }
+    return expandGeneration;
+  }
+
   /** Performs a stable deduplication of the input array, preserving insertion order. */
   private int[] stableDedup(int[] insts, int count) {
     int uniqueCount = 0;
-    int gen = ++expandGeneration;
+    int gen = nextExpandGeneration();
     int[] visitedGen = expandVisitedGen;
     for (int i = 0; i < count; i++) {
       int id = insts[i];
@@ -929,7 +1028,7 @@ final class Dfa {
       return result;
     }
     int[] result = new int[uniqueCount];
-    gen = ++expandGeneration;
+    gen = nextExpandGeneration();
     int idx = 0;
     for (int i = 0; i < count; i++) {
       int id = insts[i];
@@ -963,6 +1062,33 @@ final class Dfa {
     return ids;
   }
 
+  /** Records all match IDs (MATCH instruction arg values) from a DFA state's NFA instructions. */
+  private BitSet collectMatchIds(int[] insts, BitSet seen) {
+    for (int id : insts) {
+      Inst ip = prog.inst(id);
+      if (ip.opCode == InstOp.OP_MATCH) {
+        if (seen == null) {
+          seen = new BitSet();
+        }
+        seen.set(ip.arg);
+      }
+    }
+    return seen;
+  }
+
+  private static BitSet recordMatchIds(int[] ids, BitSet seen) {
+    if (ids.length == 0) {
+      return seen;
+    }
+    if (seen == null) {
+      seen = new BitSet();
+    }
+    for (int id : ids) {
+      seen.set(id);
+    }
+    return seen;
+  }
+
   /** Gets or creates a cached state. Returns null if the state budget is exceeded. */
   private State getOrCreate(int[] insts, int flags) {
     return getOrCreate(insts, flags, null);
@@ -978,9 +1104,9 @@ final class Dfa {
     if (insts.length == 0 && (flags & FLAG_MATCH) == 0) {
       return deadState;
     }
-    lookupKey.reset(insts, flags);
+    lookupKey.reset(insts, flags, wordBoundaryMatchIds);
     State s = cache.get(lookupKey);
-    lookupKey.reset(EMPTY_INSTS, 0);
+    lookupKey.reset(EMPTY_INSTS, 0, null);
     if (s != null) {
       return s;
     }
@@ -998,7 +1124,7 @@ final class Dfa {
       // that this leaves room for at least the new state and its transition row.
       growCache(cacheRowLimit(stateBytes - stateRowBytes * requiredRows));
     }
-    StateKey key = new StateKey(insts, flags);
+    StateKey key = new StateKey(insts, flags, wordBoundaryMatchIds);
     boolean isHighestPriorityMatch =
         (anyMatch && (flags & FLAG_MATCH) != 0)
             || (insts.length > 0 && prog.inst(insts[0]).opCode == InstOp.OP_MATCH);
@@ -1033,6 +1159,9 @@ final class Dfa {
     }
     progressAnchor = anchorPos;
     hasProgressAnchor = true;
+    if (leadingExpansionCursor != null) {
+      leadingExpansionCursor.reset();
+    }
   }
 
   /** Credits only the span reached while the current DFA search was active. */
@@ -1043,14 +1172,17 @@ final class Dfa {
     progressAnchor = pos;
   }
 
-  /** Records the visited span before returning from any DFA search. */
+  /** Records the visited span and releases per-search input state before returning. */
   private <T> T completeSearch(T result, int pos) {
+    if (hasGraphemeSemantics) {
+      graphemeContext = null;
+    }
     recordSearchProgress(pos);
     return result;
   }
 
   /** Returns the cursor position in the high word and cached state offset in the low word. */
-  private long scanCachedReverseAscii(
+  private long scanCachedReverseLow(
       InputScanner text,
       int pos,
       int limit,
@@ -1058,13 +1190,13 @@ final class Dfa {
       int posDepThreshold,
       int maxInputUnits) {
     int[] transitions = this.transitions;
-    int[] asciiClassMap = this.asciiClassMap;
+    int[] lowClassMap = this.lowClassMap;
     while (pos > limit) {
-      int ch = text.asciiAt(pos - 1);
-      if (ch < 0 || transitionDependsOnPosition(ch, pos - 1, posDepThreshold)) {
+      int ch = text.lowAt(pos - 1);
+      if (ch < 0 || reverseTransitionDependsOnPosition(text, ch, pos - 1, posDepThreshold)) {
         break;
       }
-      int next = transitions[stateOffset + asciiClassMap[ch]];
+      int next = transitions[stateOffset + lowClassMap[ch]];
       // Unknown, dead, and accepting transitions go through ordinary state handling.
       if (next <= 0) {
         break;
@@ -1080,7 +1212,7 @@ final class Dfa {
 
   /**
    * Continues a cached scan that needs the earliest or anchored start. The limit is at least
-   * startLimit, so every consumed ASCII transition stays inside the search bounds.
+   * startLimit, so every consumed cached transition stays inside the search bounds.
    */
   private CachedReverseScan scanCachedReverseMatches(
       InputScanner text,
@@ -1095,7 +1227,7 @@ final class Dfa {
       boolean ambiguous) {
     int[] transitions = this.transitions;
     State[] statesById = this.statesById;
-    int[] asciiClassMap = this.asciiClassMap;
+    int[] lowClassMap = this.lowClassMap;
     boolean needEndMatch = prog.anchorEnd();
     // No states can be created inside this cached loop. A cache with no proofs needs no
     // per-transition proof check, even when it contains many accepting states.
@@ -1105,11 +1237,11 @@ final class Dfa {
       if (WorkCounterConfig.ENABLED && maxInputUnits != Integer.MAX_VALUE) {
         WorkCounter.record();
       }
-      int ch = text.asciiAt(pos - 1);
-      if (ch < 0 || transitionDependsOnPosition(ch, pos - 1, posDepThreshold)) {
+      int ch = text.lowAt(pos - 1);
+      if (ch < 0 || reverseTransitionDependsOnPosition(text, ch, pos - 1, posDepThreshold)) {
         break;
       }
-      int next = transitions[stateOffset + asciiClassMap[ch]];
+      int next = transitions[stateOffset + lowClassMap[ch]];
       if (next == 0) {
         break;
       }
@@ -1250,6 +1382,14 @@ final class Dfa {
   }
 
   /**
+   * Returns the input position at which the most recent search stopped: how far right a forward
+   * search read, or how far left a reverse search read.
+   */
+  int lastSearchStop() {
+    return progressAnchor;
+  }
+
+  /**
    * Re-creates {@code s} in a freshly reset cache. The result is a distinct object with a different
    * id, so callers must adopt it in place of {@code s}.
    */
@@ -1272,7 +1412,7 @@ final class Dfa {
    * it; see {@link #resetCache}.
    */
   private State computeNextOrReset(State s, int cp, InputScanner text, int nextPos, int pos) {
-    State ns = computeNext(s, cp, text, nextPos);
+    State ns = computeNext(s, cp, text, nextPos, pos);
     if (ns != null) {
       return ns;
     }
@@ -1280,7 +1420,7 @@ final class Dfa {
       return null;
     }
     State recreated = recreateAfterReset(s);
-    State next = recreated == null ? null : computeNext(recreated, cp, text, nextPos);
+    State next = recreated == null ? null : computeNext(recreated, cp, text, nextPos, pos);
     return next == null ? budgetExhausted() : next;
   }
 
@@ -1291,7 +1431,7 @@ final class Dfa {
    */
   private State transitionOrReset(
       State s, int cls, int cp, InputScanner text, int nextPos, int pos) {
-    State ns = computeNext(s, cp, text, nextPos);
+    State ns = computeNext(s, cp, text, nextPos, pos);
     if (ns == null) {
       if (!resetCache(pos)) {
         return null;
@@ -1300,7 +1440,7 @@ final class Dfa {
       if (s == null) {
         return budgetExhausted();
       }
-      ns = computeNext(s, cp, text, nextPos);
+      ns = computeNext(s, cp, text, nextPos, pos);
       if (ns == null) {
         return budgetExhausted();
       }
@@ -1640,7 +1780,7 @@ final class Dfa {
   private int positionDependentThreshold(InputScanner text) {
     if (!hasPositionDependentTransitions) {
       // Without position-dependent assertions, trailing line endings cannot affect cached steps.
-      // The reverse ASCII fast path can also include those trailing line endings.
+      // The reverse fast path can also include those trailing line endings.
       return text.length();
     }
     if (hasGraphemeSemantics) {
@@ -1674,6 +1814,20 @@ final class Dfa {
     return position >= threshold || cp == '\r';
   }
 
+  /**
+   * As {@link #transitionDependsOnPosition}, for a reverse scan. In reverse, the destination of a
+   * line feed also resolves the original END_LINE before it, which is false after a carriage
+   * return.
+   */
+  private boolean reverseTransitionDependsOnPosition(
+      InputScanner text, int cp, int position, int threshold) {
+    return transitionDependsOnPosition(cp, position, threshold)
+        || (cp == '\n'
+            && lineFeedFollowsContext
+            && position > 0
+            && text.asciiAt(position - 1) == '\r');
+  }
+
   private boolean hasSurrogateWordContext(int cp) {
     return cp >= Character.MIN_SURROGATE && cp <= Character.MAX_SURROGATE && prog.hasWordBoundary();
   }
@@ -1684,8 +1838,13 @@ final class Dfa {
    * <p>For each CHAR_RANGE instruction in the current state, checks if it matches the code point.
    * Collects the successor instructions, expands them through empty transitions, and returns the
    * resulting state.
+   *
+   * @param nextPos the position after consuming {@code cp}: its end in a forward search and its
+   *     start in a reverse search
+   * @param scanPos the position before consuming {@code cp}; in a reverse search, the end of {@code
+   *     cp}, or the start limit when {@code cp} only supplies context before it
    */
-  private State computeNext(State s, int cp, InputScanner text, int nextPos) {
+  private State computeNext(State s, int cp, InputScanner text, int nextPos, int scanPos) {
     // At end of text, re-expand the current instruction set with end-of-text empty flags.
     // This allows empty-width assertions like $ and \b to fire.
     if (cp < 0) {
@@ -1782,6 +1941,11 @@ final class Dfa {
     if ((s.flags & FLAG_CRLF_CONTEXT) != 0 && cp == (prog.reversed() ? '\r' : '\n')) {
       endLineHere = false;
     }
+    // In reverse, END_LINE and UNIX_END_LINE represent the original line starts after cp, and a
+    // final line terminator starts no line (see Nfa.emptyFlags). The transition that consumes it
+    // starts at or after the position-dependent threshold, so it is not cached.
+    boolean reverseLineStartAllowed = !prog.reversed() || scanPos < text.length();
+    endLineHere &= reverseLineStartAllowed;
 
     // In reverse, END_LINE represents an original BEGIN_LINE assertion: after a CR is a
     // line start only when the character to its right (already scanned) is not LF.
@@ -1792,7 +1956,7 @@ final class Dfa {
     if (endLineHere) {
       reExpandEmptyFlags |= EmptyOp.END_LINE;
     }
-    if (cp == '\n') {
+    if (cp == '\n' && reverseLineStartAllowed) {
       reExpandEmptyFlags |= EmptyOp.UNIX_END_LINE;
     }
     int[] instsWithoutMatch = stripMatch(s.insts);
@@ -1803,6 +1967,7 @@ final class Dfa {
     boolean hasMatchFromDeferred = false;
     boolean deferredMatchIsPrimary = false;
     int[] deferredMatchIds = null;
+    BitSet allDeferredMatches = null;
     boolean isMatchValid = false;
 
     for (int id : instsWithoutMatch) {
@@ -1811,8 +1976,12 @@ final class Dfa {
         int[] expanded = expand(new int[] {ip.out}, 1, reExpandEmptyFlags);
         if (hasMatch(expanded)) {
           hasMatchFromDeferred = true;
-          deferredMatchIds = collectMatchIds(expanded);
-          deferredMatchIsPrimary = isMatchPrimary(expanded);
+          if (collectAllMatches) {
+            allDeferredMatches = collectMatchIds(expanded, allDeferredMatches);
+          } else {
+            deferredMatchIds = collectMatchIds(expanded);
+            deferredMatchIsPrimary = isMatchPrimary(expanded);
+          }
           // Add non-MATCH instructions from this expansion.
           for (int x : expanded) {
             if (prog.inst(x).opCode != InstOp.OP_MATCH) {
@@ -1822,20 +1991,23 @@ final class Dfa {
               tempExpanded[tempCount++] = x;
             }
           }
-          // Check if this match is valid.
-          if (!checkMatchEndAfterExpansion) {
-            isMatchValid = true;
-          } else {
-            int textLen = text.length();
-            int trailingTermStart = prog.dollarAnchorEnd() ? trailingLineStart(text) : textLen;
-            if (pos == textLen || (trailingTermStart < textLen && pos == trailingTermStart)) {
+          // A multi-pattern search retains every branch and the unanchored restart frontier
+          // after a match. A single-pattern search can prune once it has a valid match.
+          if (!collectAllMatches) {
+            if (!checkMatchEndAfterExpansion) {
               isMatchValid = true;
+            } else {
+              int textLen = text.length();
+              int trailingTermStart = prog.dollarAnchorEnd() ? trailingLineStart(text) : textLen;
+              if (pos == textLen || (trailingTermStart < textLen && pos == trailingTermStart)) {
+                isMatchValid = true;
+              }
             }
-          }
-          if (!longest && isMatchValid && !prog.reversed()) {
-            // Only first-match search can discard lower-priority consuming branches.
-            // Longest-match search must retain them because they may extend this match.
-            break;
+            if (!longest && isMatchValid && !prog.reversed()) {
+              // Only first-match search can discard lower-priority consuming branches.
+              // Longest-match search must retain them because they may extend this match.
+              break;
+            }
           }
         } else {
           for (int x : expanded) {
@@ -1851,6 +2023,9 @@ final class Dfa {
         }
         tempExpanded[tempCount++] = id;
       }
+    }
+    if (allDeferredMatches != null) {
+      deferredMatchIds = matchIds(allDeferredMatches);
     }
     int[] expandedInsts = stableDedup(tempExpanded, tempCount);
 
@@ -1905,6 +2080,12 @@ final class Dfa {
     if (matchEndAssertion == 0 || (emptyFlags & matchEndAssertion) == 0) {
       emptyFlags &= ~(EmptyOp.WORD_BOUNDARIES | EmptyOp.END_LINE | EmptyOp.UNIX_END_LINE);
     }
+    if (prog.reversed()) {
+      // In reverse, END_TEXT represents the original BEGIN_TEXT at position 0. Transitions are
+      // cached by (state, class), so a destination at position 0 must not resolve it: the cached
+      // state would accept an interior \A. The end-of-text step at position 0 resolves it.
+      emptyFlags &= ~EmptyOp.END_TEXT;
+    }
 
     int[] nextInsts = expand(computeBuf, successorCount, emptyFlags);
 
@@ -1923,7 +2104,7 @@ final class Dfa {
     }
 
     int flags = (emptyFlags & stateEmptyFlagsMask) | nextCrLfFlags;
-    if (hasMatchFromDeferred) {
+    if (hasMatchFromDeferred && !collectAllMatches) {
       // A deferred assertion (\b, \B, or multiline $) fired before consuming the current
       // character and reached a MATCH instruction.
       if (deferredMatchIsPrimary) {
@@ -1938,7 +2119,7 @@ final class Dfa {
           flags |= FLAG_MATCH | FLAG_MATCH_BEFORE;
         }
       }
-    } else if (hasMatch(nextInsts)) {
+    } else if (hasMatchFromDeferred || hasMatch(nextInsts)) {
       flags |= FLAG_MATCH;
     }
     if (isWord) {
@@ -2122,16 +2303,23 @@ final class Dfa {
       int idx =
           utf8Cursor != null
               ? utf8Cursor.findCandidate(utf8Scanner, pos)
-              : Utf8StartAccelerator.findNextCandidate(utf8StartAccelerator, utf8Scanner, pos);
+              : utf8StartAccelerator instanceof Utf8StartAccelerator.LeadingExpansion le
+                  ? le.findCandidate(utf8Scanner, pos, leadingExpansionCursor)
+                  : Utf8StartAccelerator.findNextCandidate(utf8StartAccelerator, utf8Scanner, pos);
       return idx >= 0 ? Math.min(idx, startSkipLimit) : -1;
     }
     if (text instanceof StringInputScanner stringScanner && stringStartAccelerator != null) {
-      return StringStartAccelerator.findNextCandidate(
-          stringStartAccelerator, stringScanner.text(), pos, prog.lineStartUnixLines());
+      return stringStartAccelerator instanceof StringStartAccelerator.LeadingExpansion le
+          ? le.findCandidate(
+              stringScanner.text(), pos, prog.lineStartUnixLines(), leadingExpansionCursor)
+          : StringStartAccelerator.findNextCandidate(
+              stringStartAccelerator, stringScanner.text(), pos, prog.lineStartUnixLines());
     }
     if (text instanceof StringRegionInputScanner region && stringStartAccelerator != null) {
-      return StringStartAccelerator.findNextCandidate(
-          stringStartAccelerator, region, pos, prog.lineStartUnixLines());
+      return stringStartAccelerator instanceof StringStartAccelerator.LeadingExpansion le
+          ? le.findCandidate(region, pos, prog.lineStartUnixLines(), leadingExpansionCursor)
+          : StringStartAccelerator.findNextCandidate(
+              stringStartAccelerator, region, pos, prog.lineStartUnixLines());
     }
     return fastForwardStartState(text, pos, startSkipLimit, startState);
   }
@@ -2186,7 +2374,9 @@ final class Dfa {
       boolean longest,
       boolean startPositionPreselected,
       long startBackoff) {
-    graphemeContext = GraphemeSupport.Context.create(text, hasGraphemeSemantics);
+    if (hasGraphemeSemantics) {
+      graphemeContext = GraphemeSupport.Context.create(text, true);
+    }
     beginSearch(startPos);
     int pos = startPos;
     int textLen = text.length();
@@ -2280,8 +2470,8 @@ final class Dfa {
     int[] transitions = this.transitions;
     State[] statesById = this.statesById;
     boolean[] isAcceleratedState = this.isAcceleratedState;
-    int[] asciiClassMap = this.asciiClassMap;
-    // Fast path: loop through ASCII characters (characters < 128)
+    int[] lowClassMap = this.lowClassMap;
+    // Fast path: loop through code points below LOW_LIMIT, which are single UTF-16 units
     while (pos < textLen) {
       updateInnerProbeState(pos);
       if (s.isStartState
@@ -2361,14 +2551,14 @@ final class Dfa {
       int sId = s.id * numClasses;
       if (breakOnAcceleratedState) {
         while (pos < limit) {
-          int ch = text.asciiAt(pos);
+          int ch = text.lowAt(pos);
           if (ch < 0 || transitionDependsOnPosition(ch, pos + 1, posDepThreshold)) {
             break;
           }
           if (WorkCounterConfig.ENABLED) {
             WorkCounter.recordForwardDfaStep();
           }
-          int cls = asciiClassMap[ch];
+          int cls = lowClassMap[ch];
           int nsId = transitions[sId + cls];
           if (nsId == 0) {
             break;
@@ -2408,14 +2598,14 @@ final class Dfa {
         }
       } else {
         while (pos < limit) {
-          int ch = text.asciiAt(pos);
+          int ch = text.lowAt(pos);
           if (ch < 0 || transitionDependsOnPosition(ch, pos + 1, posDepThreshold)) {
             break;
           }
           if (WorkCounterConfig.ENABLED) {
             WorkCounter.recordForwardDfaStep();
           }
-          int cls = asciiClassMap[ch];
+          int cls = lowClassMap[ch];
           int nsId = transitions[sId + cls];
           if (nsId == 0) {
             break;
@@ -2455,11 +2645,11 @@ final class Dfa {
         break; // fall back to general loop for position-dependent flags
       }
 
-      int ch = text.asciiAt(pos);
+      int ch = text.lowAt(pos);
       if (ch < 0 || transitionDependsOnPosition(ch, pos + 1, posDepThreshold)) {
         break; // fall back to general loop
       }
-      int cls = asciiClassMap[ch];
+      int cls = lowClassMap[ch];
       State ns = s.next[cls];
       if (ns == null) {
         int effectiveNextPos = pos + 1;
@@ -2492,7 +2682,7 @@ final class Dfa {
       pos++;
     }
 
-    // General loop handles non-ASCII, position-dependent checks, and trailing end-of-text
+    // General loop handles other code points, position-dependent checks, and trailing end-of-text
     // sentinel
     generalLoop:
     while (pos <= textLen) {
@@ -2575,8 +2765,8 @@ final class Dfa {
             cp = singleUnitCodePoint;
             nextPos = pos + 1;
             cls =
-                singleUnitCodePoint < asciiClassMap.length
-                    ? asciiClassMap[singleUnitCodePoint]
+                singleUnitCodePoint < lowClassMap.length
+                    ? lowClassMap[singleUnitCodePoint]
                     : classOf(singleUnitCodePoint);
           } else {
             long decoded = text.decodeForward(pos);
@@ -2706,7 +2896,9 @@ final class Dfa {
       boolean longest,
       int maxInputUnits) {
     int scanLimit = Math.max(startLimit, endPos - maxInputUnits);
-    graphemeContext = GraphemeSupport.Context.create(text, hasGraphemeSemantics);
+    if (hasGraphemeSemantics) {
+      graphemeContext = GraphemeSupport.Context.create(text, true);
+    }
     beginSearch(endPos);
     int pos = endPos;
     // The reversed program's "start of text" corresponds to endPos (the right edge of the match
@@ -2747,8 +2939,8 @@ final class Dfa {
     }
 
     State[] statesById = this.statesById;
-    int[] asciiClassMap = this.asciiClassMap;
-    // Fast path: scan backward through ASCII characters
+    int[] lowClassMap = this.lowClassMap;
+    // Fast path: scan backward through code points below LOW_LIMIT
     while (pos > scanLimit) {
       if (pos <= posDepThreshold) {
         if ((longest || needEndMatch) && s.isMatch()) {
@@ -2774,7 +2966,7 @@ final class Dfa {
           s = statesById[stateId(cursor.stateOffset())];
         } else {
           long cursor =
-              scanCachedReverseAscii(
+              scanCachedReverseLow(
                   text, pos, scanLimit, s.id * numClasses, posDepThreshold, maxInputUnits);
           pos = (int) (cursor >>> 32);
           s = statesById[stateId((int) cursor)];
@@ -2791,11 +2983,11 @@ final class Dfa {
       if (WorkCounterConfig.ENABLED && maxInputUnits != Integer.MAX_VALUE) {
         WorkCounter.record();
       }
-      int ch = text.asciiAt(pos - 1);
-      if (ch < 0 || transitionDependsOnPosition(ch, pos - 1, posDepThreshold)) {
+      int ch = text.lowAt(pos - 1);
+      if (ch < 0 || reverseTransitionDependsOnPosition(text, ch, pos - 1, posDepThreshold)) {
         break; // fall back
       }
-      int cls = asciiClassMap[ch];
+      int cls = lowClassMap[ch];
       State ns = s.next[cls];
       if (ns == null) {
         int effectivePrevPos = pos - 1;
@@ -2864,8 +3056,8 @@ final class Dfa {
           cp = singleUnitCodePoint;
           prevPos = pos - 1;
           cls =
-              singleUnitCodePoint < asciiClassMap.length
-                  ? asciiClassMap[singleUnitCodePoint]
+              singleUnitCodePoint < lowClassMap.length
+                  ? lowClassMap[singleUnitCodePoint]
                   : classOf(singleUnitCodePoint);
         } else {
           long decoded = text.decodeBackward(pos);
@@ -2888,12 +3080,14 @@ final class Dfa {
         cls = numClasses - 1;
       }
 
-      // Bypass cache for position-dependent transitions (same invariant as doSearch).
-      int effectivePrevPos = Math.max(prevPos, startLimit);
+      // Bypass cache for position-dependent transitions (same invariant as doSearch). A code point
+      // that only supplies context before startLimit still ends its transition at its own start:
+      // the transition is cached, so its destination must not depend on startLimit.
+      int effectivePrevPos = cp < 0 ? startLimit : prevPos;
       State ns;
       if ((hasSurrogateWordContext(cp)
               && !(text.isCodePointBoundary(pos) && text.isCodePointBoundary(effectivePrevPos)))
-          || transitionDependsOnPosition(cp, effectivePrevPos, posDepThreshold)) {
+          || reverseTransitionDependsOnPosition(text, cp, effectivePrevPos, posDepThreshold)) {
         ns = computeNextOrReset(s, cp, text, effectivePrevPos, pos);
         if (ns == null) {
           return completeSearch(null, pos); // budget exceeded
@@ -2967,37 +3161,25 @@ final class Dfa {
   // ---------------------------------------------------------------------------
 
   /**
-   * Searches for all matching patterns in a multi-pattern program.
+   * Multi-match DFA search loop. Processes the entire text and collects all match IDs (from {@link
+   * Inst#arg}) of MATCH instructions reached along the way, sorted in ascending order.
    *
-   * <p>Unlike {@link #search}, this method does not stop at the first match. It processes the
-   * entire text and collects the match IDs (from {@link Inst#arg}) of all MATCH instructions
-   * reached. This is used by {@link PatternSet} to determine which patterns matched.
+   * <p>Unlike {@link #doSearch}, this method does not stop at the first match. This is used by
+   * {@link PatternSet} to determine which patterns matched.
    *
-   * @param prog the compiled multi-pattern program (built with HAVE_MATCH markers)
    * @param text the input text
    * @param anchored whether to anchor the search at the start
-   * @return multi-match result, or {@code null} if the DFA exceeded its state budget
-   */
-  static ManyMatchResult searchMany(Prog prog, String text, boolean anchored) {
-    return searchMany(prog, text, anchored, DEFAULT_MAX_STATES);
-  }
-
-  /** Multi-match search with explicit state budget. */
-  static ManyMatchResult searchMany(Prog prog, String text, boolean anchored, int maxStates) {
-    Dfa dfa = new Dfa(prog, maxStates, buildSetup(prog), true);
-    return dfa.doSearchMany(text, anchored);
-  }
-
-  /**
-   * Multi-match DFA search loop. Processes the entire text and collects all match IDs from match
-   * states reached along the way.
+   * @return multi-match result with sorted unique match IDs, or {@code null} if the DFA exceeded
+   *     its state budget
    */
   ManyMatchResult doSearchMany(String text, boolean anchored) {
     return doSearchMany(new StringInputScanner(text), anchored);
   }
 
   ManyMatchResult doSearchMany(InputScanner text, boolean anchored) {
-    graphemeContext = GraphemeSupport.Context.create(text, hasGraphemeSemantics);
+    if (hasGraphemeSemantics) {
+      graphemeContext = GraphemeSupport.Context.create(text, true);
+    }
     beginSearch(0);
     int pos = 0;
     int textLen = text.length();
@@ -3013,88 +3195,75 @@ final class Dfa {
       return completeSearch(null, pos);
     }
 
-    // Use a bitset to track which match IDs have been seen.
-    BitSet seen = new BitSet();
+    // Lazily allocate a bitset to track which match IDs have been seen.
+    BitSet seen = null;
 
     // Check if start state is already a match.
     if (s.isMatch()) {
       if (!needEndMatch
           || textLen == 0
           || (trailingTermStart < textLen && trailingTermStart == 0)) {
-        for (int id : collectMatchIds(s.insts)) {
-          seen.set(id);
-        }
+        seen = collectMatchIds(s.insts, seen);
       }
     }
 
     if (s != deadState) {
       int[] transitions = this.transitions;
       State[] statesById = this.statesById;
-      int[] asciiClassMap = this.asciiClassMap;
-      // Fast path: scan forward through ASCII characters
+      int[] lowClassMap = this.lowClassMap;
+      // Fast path: scan forward through code points below LOW_LIMIT
       int sId = s.id * numClasses;
       while (pos < textLen) {
         if (hasPositionDependentTransitions && pos + 1 >= posDepThreshold) {
           break; // fall back to general loop for position-dependent context
         }
-        int ch = text.asciiAt(pos);
+        int ch = text.lowAt(pos);
         if (ch < 0 || transitionDependsOnPosition(ch, pos + 1, posDepThreshold)) {
           break; // fall back
         }
-        int cls = asciiClassMap[ch];
+        int cls = lowClassMap[ch];
         int nsId = transitions[sId + cls];
         if (nsId == 0) {
           s = statesById[stateId(sId)];
-          int effectiveNextPos = pos + 1;
-          State ns = computeNext(s, ch, text, effectiveNextPos);
+          State ns = s.next[cls];
           if (ns == null) {
-            // This loop is the only one that carries a state offset across iterations, and a
-            // reset renumbers every state, so re-derive sId from the re-created state.
-            if (!resetCache(pos)) {
-              return completeSearch(null, pos); // budget exceeded
-            }
-            s = recreateAfterReset(s);
-            if (s == null) {
-              budgetExhausted();
-              return completeSearch(null, pos); // budget exceeded
-            }
-            sId = s.id * numClasses;
-            ns = computeNext(s, ch, text, effectiveNextPos);
+            int effectiveNextPos = pos + 1;
+            ns = computeNext(s, ch, text, effectiveNextPos, pos);
             if (ns == null) {
-              budgetExhausted();
-              return completeSearch(null, pos); // budget exceeded
+              // This loop is the only one that carries a state offset across iterations, and a
+              // reset renumbers every state, so re-derive sId from the re-created state.
+              if (!resetCache(pos)) {
+                return completeSearch(null, pos); // budget exceeded
+              }
+              s = recreateAfterReset(s);
+              if (s == null) {
+                budgetExhausted();
+                return completeSearch(null, pos); // budget exceeded
+              }
+              sId = s.id * numClasses;
+              ns = computeNext(s, ch, text, effectiveNextPos, pos);
+              if (ns == null) {
+                budgetExhausted();
+                return completeSearch(null, pos); // budget exceeded
+              }
             }
+            addTransition(s, cls, ns);
+            transitions = this.transitions;
+            statesById = this.statesById;
+            nsId = transitions[sId + cls];
           }
-          addTransition(s, cls, ns);
-          transitions = this.transitions;
-          statesById = this.statesById;
-          nsId = transitions[sId + cls];
-        }
-        if (nsId == 0) { // deadState
-          break;
+          if (nsId == 0) { // deadState
+            sId = 0;
+            break;
+          }
         }
         int realNsId;
         if (nsId < 0) {
           realNsId = -nsId;
           State ns = statesById[stateId(realNsId)];
-          int flags = ns.flags;
-          int endPos =
-              ((flags & (FLAG_MATCH_BEFORE | FLAG_MATCH_AFTER_DEFERRED)) == FLAG_MATCH_BEFORE)
-                  ? pos
-                  : pos + 1;
-          if (!needEndMatch
-              || endPos == textLen
-              || (trailingTermStart < textLen && endPos == trailingTermStart)) {
-            // Collect match IDs from the state's instructions.
-            for (int id : collectMatchIds(ns.insts)) {
-              seen.set(id);
-            }
-            if (ns.wordBoundaryMatchIds != null) {
-              for (int id : ns.wordBoundaryMatchIds) {
-                seen.set(id);
-              }
-            }
-          }
+          seen =
+              collectManyStateMatches(
+                  ns, seen, pos, pos + 1, needEndMatch, textLen, trailingTermStart);
         } else {
           realNsId = nsId;
         }
@@ -3104,7 +3273,7 @@ final class Dfa {
       s = statesById[stateId(sId)];
 
       // General loop
-      while (pos <= textLen) {
+      while (s != deadState && pos <= textLen) {
         int cp;
         int nextPos;
         int cls;
@@ -3114,8 +3283,8 @@ final class Dfa {
             cp = singleUnitCodePoint;
             nextPos = pos + 1;
             cls =
-                singleUnitCodePoint < asciiClassMap.length
-                    ? asciiClassMap[singleUnitCodePoint]
+                singleUnitCodePoint < lowClassMap.length
+                    ? lowClassMap[singleUnitCodePoint]
                     : classOf(singleUnitCodePoint);
           } else {
             long decoded = text.decodeForward(pos);
@@ -3154,24 +3323,9 @@ final class Dfa {
         }
 
         if (s.isMatch()) {
-          int endPos =
-              ((s.flags & (FLAG_MATCH_BEFORE | FLAG_MATCH_AFTER_DEFERRED)) == FLAG_MATCH_BEFORE)
-                  ? pos
-                  : Math.min(nextPos, textLen);
-          if (!needEndMatch
-              || endPos == textLen
-              || (trailingTermStart < textLen && endPos == trailingTermStart)) {
-            // Collect match IDs from the state's instructions.
-            for (int id : collectMatchIds(s.insts)) {
-              seen.set(id);
-            }
-            // Also collect match IDs from word-boundary expansion (if any).
-            if (s.wordBoundaryMatchIds != null) {
-              for (int id : s.wordBoundaryMatchIds) {
-                seen.set(id);
-              }
-            }
-          }
+          seen =
+              collectManyStateMatches(
+                  s, seen, pos, effectiveNextPos, needEndMatch, textLen, trailingTermStart);
         }
 
         if (pos >= textLen) {
@@ -3181,9 +3335,39 @@ final class Dfa {
       }
     }
 
-    boolean matched = !seen.isEmpty();
-    int[] matchIds = seen.stream().toArray();
-    return completeSearch(new ManyMatchResult(matched, matchIds), pos);
+    if (seen == null || seen.isEmpty()) {
+      return completeSearch(ManyMatchResult.NO_MATCH, pos);
+    }
+    return completeSearch(new ManyMatchResult(true, matchIds(seen)), pos);
+  }
+
+  private BitSet collectManyStateMatches(
+      State state,
+      BitSet seen,
+      int before,
+      int after,
+      boolean needEndMatch,
+      int textLen,
+      int trailingTermStart) {
+    // The instruction frontier refers to the destination position. Matches from deferred
+    // assertions refer to the position before this transition.
+    if (!needEndMatch || after == textLen || after == trailingTermStart) {
+      seen = collectMatchIds(state.insts, seen);
+    }
+    if (state.wordBoundaryMatchIds != null
+        && (!needEndMatch || before == textLen || before == trailingTermStart)) {
+      seen = recordMatchIds(state.wordBoundaryMatchIds, seen);
+    }
+    return seen;
+  }
+
+  private static int[] matchIds(BitSet seen) {
+    int[] ids = new int[seen.cardinality()];
+    int idx = 0;
+    for (int id = seen.nextSetBit(0); id >= 0; id = seen.nextSetBit(id + 1)) {
+      ids[idx++] = id;
+    }
+    return ids;
   }
 
   private boolean isMatchPrimary(int[] expanded) {

@@ -156,7 +156,8 @@ class ScanDispatchAuditTest {
       window = classProvider.minimumWindowLength(ScanKind.CLASS) - 1;
     }
     int scanWindow = window;
-    Utf8InputScanner scanner = new Utf8InputScanner(LONG_INPUT);
+    // A skippable prefix must not shrink the window used for provider selection.
+    Utf8InputScanner scanner = new Utf8InputScanner("é".repeat(scanWindow).getBytes(UTF_8));
     long bitmap = (1L << ('X' - 64)) | (1L << ('Z' - 64)) | (1L << ('_' - 64));
     List<ScanEvent> events =
         captureScan(() ->
@@ -170,6 +171,21 @@ class ScanDispatchAuditTest {
         .containsExactly(
             consulted(ScanKind.TRIPLE, window),
             new ScanEvent(ScanKind.TRIPLE, ScanDirection.FORWARD, window, path));
+  }
+
+  @Test
+  void nonAsciiPrefixPreservesThePairDispatchWindow() {
+    Utf8InputScanner scanner = new Utf8InputScanner("é".repeat(512).getBytes(UTF_8));
+    int window = 256;
+    ScanPath path =
+        VectorScanProviders.providerForPolicy(ScanKind.PAIR, window) == null
+            ? ScanPath.SWAR
+            : ScanPath.VECTOR;
+
+    assertThat(captureScan(() -> scanner.indexOfAsciiPair('Y', 'Z', 4, 4 + window)))
+        .containsExactly(
+            consulted(ScanKind.PAIR, window),
+            new ScanEvent(ScanKind.PAIR, ScanDirection.FORWARD, window, path));
   }
 
   @Test

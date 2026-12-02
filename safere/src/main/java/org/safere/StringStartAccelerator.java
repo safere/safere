@@ -5,6 +5,7 @@
 
 package org.safere;
 
+import java.util.Arrays;
 import org.safere.Pattern.FixedOffsetLiteral;
 import org.safere.Pattern.StartAcceleration;
 
@@ -49,8 +50,10 @@ sealed interface StringStartAccelerator {
               ? null
               : CharClass.create(ml.fallbackClass());
       case MultiAnchorDescriptor.StartPlan.LeadingExpansion le -> {
-        StringStartAccelerator inner = create(le.innerPlan(), hasWordBoundary);
-        yield inner != null
+        InnerLiteralSet innerLiterals = LeadingExpansion.innerLiterals(le);
+        StringStartAccelerator inner =
+            innerLiterals != null ? null : create(le.innerPlan(), hasWordBoundary);
+        yield inner != null || innerLiterals != null
             ? new LeadingExpansion(
                 le.leadingClass(),
                 le.minRepetition(),
@@ -58,7 +61,8 @@ sealed interface StringStartAccelerator {
                 le.hasLeadingAssertions(),
                 MultiAnchorCompiler.isWideLeadingClass(le.leadingClass()),
                 LeadingExpansion.forwardScanChars(le),
-                inner)
+                inner,
+                innerLiterals)
             : null;
       }
       case MultiAnchorDescriptor.StartPlan.LineAnchor la ->
@@ -633,13 +637,25 @@ sealed interface StringStartAccelerator {
     }
   }
 
+  /**
+   * Scans for a character class member.
+   *
+   * <p>{@code lowTable} answers membership for every code unit below {@link #LOW_TABLE_LIMIT}.
+   * Those code units are never surrogates, so each is a whole code point and the scan can stay in
+   * one tight loop over Latin, Greek, Cyrillic, Hebrew, Arabic and other scripts in that range, not
+   * just ASCII. Higher code points, including supplementary ones, take the decoding path. One- and
+   * two-member small sets are searched per member and have no table.
+   */
   // The lookup table is immutable pattern metadata; array identity and value semantics are unused.
   @SuppressWarnings("ArrayRecordComponent")
-  record CharClass(CharClassScanInfo scanInfo, boolean[] asciiTable)
+  record CharClass(CharClassScanInfo scanInfo, boolean[] lowTable)
       implements StringStartAccelerator {
 
+    /** Code units below this limit are looked up in {@code lowTable}; all are non-surrogates. */
+    static final int LOW_TABLE_LIMIT = 0x800;
+
     static CharClass create(CharClassScanInfo scanInfo) {
-      return new CharClass(scanInfo, buildAsciiTable(scanInfo));
+      return new CharClass(scanInfo, buildLowTable(scanInfo));
     }
 
     @Override
@@ -653,19 +669,19 @@ sealed interface StringStartAccelerator {
       if (scanInfo instanceof CharClassScanInfo.SmallSet smallSet && smallSet.chars().length <= 2) {
         return StringInputScanner.indexOfSmallSet(text, smallSet.chars(), fromIndex);
       }
-      return indexOfCharClass(text, asciiTable, scanInfo.ranges(), scanInfo.isAscii(), fromIndex);
+      return indexOfCharClass(text, lowTable, scanInfo.ranges(), scanInfo.isAscii(), fromIndex);
     }
 
     private static int indexOfCharClass(
-        String text, boolean[] asciiTable, int[] ranges, boolean isAscii, int fromIndex) {
+        String text, boolean[] lowTable, int[] ranges, boolean isAscii, int fromIndex) {
       int length = text.length();
       int index = fromIndex;
       while (index < length) {
-        int asciiResult = scanAsciiRun(text, asciiTable, index);
-        if (asciiResult >= 0) {
-          return asciiResult;
+        int tableResult = scanTableRun(text, lowTable, index);
+        if (tableResult >= 0) {
+          return tableResult;
         }
-        index = ~asciiResult;
+        index = ~tableResult;
         if (index >= length) {
           return -1;
         }
@@ -683,32 +699,40 @@ sealed interface StringStartAccelerator {
     }
 
     /**
-     * Scans one contiguous ASCII run. A nonnegative result is a matching position; a negative
-     * result is the complement of either the first non-ASCII position or the text length. Keeping
-     * Unicode decoding and range lookup outside this loop allows HotSpot to optimize the common
-     * ASCII path independently.
+     * Scans one contiguous run of code units that {@code lowTable} covers. A nonnegative result is
+     * a matching position; a negative result is the complement of either the first code unit at or
+     * above the table limit or the text length. Keeping decoding and range lookup outside this loop
+     * allows HotSpot to optimize the table path independently.
      */
-    private static int scanAsciiRun(String text, boolean[] asciiTable, int fromIndex) {
+    private static int scanTableRun(String text, boolean[] lowTable, int fromIndex) {
       int length = text.length();
       for (int i = fromIndex; i < length; i++) {
         if (WorkCounterConfig.ENABLED) {
           WorkCounter.record();
         }
         char ch = text.charAt(i);
-        if (ch >= 128) {
+        if (ch >= lowTable.length) {
           return ~i;
         }
-        if (asciiTable[ch]) {
+        if (lowTable[ch]) {
           return i;
         }
       }
       return ~length;
     }
 
-    private static boolean[] buildAsciiTable(CharClassScanInfo scanInfo) {
-      boolean[] table = new boolean[128];
-      for (int i = 0; i < 128; i++) {
-        table[i] = scanInfo.contains(i);
+    /**
+     * Returns the membership table, or {@code null} for one- and two-member small sets, which
+     * {@link #findCandidate} searches without it.
+     */
+    private static boolean[] buildLowTable(CharClassScanInfo scanInfo) {
+      if (scanInfo instanceof CharClassScanInfo.SmallSet smallSet && smallSet.chars().length <= 2) {
+        return null;
+      }
+      boolean[] table = new boolean[LOW_TABLE_LIMIT];
+      int[] ranges = scanInfo.ranges();
+      for (int i = 0; i < ranges.length && ranges[i] < LOW_TABLE_LIMIT; i += 2) {
+        Arrays.fill(table, ranges[i], Math.min(ranges[i + 1], LOW_TABLE_LIMIT - 1) + 1, true);
       }
       return table;
     }
@@ -787,8 +811,21 @@ sealed interface StringStartAccelerator {
       boolean hasLeadingAssertions,
       boolean wideLeadingClass,
       char[] excludedChars,
-      StringStartAccelerator inner)
+      StringStartAccelerator inner,
+      InnerLiteralSet innerLiterals)
       implements StringStartAccelerator {
+
+    /**
+     * Returns the exact literal search for a wide expansion's multi-literal inner plan, or null
+     * when the inner plan has its own accelerator in {@link #inner}. Exactly one of the two is
+     * non-null.
+     */
+    static InnerLiteralSet innerLiterals(MultiAnchorDescriptor.StartPlan.LeadingExpansion le) {
+      return MultiAnchorCompiler.isWideLeadingClass(le.leadingClass())
+              && le.innerPlan() instanceof MultiAnchorDescriptor.StartPlan.MultiLiteral ml
+          ? InnerLiteralSet.create(ml.literals())
+          : null;
+    }
 
     /**
      * Returns the code units a wide leading class excludes, when a forward search for them can
@@ -831,7 +868,7 @@ sealed interface StringStartAccelerator {
           wideLeadingClass
               ? AcceleratorPolicy.WIDE_LEADING_EXPANSION
               : AcceleratorPolicy.LEADING_EXPANSION;
-      return policy.withStrategy(inner.policy().strategy());
+      return policy.withStrategy(inner != null ? inner.policy().strategy() : MatchStrategy.LITERAL);
     }
 
     /**
@@ -846,6 +883,9 @@ sealed interface StringStartAccelerator {
     }
 
     int findInnerCandidate(CharSequence text, int searchPos, boolean unixLines) {
+      if (innerLiterals != null) {
+        return innerLiterals.indexOf(text, searchPos);
+      }
       return StringStartAccelerator.findNextCandidate(inner, text, searchPos, unixLines);
     }
 
@@ -869,45 +909,70 @@ sealed interface StringStartAccelerator {
         count++;
         start = cpStart;
       }
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record(innerMatch - start + 1);
+      }
       return start;
     }
 
     int findCandidate(CharSequence text, int fromIndex, boolean unixLines) {
-      int searchPos = Math.max(0, fromIndex);
+      return findCandidate(text, fromIndex, unixLines, null);
+    }
+
+    int findCandidate(
+        CharSequence text, int fromIndex, boolean unixLines, LeadingExpansionCursor cursor) {
+      int floor = Math.max(0, fromIndex);
       int textLen = text.length();
       // A wide class's walk covers the rest of the line, so a skip shorter than
       // MIN_WIDE_LEADING_SKIP saves less than the literal scan and the walk cost. Such searches
       // start at the search start, as they would with no start plan.
-      if (wideLeadingClass && textLen - searchPos < MultiAnchorCompiler.MIN_WIDE_LEADING_SKIP) {
-        return searchPos;
+      if (wideLeadingClass && textLen - floor < MultiAnchorCompiler.MIN_WIDE_LEADING_SKIP) {
+        return floor;
+      }
+      // Skip the watermark for an explicit mid-surrogate cursor: backward decoding from a full code
+      // point boundary decodes the surrogate pair rather than a lone low surrogate.
+      boolean useCursor = cursor != null && isCodePointBoundary(text, floor, textLen);
+      int searchPos = floor;
+      if (useCursor) {
+        int cached = cursor.cachedCandidate(floor);
+        if (cached != LeadingExpansionCursor.CACHE_MISS) {
+          if (WorkCounterConfig.ENABLED) {
+            WorkCounter.record();
+          }
+          return cached;
+        }
+        searchPos = cursor.nextInnerSearchPos(floor);
       }
       while (searchPos < textLen) {
         int innerMatch = findInnerCandidate(text, searchPos, unixLines);
         if (innerMatch < 0) {
+          if (useCursor) {
+            cursor.recordExhausted(floor);
+          }
           return -1;
         }
-        if (wideLeadingClass
-            && innerMatch - fromIndex < MultiAnchorCompiler.MIN_WIDE_LEADING_SKIP) {
-          return Math.max(0, fromIndex);
+        if (wideLeadingClass && innerMatch - floor < MultiAnchorCompiler.MIN_WIDE_LEADING_SKIP) {
+          return floor;
         }
         // A forward scan can show that the walk would reach the search start. Probe only the
         // first hit: an excluded code point before it will also precede every later hit.
         if (excludedChars != null
-            && searchPos == fromIndex
-            && innerMatch > fromIndex
+            && searchPos == floor
+            && innerMatch > floor
             && text instanceof String string
-            && !containsExcluded(string, fromIndex, innerMatch)) {
-          return fromIndex;
+            && !containsExcluded(string, floor, innerMatch)) {
+          return floor;
         }
         int start = innerMatch;
         int count = 0;
-        while (start > fromIndex) {
+        int latestStart = minRepetition == 0 ? innerMatch : -1;
+        while (start > floor) {
           int cp = Character.codePointBefore(text, start);
           int cpStart = start - Character.charCount(cp);
-          if (cpStart < fromIndex) {
+          if (cpStart < floor) {
             // Preserve an explicit low-surrogate cursor when its high surrogate precedes fromIndex.
-            cp = text.charAt(fromIndex);
-            cpStart = fromIndex;
+            cp = text.charAt(floor);
+            cpStart = floor;
           }
           if (!leadingClass.contains(cp)) {
             break;
@@ -917,13 +982,32 @@ sealed interface StringStartAccelerator {
           }
           count++;
           start = cpStart;
+          if (count == minRepetition) {
+            latestStart = start;
+          }
+        }
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record(innerMatch - start + 1);
         }
         if (count >= minRepetition) {
+          if (useCursor) {
+            cursor.record(floor, start, latestStart, innerMatch);
+          }
           return start;
         }
         searchPos = innerMatch + 1;
       }
+      if (useCursor) {
+        cursor.recordExhausted(floor);
+      }
       return -1;
+    }
+
+    private static boolean isCodePointBoundary(CharSequence text, int index, int textLen) {
+      return index <= 0
+          || index >= textLen
+          || !Character.isLowSurrogate(text.charAt(index))
+          || !Character.isHighSurrogate(text.charAt(index - 1));
     }
   }
 }

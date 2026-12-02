@@ -18,6 +18,12 @@ record EnginePathContract(
 
   private static final List<EnginePathContract> ALL =
       List.of(
+          // Describes the authoritative whole-pattern literal fast paths (LiteralPreparedRunner,
+          // literal replace/split) and LiteralAlternation, which require no user captures. The
+          // same EnginePathOptions.literalFastPaths() switch also gates literal-based
+          // RejectPrefilter variants (Literal, DisjointLiterals, EndAnchoredSuffix) and
+          // InnerLiteralSearch narrowing in the forward DFA, which act as filters and apply to
+          // capturing patterns as well.
           new EnginePathContract(
               EnginePath.LITERAL_FAST_PATHS,
               EnginePathRole.AUTHORITATIVE_PRODUCER,
@@ -82,11 +88,14 @@ record EnginePathContract(
           new EnginePathContract(
               EnginePath.START_REGISTER,
               EnginePathRole.GUARDED_OPTIMIZATION,
-              EnumSet.of(ResultAuthority.NO_MATCH, ResultAuthority.GROUP_ZERO),
               EnumSet.of(
-                  SemanticGuard.NO_USER_CAPTURES,
+                  ResultAuthority.NO_MATCH,
+                  ResultAuthority.GROUP_ZERO,
+                  ResultAuthority.DEFERRED_CAPTURES),
+              EnumSet.of(
                   SemanticGuard.GROUP_ZERO_EQUIVALENT,
-                  SemanticGuard.BOUNDED_STATE)),
+                  SemanticGuard.BOUNDED_STATE,
+                  SemanticGuard.CAPTURE_DEFERABLE)),
           new EnginePathContract(
               EnginePath.BIT_STATE,
               EnginePathRole.GUARDED_OPTIMIZATION,

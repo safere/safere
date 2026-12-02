@@ -11,6 +11,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.code_intelligence.jazzer.api.FuzzedDataProvider;
 import com.code_intelligence.jazzer.junit.FuzzTest;
 import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.ConcurrentModificationException;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -401,6 +403,107 @@ public final class FindSequenceFuzzer {
       assertThat(safe.end(group)).isEqualTo(jdk.end(group));
       assertThat(safe.group(group)).isEqualTo(jdk.group(group));
     }
+  }
+
+  private static final List<String> CRLF_ENDING_BRANCHES =
+      List.of("\\R", "\\n", "\\r\\n", "\\s+", "[\\r\\n]+", "(\\R)");
+  private static final List<String> INTERNAL_BOUNDARY_BRANCHES =
+      List.of("x\\b{g}y", "a\\b{g}b", "\\X\\b{g}\\X", "(x\\b{g}y)", ".\\b{g}\\d");
+  private static final List<String> CRLF_CONTINUATION_PIECES =
+      List.of(
+          "\r\n",
+          "\n",
+          "\r",
+          "a",
+          "b",
+          "x",
+          "y",
+          "1",
+          " ",
+          "\u00e9",
+          "\u4e2d",
+          "\uD83D\uDE00",
+          "e\u0301");
+
+  @Test
+  void internalGraphemeBoundaryContinuesAfterCrLf() {
+    // A nonempty match ending after CRLF leaves the next search at its end, also when the pattern
+    // has a \b{g} between consuming atoms. Empty and later alternatives are found there.
+    for (String crLf : CRLF_ENDING_BRANCHES) {
+      for (String boundary : INTERNAL_BOUNDARY_BRANCHES) {
+        for (String regex :
+            List.of(crLf + "||" + boundary, crLf + "|" + boundary + "|", crLf + "|" + boundary)) {
+          for (String input : List.of("\r\nab", "a\r\nb", "\r\n\r\n", "\r\n\u4e2d", "x\r\n1")) {
+            assertCrLfContinuation(FuzzSupport.compileRequired(regex, 0), input);
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Alternates a branch that can end after CRLF with a branch that has an internal {@code \b{g}}
+   * and, optionally, an empty branch, then compares find, replacement and split with the JDK and
+   * UTF-8 find with String find. This target has its own decoder so saved inputs for {@link
+   * #sequence} keep their meaning.
+   */
+  @FuzzTest(maxDuration = "30s")
+  void internalGraphemeBoundaryContinuation(FuzzedDataProvider data) {
+    String regex =
+        data.pickValue(CRLF_ENDING_BRANCHES)
+            + "|"
+            + data.pickValue(INTERNAL_BOUNDARY_BRANCHES)
+            + data.pickValue(List.of("", "|", "|\\d", "|()"));
+    StringBuilder input = new StringBuilder();
+    int pieces = data.consumeInt(0, 16);
+    for (int i = 0; i < pieces; i++) {
+      input.append(data.pickValue(CRLF_CONTINUATION_PIECES));
+    }
+    FuzzSupport.CompiledPattern pattern = FuzzSupport.compileRequired(regex, 0);
+    assertCrLfContinuation(pattern, input.toString());
+  }
+
+  private static void assertCrLfContinuation(FuzzSupport.CompiledPattern pattern, String input) {
+    FuzzSupport.MatcherPair matcher = pattern.matcher(input);
+    while (matcher.find()) {
+      matcher.start();
+      matcher.end();
+    }
+    pattern.matcher(input).replaceAll("<$0>");
+    pattern.split(input, -1);
+    pattern.splitWithDelimiters(input, -1);
+
+    // UTF-8 find reports the same code point boundaries as String find.
+    org.safere.Pattern safeRe = pattern.safeRePattern();
+    List<String> expected = new ArrayList<>();
+    org.safere.Matcher stringMatcher = safeRe.matcher(input);
+    while (stringMatcher.find()) {
+      if (!splitsSurrogatePair(input, stringMatcher.start())
+          && !splitsSurrogatePair(input, stringMatcher.end())) {
+        expected.add(
+            utf8Offset(input, stringMatcher.start())
+                + ","
+                + utf8Offset(input, stringMatcher.end()));
+      }
+    }
+    List<String> actual = new ArrayList<>();
+    org.safere.Utf8Matcher utf8Matcher =
+        safeRe.matcher(org.safere.Utf8Input.validated(input.getBytes(StandardCharsets.UTF_8)));
+    while (utf8Matcher.find()) {
+      actual.add(utf8Matcher.start() + "," + utf8Matcher.end());
+    }
+    assertThat(actual).as("UTF-8 find for /%s/ on %s", safeRe.pattern(), input).isEqualTo(expected);
+  }
+
+  private static boolean splitsSurrogatePair(String input, int index) {
+    return index > 0
+        && index < input.length()
+        && Character.isHighSurrogate(input.charAt(index - 1))
+        && Character.isLowSurrogate(input.charAt(index));
+  }
+
+  private static int utf8Offset(String input, int index) {
+    return input.substring(0, index).getBytes(StandardCharsets.UTF_8).length;
   }
 
   @FuzzTest(maxDuration = "30s")

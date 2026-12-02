@@ -11,7 +11,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.List;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Tag;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -54,7 +53,15 @@ class LeadingLineExpansionWorkTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {".*error: \\w+", ".*?error: \\w+", "[^;]*error: \\w+", "(.*)error: \\w+"})
+  @ValueSource(
+      strings = {
+        ".*error: \\w+",
+        ".*?error: \\w+",
+        "[^;]*error: \\w+",
+        "(.*)error: \\w+",
+        "(.*error): \\w+",
+        ".*(?:error|fatal|panic):? \\w+"
+      })
   void utf8ExistenceDoesNotTraverseTheLeadingRunInTheDfa(String regex) {
     Pattern pattern = Pattern.compile(regex);
     String suffix = " error: disk";
@@ -78,7 +85,15 @@ class LeadingLineExpansionWorkTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {".*error: \\w+", ".*?error: \\w+", "[^;]*error: \\w+", "(.*)error: \\w+"})
+  @ValueSource(
+      strings = {
+        ".*error: \\w+",
+        ".*?error: \\w+",
+        "[^;]*error: \\w+",
+        "(.*)error: \\w+",
+        "(.*error): \\w+",
+        ".*(?:error|fatal|panic):? \\w+"
+      })
   void stringPredicateDoesNotTraverseTheLeadingRunInTheDfa(String regex) {
     Pattern pattern = Pattern.compile(regex);
     String suffix = " error: disk";
@@ -139,8 +154,9 @@ class LeadingLineExpansionWorkTest {
         .allSatisfy(steps -> assertThat(steps).isLessThan(4L * suffix.length()));
   }
 
-  @Test
-  void matchOnEveryLineKeepsDfaStartStateFastForward() {
+  @ParameterizedTest
+  @ValueSource(strings = {".*error: \\w+", "(.*error): (\\w+)"})
+  void matchOnEveryLineKeepsDfaStartStateFastForward(String regex) {
     // With a hit on every line, the expansion keeps returning the search start. That must not
     // quarantine the matcher's start backoff, which also gates the forward DFA's fast-forward
     // through its start state: without it the DFA steps through every byte of every line.
@@ -148,7 +164,7 @@ class LeadingLineExpansionWorkTest {
         "request handled in 23 ms path=/api/v1/items/12345" + " ".repeat(60) + "error: disk\n";
     int lines = 2_000;
     String text = line.repeat(lines);
-    Pattern pattern = Pattern.compile(".*error: \\w+");
+    Pattern pattern = Pattern.compile(regex);
     long stringSteps =
         WorkCounter.countForwardDfaStepsForTesting(
             () -> assertThat(count(pattern.matcher(text))).isEqualTo(lines));
@@ -158,6 +174,53 @@ class LeadingLineExpansionWorkTest {
                 .isEqualTo(lines));
     assertThat(stringSteps).isLessThan(text.length() / 2);
     assertThat(utf8Steps).isLessThan(text.length() / 2);
+  }
+
+  /**
+   * A line-anchored expansion walks back no further than the search start, so many hits on one long
+   * line don't make later finds rescan the line: a lazy {@code ^.*?ERROR} matches once at the line
+   * start, and each later find walks back only to the previous match end. Hits are further apart
+   * than {@link MultiAnchorCompiler#MIN_WIDE_LEADING_SKIP}, so every find runs the walk.
+   */
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "(?m)^.*ERROR.*$",
+        "(?m)^.*ERROR",
+        "(?m)^.*?ERROR",
+        "(?dm)^.*?ERROR",
+        "(?m)^.+?ERROR"
+      })
+  void manyHitsOnOneLongLineStayLinear(String regex) {
+    Pattern pattern = Pattern.compile(regex);
+    java.util.regex.Pattern jdk = java.util.regex.Pattern.compile(regex);
+    String gap = "x".repeat(MultiAnchorCompiler.MIN_WIDE_LEADING_SKIP + 44);
+    for (int hits : new int[] {100, 1_000}) {
+      String text =
+          gap
+              + "\n"
+              + (gap + "ERROR").repeat(hits)
+              + "\r\n"
+              + gap
+              + "ERROR\u2028"
+              + gap
+              + "ERROR\n";
+      int expected = (int) jdk.matcher(text).results().count();
+      byte[] bytes = text.getBytes(UTF_8);
+      long stringWork =
+          WorkCounter.countWithForwardDfaStepsForTesting(
+              () -> assertThat(count(pattern.matcher(text))).isEqualTo(expected));
+      long utf8Work =
+          WorkCounter.countWithForwardDfaStepsForTesting(() ->
+              assertThat(count(pattern.matcher(Utf8Input.trusted(bytes)))).isEqualTo(expected));
+      assertThat(stringWork).as("%s String hits=%d", regex, hits).isLessThan(10L * text.length());
+      assertThat(utf8Work).as("%s UTF-8 hits=%d", regex, hits).isLessThan(10L * text.length());
+      // The expansion ran and skipped ahead of the DFA.
+      WorkCounter.StartAccelerationWork start =
+          WorkCounter.countStartAccelerationForTesting(() -> count(pattern.matcher(text)));
+      assertThat(start.calls()).as("%s", start).isPositive();
+      assertThat(start.skippedUnits()).as("%s", start).isPositive();
+    }
   }
 
   @ParameterizedTest
@@ -185,7 +248,74 @@ class LeadingLineExpansionWorkTest {
         Arguments.of(".+error", "\r", false),
         Arguments.of(".+error", "\r", true),
         Arguments.of("\\S+error", " ", false),
-        Arguments.of("\\S+error", " ", true));
+        Arguments.of("\\S+error", " ", true),
+        Arguments.of(".+(?:error|fatal)", "\r", false),
+        Arguments.of(".+(?:error|fatal)", "\r", true),
+        Arguments.of("(\\S+error)", " ", false),
+        Arguments.of("(\\S+error)", " ", true));
+  }
+
+  /**
+   * With a literal on every line, a literal-set expansion skips nothing, and its per-literal scans
+   * would cost more than the forward search. After a few such searches the matcher stops calling it
+   * for a while, so the work stays close to the forward search alone.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void literalOnEveryLineStopsTheLiteralSetScans(boolean utf8) {
+    Pattern pattern = Pattern.compile(".*(?:error|fatal|panic):? \\w+");
+    String line =
+        "request handled in 23 ms path=/api/v1/items/12345" + " ".repeat(60) + "error: disk\n";
+    int lines = 2_000;
+    String input = line.repeat(lines);
+    long work =
+        WorkCounter.countWithForwardDfaStepsForTesting(() -> {
+          int matches =
+              utf8
+                  ? count(pattern.matcher(Utf8Input.trusted(input.getBytes(UTF_8))))
+                  : count(pattern.matcher(input));
+          assertThat(matches).isEqualTo(lines);
+        });
+    assertThat(work).isLessThan(3L * input.length() / 2);
+  }
+
+  /**
+   * A literal set searches for each literal separately, but a later literal only searches up to the
+   * best hit so far, so literals that never occur cost about as much as the one that does.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void absentLiteralsInASetDoNotRescanTheInput(boolean utf8) {
+    Pattern pattern = Pattern.compile(".*(?:apple|banana|cherry|damson):? \\w+");
+    String line = "x".repeat(90) + " apple: pie\n";
+    int lines = 2_000;
+    String input = "p".repeat(300) + "\n" + line.repeat(lines);
+    long work =
+        WorkCounter.countWithForwardDfaStepsForTesting(() -> {
+          int matches =
+              utf8
+                  ? count(pattern.matcher(Utf8Input.trusted(input.getBytes(UTF_8))))
+                  : count(pattern.matcher(input));
+          assertThat(matches).isEqualTo(lines);
+        });
+    assertThat(work).isLessThan(10L * input.length());
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {".*(?:apple|banana|cherry)\\b{g}", "(?m)^.*(?:apple|banana|cherry)\\b{g}"})
+  void pausedLiteralSetStillRejectsANonmatchingUtf8Tail(String regex) {
+    Pattern pattern = Pattern.compile(regex);
+    assertThat(pattern.findPlan().startSubsumesReject()).isTrue();
+    String tail = "x".repeat(32_768);
+    String input = "apple\n".repeat(4) + tail;
+    Utf8Matcher matcher = pattern.matcher(Utf8Input.trusted(input.getBytes(UTF_8)));
+    for (int match = 0; match < 4; match++) {
+      assertThat(matcher.find()).isTrue();
+    }
+    long work =
+        WorkCounter.countWithForwardDfaStepsForTesting(() -> assertThat(matcher.find()).isFalse());
+    assertThat(work).isLessThanOrEqualTo(4L * tail.length());
   }
 
   private static int count(Matcher matcher) {

@@ -14,7 +14,17 @@ final class CaseFamilyChecks {
   private CaseFamilyChecks() {}
 
   static void assertCaseFamilyClosureSafeRe(FuzzedDataProvider data) {
-    String family = data.pickValue(List.of("Iiİı", "KkK", "Σσς", "ÅåÅ", "ΩωΩ", "ßẞ", "Θθϑϴ", "ﬅﬆ"));
+    String family =
+        data.pickValue(
+            List.of(
+                "Iiİı",
+                "KkK",
+                "Σσς",
+                "ÅåÅ",
+                "ΩωΩ",
+                "ßẞ" + Character.toString(0x1DF95),
+                "Θθϑϴ",
+                "ﬅﬆ"));
     int[] members = family.codePoints().toArray();
     int source = members[data.consumeInt(0, members.length - 1)];
     int target = members[data.consumeInt(0, members.length - 1)];

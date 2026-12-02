@@ -367,7 +367,7 @@ final class Parser {
     }
     // Do case folding if needed.
     if ((flags & ParseFlags.FOLD_CASE) != 0 && (flags & ParseFlags.UNICODE_CASE) != 0) {
-      if (UnicodeCaseFolding.hasUnicodeCaseVariant(r) || UnicodeCaseFolding.cycleFoldRune(r) != r) {
+      if (UnicodeCaseFolding.hasUnicodeCaseVariant(r)) {
         CharClassBuilder ccb = new CharClassBuilder();
         UnicodeCaseFolding.addUnicodeFoldedRange(ccb, r, r);
         Regexp re = finishCharClassBuilder(ccb);

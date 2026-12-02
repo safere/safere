@@ -33,7 +33,7 @@ class DfaStartAccelerationBackoffTest {
 
   @Test
   void patternUsesACharacterClassAccelerator() {
-    Pattern pattern = Pattern.compile(REGEX);
+    Pattern pattern = ordinaryPattern();
     assertThat(pattern.stringStartAccelerator().policy()).isEqualTo(POLICY);
     assertThat(pattern.utf8StartAccelerator().policy()).isEqualTo(POLICY);
   }
@@ -59,7 +59,7 @@ class DfaStartAccelerationBackoffTest {
   void defeatStaysLinearAcrossReplaceAllSearches() {
     // A character-class accelerator has no literal prefix, so replaceAll searches with the DFA's
     // own start acceleration on every match.
-    Pattern pattern = Pattern.compile(REGEX);
+    Pattern pattern = ordinaryPattern();
     String input = DENSE_UNIT.repeat(DENSE_COUNT);
     String[] result = new String[1];
 
@@ -73,7 +73,7 @@ class DfaStartAccelerationBackoffTest {
 
   @Test
   void defeatStaysLinearAcrossSplitSearches() {
-    Pattern pattern = Pattern.compile(REGEX);
+    Pattern pattern = ordinaryPattern();
     String input = (DENSE_UNIT + ",").repeat(DENSE_COUNT);
     String[][] result = new String[1][];
 
@@ -91,9 +91,9 @@ class DfaStartAccelerationBackoffTest {
     String sparseUnit = "-".repeat(1_000) + DENSE_UNIT;
     int sparseCount = 1_024;
     String sparse = sparseUnit.repeat(sparseCount);
-    Matcher matcher = Pattern.compile(REGEX).matcher(dense + sparse);
+    Matcher matcher = ordinaryPattern().matcher(dense + sparse);
     Utf8Matcher utf8Matcher =
-        Pattern.compile(REGEX).matcher(Utf8Input.validated((dense + sparse).getBytes(UTF_8)));
+        ordinaryPattern().matcher(Utf8Input.validated((dense + sparse).getBytes(UTF_8)));
 
     WorkCounter.StartAccelerationWork denseWork =
         WorkCounter.countStartAccelerationForTesting(() -> {
@@ -148,12 +148,20 @@ class DfaStartAccelerationBackoffTest {
 
   /** Returns a matcher whose next find() is quarantined, so it makes no accelerator call. */
   private static Matcher quarantinedMatcher() {
-    Matcher matcher = Pattern.compile(REGEX).matcher(DENSE_UNIT.repeat(2_000));
+    Matcher matcher = ordinaryPattern().matcher(DENSE_UNIT.repeat(2_000));
     for (int i = 0; i < 100; i++) {
       assertThat(matcher.find()).isTrue();
     }
     assertThat(findCalls(matcher)).as("the carried state quarantines the next find()").isZero();
     return matcher;
+  }
+
+  /**
+   * The pattern without its reverse-inner search, which would answer these finds (on the literal
+   * {@code y}) without calling the start accelerator.
+   */
+  private static Pattern ordinaryPattern() {
+    return Pattern.compileWithReverseInnerMinInput(REGEX, 0, Integer.MAX_VALUE);
   }
 
   private static long findCalls(Matcher matcher) {
@@ -162,7 +170,7 @@ class DfaStartAccelerationBackoffTest {
   }
 
   private static void findAll(String input, boolean utf8, List<Integer> starts) {
-    Pattern pattern = Pattern.compile(REGEX);
+    Pattern pattern = ordinaryPattern();
     if (utf8) {
       Utf8Matcher matcher = pattern.matcher(Utf8Input.validated(input.getBytes(UTF_8)));
       while (matcher.find()) {

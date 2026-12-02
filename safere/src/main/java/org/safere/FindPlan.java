@@ -25,6 +25,9 @@ package org.safere;
  * @param existenceStartsAtInner whether an existence-only search may start at the first inner
  *     candidate of a leading expansion instead of its expanded start (see {@link
  *     #existenceStartsAtInner(MultiAnchorDescriptor.StartPlan)})
+ * @param rejectUnlessStartScans whether a {@code startSubsumesReject} plan still runs the reject
+ *     prefilter on inputs shorter than {@link MultiAnchorCompiler#MIN_WIDE_LEADING_SKIP}, where its
+ *     wide leading expansion returns without scanning (see {@link #rejectMode})
  */
 record FindPlan(
     RejectPrefilter stringReject,
@@ -32,7 +35,8 @@ record FindPlan(
     boolean startPrecedesReject,
     boolean startSubsumesReject,
     boolean wideLeadingExpansion,
-    boolean existenceStartsAtInner) {
+    boolean existenceStartsAtInner,
+    boolean rejectUnlessStartScans) {
 
   /** No reject prefilter applies. */
   static final int REJECT_NONE = 0;
@@ -63,8 +67,7 @@ record FindPlan(
   /**
    * Returns how a search with {@code remaining} input units uses {@code reject}: {@link
    * #REJECT_NONE}, {@link #REJECT_FIRST} or {@link #REJECT_TAIL}. {@code startSearchRuns} says
-   * whether the caller runs the literal start search at all; without it a short input rejects
-   * first, as a long one does.
+   * whether the caller runs the start search at all; without it, the search rejects first.
    */
   int rejectMode(RejectPrefilter reject, int remaining, boolean startSearchRuns) {
     if (reject == null) {
@@ -73,7 +76,10 @@ record FindPlan(
     if (startPrecedesReject && startSearchRuns && remaining < MAX_LITERAL_START_FIRST_LENGTH) {
       return REJECT_TAIL;
     }
-    return startSubsumesReject ? REJECT_NONE : REJECT_FIRST;
+    if (rejectUnlessStartScans && remaining < MultiAnchorCompiler.MIN_WIDE_LEADING_SKIP) {
+      return REJECT_FIRST;
+    }
+    return startSubsumesReject && startSearchRuns ? REJECT_NONE : REJECT_FIRST;
   }
 
   /** Returns whether a {@link #REJECT_TAIL} search rejects the tail after its start candidate. */
@@ -114,13 +120,30 @@ record FindPlan(
       RejectPrefilter utf8Reject,
       boolean startSearchAvailable) {
     MultiAnchorDescriptor.StartPlan startPlan = multiAnchor.startPlan();
+    boolean startSubsumesReject = startSearchAvailable && multiAnchor.startSubsumesFindReject();
     return new FindPlan(
         stringReject,
         utf8Reject,
         startSearchAvailable && stringReject != null && multiAnchor.startPrecedesFindReject(),
-        startSearchAvailable && multiAnchor.startSubsumesFindReject(),
+        startSubsumesReject,
         isWideLeadingExpansion(startPlan),
-        existenceStartsAtInner(startPlan));
+        existenceStartsAtInner(startPlan),
+        startSubsumesReject && rejectsBelowWideLeadingSkip(startPlan));
+  }
+
+  /**
+   * Returns whether a wide leading expansion still runs the reject prefilter below {@link
+   * MultiAnchorCompiler#MIN_WIDE_LEADING_SKIP}, where the expansion returns without scanning for
+   * its inner literals. Holds for line-anchored expansions (chosen over a line-anchor plan, where
+   * an unscanned short miss would run the multiline DFA over the whole input instead of failing in
+   * one reject scan) and for literal-set expansions (which keep their disjoint-literal reject on
+   * short inputs).
+   */
+  static boolean rejectsBelowWideLeadingSkip(MultiAnchorDescriptor.StartPlan startPlan) {
+    return startPlan instanceof MultiAnchorDescriptor.StartPlan.LeadingExpansion le
+        && MultiAnchorCompiler.isWideLeadingClass(le.leadingClass())
+        && (le.lineAnchored()
+            || le.innerPlan() instanceof MultiAnchorDescriptor.StartPlan.MultiLiteral);
   }
 
   static boolean isWideLeadingExpansion(MultiAnchorDescriptor.StartPlan startPlan) {
@@ -133,8 +156,8 @@ record FindPlan(
    * expansion. With a zero minimum and no assertions before the leading class, any match [s, e) has
    * a suffix [q, e) starting at an inner candidate at or after the first one, and that suffix is
    * itself a match with zero leading repetitions. Searching from the full scanner keeps the
-   * assertion context at q. A wide class also needs an exact literal inner plan, the only inner
-   * plan it is measured with.
+   * assertion context at q. A wide class also needs an exact inner search: a case-sensitive
+   * literal, or the literals of an {@link InnerLiteralSet}.
    */
   static boolean existenceStartsAtInner(MultiAnchorDescriptor.StartPlan startPlan) {
     if (!(startPlan instanceof MultiAnchorDescriptor.StartPlan.LeadingExpansion le)
@@ -144,6 +167,7 @@ record FindPlan(
     }
     return !MultiAnchorCompiler.isWideLeadingClass(le.leadingClass())
         || (le.innerPlan() instanceof MultiAnchorDescriptor.StartPlan.Literal lit
-            && !lit.foldCase());
+            && !lit.foldCase())
+        || le.innerPlan() instanceof MultiAnchorDescriptor.StartPlan.MultiLiteral;
   }
 }

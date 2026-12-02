@@ -7,7 +7,7 @@ package org.safere;
 
 import java.util.Map;
 
-/** Unicode general category and script range tables generated from the maintainer JDK. */
+/** Unicode general category and script range tables generated from pinned ICU4J data. */
 final class UnicodeGroups {
   private UnicodeGroups() {}
 

@@ -18,7 +18,7 @@ class UnicodeTablesTest {
 
   @Test
   void generatedTables_haveExpectedMetadata() {
-    assertThat(UnicodeGeneratedTables.GENERATOR_JAVA_VERSION).isNotBlank();
+    assertThat(UnicodeGeneratedTables.GENERATOR_ICU_VERSION).matches("\\d+\\.\\d+(\\.\\d+)?");
     assertThat(UnicodeGeneratedTables.UNICODE_DATA_VERSION).matches("\\d+\\.\\d+\\.\\d+");
   }
 
@@ -159,49 +159,50 @@ class UnicodeTablesTest {
   // --- Case folding ---
 
   @Test
-  void caseFold_hasExpectedSize() {
-    assertThat(UnicodeTables.CASE_FOLD.length).isEqualTo(380);
+  void caseFold_isNonEmpty() {
+    assertThat(UnicodeGeneratedTables.CaseFold.TABLE.length).isGreaterThan(300);
   }
 
   @Test
   void caseFold_firstEntryIsUppercaseAscii() {
     // A-Z folds to a-z by adding 32
-    assertThat(UnicodeTables.CASE_FOLD[0]).isEqualTo(new int[] {65, 90, 32});
+    assertThat(UnicodeGeneratedTables.CaseFold.TABLE[0]).isEqualTo(new int[] {65, 90, 32});
   }
 
   @Test
   void caseFold_entriesHaveThreeElements() {
-    for (int[] entry : UnicodeTables.CASE_FOLD) {
+    for (int[] entry : UnicodeGeneratedTables.CaseFold.TABLE) {
       assertThat(entry.length).as("CaseFold entry should have {lo, hi, delta}").isEqualTo(3);
+      assertThat(entry[0]).isBetween(0, entry[1]);
+      assertThat(entry[1]).isLessThanOrEqualTo(Character.MAX_CODE_POINT);
     }
   }
 
   @Test
   void caseFold_rangesAreOrdered() {
-    for (int i = 1; i < UnicodeTables.CASE_FOLD.length; i++) {
-      assertThat(UnicodeTables.CASE_FOLD[i][0] > UnicodeTables.CASE_FOLD[i - 1][1])
+    int[][] table = UnicodeGeneratedTables.CaseFold.TABLE;
+    for (int i = 1; i < table.length; i++) {
+      assertThat(table[i][0] > table[i - 1][1])
           .withFailMessage(
               "CaseFold ranges should be non-overlapping and ordered: entry "
                   + i
                   + " lo="
-                  + UnicodeTables.CASE_FOLD[i][0]
+                  + table[i][0]
                   + " <= prev hi="
-                  + UnicodeTables.CASE_FOLD[i - 1][1])
+                  + table[i - 1][1])
           .isTrue();
     }
   }
 
-  // --- To-lower ---
-
   @Test
-  void toLower_hasExpectedSize() {
-    assertThat(UnicodeTables.TO_LOWER.length).isEqualTo(212);
-  }
-
-  @Test
-  void toLower_firstEntryIsUppercaseAscii() {
-    // A-Z maps to a-z by adding 32
-    assertThat(UnicodeTables.TO_LOWER[0]).isEqualTo(new int[] {65, 90, 32});
+  void caseFold_extraLinksAreValidPairs() {
+    assertThat(UnicodeGeneratedTables.CaseFold.EXTRA_LINKS).isNotEmpty();
+    for (int[] link : UnicodeGeneratedTables.CaseFold.EXTRA_LINKS) {
+      assertThat(link).hasSize(2);
+      assertThat(link[0]).isBetween(0, Character.MAX_CODE_POINT);
+      assertThat(link[1]).isBetween(0, Character.MAX_CODE_POINT);
+      assertThat(link[0]).isLessThan(link[1]);
+    }
   }
 
   // --- Unicode groups ---
@@ -278,10 +279,39 @@ class UnicodeTablesTest {
 
   @Test
   void sentinelValues() {
-    assertThat(UnicodeTables.EVEN_ODD).isEqualTo(1);
-    assertThat(UnicodeTables.ODD_EVEN).isEqualTo(-1);
-    assertThat(UnicodeTables.EVEN_ODD_SKIP).isEqualTo(1 << 30);
-    assertThat(UnicodeTables.ODD_EVEN_SKIP).isEqualTo((1 << 30) + 1);
+    assertThat(UnicodeGeneratedTables.CaseFold.EVEN_ODD).isEqualTo(1);
+    assertThat(UnicodeGeneratedTables.CaseFold.ODD_EVEN).isEqualTo(-1);
+  }
+
+  @Test
+  void simpleFold_threeMemberOrbitWithUnitDeltas() {
+    // U+01C4 (DZ) -> U+01C5 (Dz) -> U+01C6 (dz) -> U+01C4 exercises unit deltas encoded via
+    // EVEN_ODD / ODD_EVEN sentinels on both even and odd code points.
+    assertThat(Inst.simpleFold(0x01C4)).isEqualTo(0x01C5);
+    assertThat(Inst.simpleFold(0x01C5)).isEqualTo(0x01C6);
+    assertThat(Inst.simpleFold(0x01C6)).isEqualTo(0x01C4);
+  }
+
+  @Test
+  void simpleFold_unicode18Additions() {
+    // Unicode 18.0 adds U+1DF95 to the sharp-s orbit and new symmetric case pairs.
+    assertThat(Inst.simpleFold(0x00DF)).isEqualTo(0x1E9E);
+    assertThat(Inst.simpleFold(0x1E9E)).isEqualTo(0x1DF95);
+    assertThat(Inst.simpleFold(0x1DF95)).isEqualTo(0x00DF);
+    assertThat(Inst.simpleFold(0x0277)).isEqualTo(0xA7DD);
+    assertThat(Inst.simpleFold(0xA7DD)).isEqualTo(0x0277);
+    assertThat(Inst.simpleFold(0x1DF40)).isEqualTo(0x1DF41);
+    assertThat(Inst.simpleFold(0x1DF41)).isEqualTo(0x1DF40);
+  }
+
+  @Test
+  void hasUnicodeCaseVariant_coversSimpleFoldAndExtraLinks() {
+    assertThat(UnicodeCaseFolding.hasUnicodeCaseVariant('I')).isTrue();
+    assertThat(UnicodeCaseFolding.hasUnicodeCaseVariant('i')).isTrue();
+    assertThat(UnicodeCaseFolding.hasUnicodeCaseVariant(0x0130)).isTrue();
+    assertThat(UnicodeCaseFolding.hasUnicodeCaseVariant(0x0131)).isTrue();
+    assertThat(UnicodeCaseFolding.hasUnicodeCaseVariant(0x01C5)).isTrue();
+    assertThat(UnicodeCaseFolding.hasUnicodeCaseVariant('0')).isFalse();
   }
 
   // --- simpleFold (ported from RE2/J UnicodeTest) ---
