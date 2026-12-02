@@ -785,24 +785,14 @@ sealed interface Utf8StartAccelerator {
       int idx =
           provider.indexOfTeddy(
               scanner.bytes(), scanner.offset(), scanner.length(), model, fromIndex);
-      if (idx != VectorScanProvider.UNSUPPORTED) {
+      if (VectorScanProvider.isResolved(idx)) {
         ScanAudit.record(ScanKind.TEDDY, ScanDirection.FORWARD, window, ScanPath.VECTOR);
         return idx;
       }
-      ScanAudit.record(ScanKind.TEDDY, ScanDirection.FORWARD, window, ScanPath.SCALAR);
-      int len = scanner.length();
-      int minLen = model.minLength();
-      byte[] bytes = scanner.bytes();
-      int offset = scanner.offset();
-      for (int i = fromIndex; i <= len - minLen; i++) {
-        for (String lit : model.literals()) {
-          if (i + lit.length() <= len
-              && Ascii.regionMatches(bytes, offset + i, lit, lit.length())) {
-            return i;
-          }
-        }
-      }
-      return -1;
+      ScanAudit.record(ScanKind.TEDDY, ScanDirection.FORWARD, window, ScanPath.DECLINED);
+      return VectorScanProvider.isFallback(idx)
+          ? VectorScanProvider.fallbackPosition(idx)
+          : fromIndex;
     }
   }
 
@@ -1118,12 +1108,14 @@ sealed interface Utf8StartAccelerator {
                 info.minLength(),
                 teddyModel,
                 fromIndex);
-        if (idx != VectorScanProvider.UNSUPPORTED) {
+        if (VectorScanProvider.isResolved(idx)) {
           ScanAudit.record(ScanKind.MULTI_LITERAL, ScanDirection.FORWARD, window, ScanPath.VECTOR);
           return idx;
         }
         ScanAudit.record(ScanKind.MULTI_LITERAL, ScanDirection.FORWARD, window, ScanPath.DECLINED);
-        return fromIndex;
+        return VectorScanProvider.isFallback(idx)
+            ? VectorScanProvider.fallbackPosition(idx)
+            : fromIndex;
       }
       ScanAudit.record(ScanKind.MULTI_LITERAL, ScanDirection.FORWARD, window, ScanPath.SCALAR);
       return findScalar(scanner, fromIndex);
