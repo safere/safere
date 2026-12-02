@@ -391,10 +391,12 @@ public final class Pattern implements Serializable {
     // An extra guard there can perturb C2 compilation of their inlined byte-scanning loops.
     String literalMatch =
         enginePathOptions.literalFastPaths() ? this.matchDescriptor.literalMatch() : null;
+    // Folded literals use the UTF-8 engine, which cannot use the exact-literal byte tables.
     byte[] literalUtf8 =
-        literalMatch == null ? null : literalMatch.getBytes(StandardCharsets.UTF_8);
+        literalMatch == null || this.matchDescriptor.literalFoldCase()
+            ? null
+            : literalMatch.getBytes(StandardCharsets.UTF_8);
     if (literalUtf8 != null
-        && !this.matchDescriptor.literalFoldCase()
         && this.utf8StartAccelerator instanceof Utf8StartAccelerator.Literal startLiteral
         && Arrays.equals(startLiteral.prefixUtf8(), literalUtf8)) {
       // The start accelerator of a literal pattern searches for the same bytes, so share its
@@ -408,9 +410,7 @@ public final class Pattern implements Serializable {
       this.literalMatchFailure = literalUtf8 == null ? null : literalFailure(literalUtf8);
       this.literalMatchShifts = literalUtf8 == null ? null : literalShifts(literalUtf8);
       this.literalMatchRareByteOffset =
-          literalUtf8 == null || this.matchDescriptor.literalFoldCase()
-              ? -1
-              : RarityOracle.rarestUtf8LiteralByteOffset(literalUtf8);
+          literalUtf8 == null ? -1 : RarityOracle.rarestUtf8LiteralByteOffset(literalUtf8);
     }
     this.literalSearchPlan =
         literalMatch == null || this.matchDescriptor.literalFoldCase()
@@ -429,7 +429,10 @@ public final class Pattern implements Serializable {
         wideLeadingExpansion && prog.searchesEveryUtf16Unit()
             ? null
             : StringStartAccelerator.create(
-                this.multiAnchor, prog.hasWordBoundary(), prog.searchesEveryUtf16Unit());
+                this.multiAnchor,
+                prog.hasWordBoundary(),
+                prog.searchesEveryUtf16Unit(),
+                this.matchDescriptor);
     this.enginePathOptions = enginePathOptions;
     this.rejectPrefilter = RejectPrefilter.create(this.multiAnchor, prog.searchesEveryUtf16Unit());
     this.innerLiteralSearch =
@@ -465,8 +468,8 @@ public final class Pattern implements Serializable {
     }
     this.defaultPreparedMatchRunner = createPreparedRunner(false);
     this.regionPreparedMatchRunner = createPreparedRunner(true);
-    // Literal runners answer String find() without the forward DFA, so its program and setup
-    // are built on first use by another operation.
+    // Literal runners answer String find() without the forward DFA. Its program and setup are
+    // built on first use by a path that needs the DFA, including UTF-8 find() for folded literals.
     if (!(defaultPreparedMatchRunner instanceof Matcher.LiteralPreparedRunner
         || defaultPreparedMatchRunner instanceof Matcher.LiteralAlternationPreparedRunner)) {
       forwardDfaSetup();

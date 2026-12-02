@@ -20,15 +20,30 @@ sealed interface StringStartAccelerator {
    * no acceleration strategy applies.
    */
   static StringStartAccelerator create(MultiAnchorDescriptor descriptor, boolean hasWordBoundary) {
-    return create(descriptor, hasWordBoundary, false);
+    return create(descriptor, hasWordBoundary, false, MatchDescriptor.NONE);
   }
 
   static StringStartAccelerator create(
       MultiAnchorDescriptor descriptor, boolean hasWordBoundary, boolean searchesEveryUtf16Unit) {
+    return create(descriptor, hasWordBoundary, searchesEveryUtf16Unit, MatchDescriptor.NONE);
+  }
+
+  static StringStartAccelerator create(
+      MultiAnchorDescriptor descriptor,
+      boolean hasWordBoundary,
+      boolean searchesEveryUtf16Unit,
+      MatchDescriptor matchDescriptor) {
     if (descriptor == null) {
       return null;
     }
-    return create(descriptor.startPlan(), hasWordBoundary, searchesEveryUtf16Unit);
+    MultiAnchorDescriptor.StartPlan plan = descriptor.startPlan();
+    if (matchDescriptor.literalUnicodeFold()
+        && plan instanceof MultiAnchorDescriptor.StartPlan.Literal lit
+        && lit.unicodeFold()
+        && lit.prefix().equals(matchDescriptor.literalMatch())) {
+      return UnicodeCaseInsensitiveLiteral.create(lit.prefix(), matchDescriptor.classHashChain());
+    }
+    return create(plan, hasWordBoundary, searchesEveryUtf16Unit);
   }
 
   static StringStartAccelerator create(
@@ -254,6 +269,10 @@ sealed interface StringStartAccelerator {
       implements StringStartAccelerator {
 
     static UnicodeCaseInsensitiveLiteral create(String prefix) {
+      return create(prefix, ClassHashChain.compileCaseInsensitive(prefix));
+    }
+
+    static UnicodeCaseInsensitiveLiteral create(String prefix, ClassHashChain classHashChain) {
       if (prefix == null || prefix.isEmpty()) {
         return new UnicodeCaseInsensitiveLiteral(prefix, -1, '\0', '\0', null);
       }
@@ -265,9 +284,8 @@ sealed interface StringStartAccelerator {
         anchorLow = Ascii.toLowerCase(anchor);
         anchorHigh = Ascii.toUpperCase(anchor);
       }
-      ClassHashChain chain =
-          prefix.length() >= 4 ? ClassHashChain.compileCaseInsensitive(prefix) : null;
-      return new UnicodeCaseInsensitiveLiteral(prefix, anchorOffset, anchorLow, anchorHigh, chain);
+      return new UnicodeCaseInsensitiveLiteral(
+          prefix, anchorOffset, anchorLow, anchorHigh, classHashChain);
     }
 
     @Override

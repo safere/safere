@@ -1016,7 +1016,9 @@ class PatternInternalTest {
   void caseInsensitiveLiteralsDoNotUseTheCaseSensitiveStartLiteral() {
     Pattern pattern = Pattern.compile("(?i)hello");
     assertThat(pattern.utf8StartAccelerator()).isNotInstanceOf(Utf8StartAccelerator.Literal.class);
-    assertThat(pattern.literalMatchUtf8()).isEqualTo("hello".getBytes(UTF_8));
+    assertThat(pattern.literalMatchUtf8()).isNull();
+    assertThat(pattern.literalMatchFailure()).isNull();
+    assertThat(pattern.literalMatchShifts()).isNull();
     assertThat(pattern.matcher(Utf8Input.trusted("say HeLLo".getBytes(UTF_8))).find()).isTrue();
   }
 

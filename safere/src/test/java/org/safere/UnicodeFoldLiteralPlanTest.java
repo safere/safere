@@ -34,6 +34,10 @@ class UnicodeFoldLiteralPlanTest {
         .isInstanceOf(Matcher.LiteralPreparedRunner.class);
     assertThat(sherlock.stringStartAccelerator())
         .isInstanceOf(StringStartAccelerator.UnicodeCaseInsensitiveLiteral.class);
+    StringStartAccelerator.UnicodeCaseInsensitiveLiteral start =
+        (StringStartAccelerator.UnicodeCaseInsensitiveLiteral) sherlock.stringStartAccelerator();
+    assertThat(start.classHashChain()).isSameAs(sherlock.matchDescriptor().classHashChain());
+    assertThat(sherlock.literalMatchUtf8()).isNull();
     // UTF-8 delegates folded literals to the fallback engine, so reverse DFA stays enabled.
     assertThat(sherlock.canUseReverseDfa()).isTrue();
     // UTF-8 stays gated on utf8Width equality and falls back to CharClass.
