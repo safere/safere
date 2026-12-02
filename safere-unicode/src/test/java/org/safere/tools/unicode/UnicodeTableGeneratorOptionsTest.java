@@ -68,12 +68,36 @@ class UnicodeTableGeneratorOptionsTest {
     assertThat(generated).contains("static final String GENERATOR_ICU_VERSION =");
     assertThat(generated).contains("static final class CaseFold");
     assertThat(generated).contains("static final int[][] EXTRA_LINKS");
-    assertThat(generated).contains("Map.entry(\"Cyrillic_Supplementary\"");
+    assertThat(generated).contains("UnicodeTableDecoder.decodeCaseFoldTable");
+    assertThat(generated).contains("UnicodeTableDecoder.decodeBlockMap");
+    assertThat(generated).contains("Cyrillic_Supplementary");
     for (String name :
         new String[] {"javaUnicodeIdentifierStartExtra", "javaUnicodeIdentifierPartExtra"}) {
-      assertThat(generated.contains("Map.entry(\"" + name + "\""))
-          .as("regenerated internal table %s", name)
-          .isTrue();
+      assertThat(generated).as("regenerated internal table %s", name).contains(name);
+    }
+  }
+
+  @Test
+  void encodedTablesUsePrintableAsciiWithoutEscapesAndCompressStrides() {
+    Map<String, int[][]> graphemeTables = UnicodeTableGenerator.buildGraphemeTables();
+    String encodedLvt = UnicodeTableGenerator.encodeRangeTable(graphemeTables.get("LVT"));
+    // Hangul LVT has 399 ranges of identical (gap=1, len=26) stride; RLE compresses it to a handful
+    // of bytes.
+    assertThat(graphemeTables.get("LVT").length).isEqualTo(399);
+    assertThat(encodedLvt.length()).isLessThan(20);
+    assertPrintableAsciiEncoding(encodedLvt);
+
+    String encodedCaseFold =
+        UnicodeTableGenerator.encodeCaseFoldTable(
+            List.of(UnicodeTableGenerator.buildCaseFoldTable()));
+    assertThat(encodedCaseFold).isNotEmpty();
+    assertPrintableAsciiEncoding(encodedCaseFold);
+  }
+
+  private static void assertPrintableAsciiEncoding(String encoded) {
+    for (int i = 0; i < encoded.length(); i++) {
+      char c = encoded.charAt(i);
+      assertThat(c).as("encoded char at %d", i).isBetween('#', '}').isNotEqualTo('\\');
     }
   }
 
