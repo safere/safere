@@ -46,12 +46,30 @@ sealed interface Utf8StartAccelerator {
     }
     return switch (plan) {
       case MultiAnchorDescriptor.StartPlan.None unusedNone -> null;
-      case MultiAnchorDescriptor.StartPlan.Literal lit ->
-          lit.foldCase()
-              ? (Ascii.isAscii(lit.prefix())
-                  ? CaseInsensitiveLiteral.create(lit.prefix())
-                  : UnicodeCaseInsensitiveLiteral.create(lit.prefix()))
-              : Literal.create(lit.prefix());
+      case MultiAnchorDescriptor.StartPlan.Literal lit -> {
+        if (!lit.foldCase()) {
+          yield Literal.create(lit.prefix());
+        }
+        if (!lit.utf8Compatible()) {
+          String utf8Prefix = MultiAnchorCompiler.utf8UniformFoldPrefix(lit.prefix());
+          if (!utf8Prefix.isEmpty()) {
+            if (RarityOracle.isPoisonousAnchor(utf8Prefix, true)) {
+              yield null;
+            }
+            yield Ascii.isAscii(utf8Prefix)
+                ? CaseInsensitiveLiteral.create(utf8Prefix)
+                : UnicodeCaseInsensitiveLiteral.create(utf8Prefix);
+          }
+          yield !hasWordBoundary
+                  && lit.utf8FallbackClass() != null
+                  && lit.utf8FallbackClass().isSelective()
+              ? new CharClass(lit.utf8FallbackClass())
+              : null;
+        }
+        yield lit.unicodeFold() || !Ascii.isAscii(lit.prefix())
+            ? UnicodeCaseInsensitiveLiteral.create(lit.prefix())
+            : CaseInsensitiveLiteral.create(lit.prefix());
+      }
       case MultiAnchorDescriptor.StartPlan.CharClass cc ->
           hasWordBoundary || !cc.scanInfo().isSelective() ? null : new CharClass(cc.scanInfo());
       case MultiAnchorDescriptor.StartPlan.FixedOffset fo -> FixedOffset.create(fo);

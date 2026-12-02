@@ -1125,6 +1125,9 @@ public final class Matcher implements MatchResult {
   }
 
   private boolean literalRegionMatches(String literal, int offset, int length) {
+    if (parentPattern.literalUnicodeFold()) {
+      return Utf16.regionMatchesUnicodeIgnoreCase(text, offset, literal);
+    }
     if (parentPattern.literalFoldCase() || parentPattern.prefixFoldCase()) {
       return Ascii.regionMatchesIgnoreCase(text, offset, literal, length);
     }
@@ -2970,6 +2973,157 @@ public final class Matcher implements MatchResult {
     return unicodeWordBoundary ? Nfa.isUnicodeWordChar(cp) : Nfa.isWordChar(cp);
   }
 
+  /** Searches for a Unicode simple-folded literal using ClassHashChain with linear KMP fallback. */
+  static int indexOfUnicodeIgnoreCase(
+      CharSequence text, String literal, ClassHashChain classHashChain, int fromIndex) {
+    int pos = Math.max(0, fromIndex);
+    if (literal.isEmpty()) {
+      return Math.min(pos, text.length());
+    }
+    if (classHashChain != null) {
+      long limit = WorkLimit.forRemaining(text.length() - pos);
+      int result = classHashChain.search(text, pos, limit);
+      return result == -2 ? Utf16.indexOfUnicodeIgnoreCase(text, literal, pos) : result;
+    }
+    return Utf16.indexOfUnicodeIgnoreCase(text, literal, pos);
+  }
+
+  /**
+   * Searches for a Unicode simple-folded literal in a {@link String}. When {@code anchorOffset >=
+   * 0}, {@code (anchorLow, anchorHigh)} is an ASCII-only-fold-cycle character at {@code
+   * anchorOffset}, enabling vectorized {@link String#indexOf(int, int)} scanning with {@link
+   * ClassHashChain} filtering and {@link Utf16#regionMatchesUnicodeIgnoreCase} verification.
+   */
+  static int indexOfUnicodeIgnoreCase(
+      String text,
+      String literal,
+      int anchorOffset,
+      char low,
+      char high,
+      ClassHashChain classHashChain,
+      int fromIndex) {
+    int literalLen = literal.length();
+    if (literalLen == 0) {
+      return Math.min(Math.max(0, fromIndex), text.length());
+    }
+    if (anchorOffset < 0) {
+      return indexOfUnicodeIgnoreCase((CharSequence) text, literal, classHashChain, fromIndex);
+    }
+    int length = text.length();
+    int pos = Math.max(0, fromIndex);
+    long verificationWork = 0;
+    long workLimit = -1;
+    boolean hasLow = true;
+    boolean hasHigh = (low != high);
+    int nextLow = -1;
+    int nextHigh = -1;
+
+    while (pos <= length - literalLen) {
+      int scalarLimit = Math.min(length - literalLen + 1, pos + 32);
+      for (; pos < scalarLimit; pos++) {
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record();
+        }
+        char c = text.charAt(pos + anchorOffset);
+        if (hasHigh ? (c | 0x20) == low : c == low) {
+          if (classHashChain != null) {
+            int shift = classHashChain.shiftAt(text, pos);
+            if (shift == 0) {
+              if (Utf16.regionMatchesUnicodeIgnoreCase(text, pos, literal)) {
+                return pos;
+              }
+            } else {
+              pos += shift - 1;
+              continue;
+            }
+          } else if (Utf16.regionMatchesUnicodeIgnoreCase(text, pos, literal)) {
+            return pos;
+          }
+          verificationWork += literalLen;
+          if (workLimit < 0) {
+            workLimit = WorkLimit.forRemaining(length - pos);
+          }
+          if (WorkLimit.isExhausted(verificationWork, workLimit)) {
+            return indexOfUnicodeIgnoreCase((CharSequence) text, literal, classHashChain, pos + 1);
+          }
+        }
+      }
+
+      if (pos > length - literalLen) {
+        return -1;
+      }
+
+      if (workLimit < 0) {
+        workLimit = WorkLimit.forRemaining(length - pos);
+      }
+
+      int searchFrom = pos + anchorOffset;
+      if (nextLow >= 0 && nextLow < searchFrom) {
+        nextLow = -1;
+      }
+      if (nextHigh >= 0 && nextHigh < searchFrom) {
+        nextHigh = -1;
+      }
+      if (hasLow && nextLow < 0) {
+        nextLow = text.indexOf(low, searchFrom);
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record(nextLow < 0 ? length - searchFrom : nextLow - searchFrom + 1);
+        }
+        if (nextLow < 0) {
+          hasLow = false;
+        }
+      }
+
+      if (hasHigh && nextHigh < 0 && nextLow != searchFrom) {
+        nextHigh = text.indexOf(high, searchFrom);
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record(nextHigh < 0 ? length - searchFrom : nextHigh - searchFrom + 1);
+        }
+        if (nextHigh < 0) {
+          hasHigh = false;
+        }
+      }
+
+      int nextAnchor = Ascii.minNonNegative(nextLow, nextHigh);
+      if (nextAnchor < 0) {
+        return -1;
+      }
+      if (nextLow == nextAnchor) {
+        nextLow = -1;
+      }
+      if (nextHigh == nextAnchor) {
+        nextHigh = -1;
+      }
+      int candidatePos = nextAnchor - anchorOffset;
+      if (WorkLimit.candidateInBounds(candidatePos, pos, length, literalLen)) {
+        if (classHashChain != null) {
+          int shift = classHashChain.shiftAt(text, candidatePos);
+          if (shift == 0) {
+            if (Utf16.regionMatchesUnicodeIgnoreCase(text, candidatePos, literal)) {
+              return candidatePos;
+            }
+            pos = candidatePos + 1;
+          } else {
+            pos = candidatePos + shift;
+            continue;
+          }
+        } else {
+          if (Utf16.regionMatchesUnicodeIgnoreCase(text, candidatePos, literal)) {
+            return candidatePos;
+          }
+          pos = candidatePos + 1;
+        }
+        verificationWork += literalLen;
+        if (WorkLimit.isExhausted(verificationWork, workLimit)) {
+          return indexOfUnicodeIgnoreCase((CharSequence) text, literal, classHashChain, pos);
+        }
+      } else {
+        pos = candidatePos + 1;
+      }
+    }
+    return -1;
+  }
+
   /** ASCII case-insensitive indexOf for Java's default CASE_INSENSITIVE semantics. */
   static int indexOfIgnoreCase(String text, String prefix, int fromIndex) {
     int prefixLen = prefix.length();
@@ -4155,7 +4309,18 @@ public final class Matcher implements MatchResult {
       if (hasStartAcceleration && pos < textLen && text != null) {
         // Literal prefixes never contain surrogate code units (MultiAnchorCompiler drops literals
         // with surrogate runes), so a prefix match always starts on a code point boundary.
-        int idx = foldCase ? indexOfIgnoreCase(text, prefix, pos) : text.indexOf(prefix, pos);
+        int idx;
+        if (parentPattern.prefixUnicodeFold()) {
+          StringStartAccelerator accelerator = parentPattern.stringStartAccelerator();
+          idx =
+              accelerator instanceof StringStartAccelerator.UnicodeCaseInsensitiveLiteral ucil
+                  ? ucil.findCandidate(text, pos, false)
+                  : Utf16.indexOfUnicodeIgnoreCase(text, prefix, pos);
+        } else if (foldCase) {
+          idx = indexOfIgnoreCase(text, prefix, pos);
+        } else {
+          idx = text.indexOf(prefix, pos);
+        }
         if (idx < 0) {
           diagnosticBoundary(MatchStrategy.LITERAL);
           break;
@@ -4457,6 +4622,7 @@ public final class Matcher implements MatchResult {
     }
 
     boolean foldCase = parentPattern.literalFoldCase();
+    boolean unicodeFold = parentPattern.literalUnicodeFold();
     StringLiteralSearch.Plan literalSearchPlan =
         foldCase ? null : parentPattern.literalSearchPlan();
     int anchorOffset = 0;
@@ -4471,16 +4637,25 @@ public final class Matcher implements MatchResult {
         anchorHigh = literalRunner.anchorHigh();
         classHashChain = literalRunner.classHashChain();
       } else {
-        int literalLen = literal.length();
-        if (literalLen == 1) {
-          char anchor = literal.charAt(0);
-          anchorLow = Ascii.toLowerCase(anchor);
-          anchorHigh = Ascii.toUpperCase(anchor);
-        } else if (literalLen > 1) {
-          anchorOffset = RarityOracle.rarestAsciiOffset(literal, literalLen, true);
-          char anchor = literal.charAt(anchorOffset);
-          anchorLow = Ascii.toLowerCase(anchor);
-          anchorHigh = Ascii.toUpperCase(anchor);
+        if (unicodeFold) {
+          anchorOffset = RarityOracle.rarestAsciiOnlyFoldOffset(literal, literal.length());
+          if (anchorOffset >= 0) {
+            char anchor = literal.charAt(anchorOffset);
+            anchorLow = Ascii.toLowerCase(anchor);
+            anchorHigh = Ascii.toUpperCase(anchor);
+          }
+        } else {
+          int literalLen = literal.length();
+          if (literalLen == 1) {
+            char anchor = literal.charAt(0);
+            anchorLow = Ascii.toLowerCase(anchor);
+            anchorHigh = Ascii.toUpperCase(anchor);
+          } else if (literalLen > 1) {
+            anchorOffset = RarityOracle.rarestAsciiOffset(literal, literalLen, true);
+            char anchor = literal.charAt(anchorOffset);
+            anchorLow = Ascii.toLowerCase(anchor);
+            anchorHigh = Ascii.toUpperCase(anchor);
+          }
         }
         MatchDescriptor descriptor = parentPattern.matchDescriptor();
         classHashChain = descriptor != null ? descriptor.classHashChain() : null;
@@ -4491,10 +4666,13 @@ public final class Matcher implements MatchResult {
     int appendPosition = 0;
     int searchFrom = 0;
     int matchStart =
-        foldCase
-            ? indexOfIgnoreCase(
+        unicodeFold
+            ? indexOfUnicodeIgnoreCase(
                 text, literal, anchorOffset, anchorLow, anchorHigh, classHashChain, searchFrom)
-            : literalSearchPlan.indexOf(text, searchFrom);
+            : (foldCase
+                ? indexOfIgnoreCase(
+                    text, literal, anchorOffset, anchorLow, anchorHigh, classHashChain, searchFrom)
+                : literalSearchPlan.indexOf(text, searchFrom));
     if (matchStart == -1) {
       if (accumulator != null) {
         accumulator.boundary(MatchStrategy.LITERAL);
@@ -4544,12 +4722,21 @@ public final class Matcher implements MatchResult {
         break;
       }
       matchStart =
-          foldCase
-              ? indexOfIgnoreCase(
+          unicodeFold
+              ? indexOfUnicodeIgnoreCase(
                   text, literal, anchorOffset, anchorLow, anchorHigh, classHashChain, searchFrom)
-              : (shortGap
-                  ? literalSearchPlan.indexOfAfterShortGap(text, searchFrom)
-                  : literalSearchPlan.indexOf(text, searchFrom));
+              : (foldCase
+                  ? indexOfIgnoreCase(
+                      text,
+                      literal,
+                      anchorOffset,
+                      anchorLow,
+                      anchorHigh,
+                      classHashChain,
+                      searchFrom)
+                  : (shortGap
+                      ? literalSearchPlan.indexOfAfterShortGap(text, searchFrom)
+                      : literalSearchPlan.indexOf(text, searchFrom)));
       if (!foldCase && matchStart >= 0) {
         shortGap = matchStart - searchFrom < StringLiteralSearch.DENSE_GAP_THRESHOLD;
       }
@@ -5827,11 +6014,37 @@ public final class Matcher implements MatchResult {
         if (literal.length() > text.length()) {
           return -1L;
         }
-        if (parentPattern.literalFoldCase()) {
+        if (parentPattern.literalUnicodeFold()) {
+          idx = Utf16.regionMatchesUnicodeIgnoreCase(text, 0, literal) ? 0 : -1;
+        } else if (parentPattern.literalFoldCase()) {
           idx = Ascii.regionMatchesIgnoreCase(text, 0, literal, literal.length()) ? 0 : -1;
         } else {
           idx = text.startsWith(literal) ? 0 : -1;
         }
+      } else if (parentPattern.literalUnicodeFold()) {
+        int anchorOffset;
+        char anchorLow = 0;
+        char anchorHigh = 0;
+        ClassHashChain classHashChain;
+        PreparedMatchRunner runner = parentPattern.preparedMatchRunner(false);
+        if (runner instanceof LiteralPreparedRunner literalRunner) {
+          anchorOffset = literalRunner.anchorOffset();
+          anchorLow = literalRunner.anchorLow();
+          anchorHigh = literalRunner.anchorHigh();
+          classHashChain = literalRunner.classHashChain();
+        } else {
+          anchorOffset = RarityOracle.rarestAsciiOnlyFoldOffset(literal, literal.length());
+          if (anchorOffset >= 0) {
+            char anchor = literal.charAt(anchorOffset);
+            anchorLow = Ascii.toLowerCase(anchor);
+            anchorHigh = Ascii.toUpperCase(anchor);
+          }
+          MatchDescriptor descriptor = parentPattern.matchDescriptor();
+          classHashChain = descriptor != null ? descriptor.classHashChain() : null;
+        }
+        idx =
+            indexOfUnicodeIgnoreCase(
+                text, literal, anchorOffset, anchorLow, anchorHigh, classHashChain, fromIndex);
       } else if (parentPattern.literalFoldCase()) {
         int anchorOffset = 0;
         char anchorLow = 0;
@@ -6143,6 +6356,7 @@ public final class Matcher implements MatchResult {
   static final class LiteralPreparedRunner implements PreparedMatchRunner {
     private final String literal;
     private final boolean foldCase;
+    private final boolean unicodeFold;
     private final StringLiteralSearch.Plan literalSearchPlan;
     private final byte[] literalUtf8;
     private final int[] failure;
@@ -6160,6 +6374,7 @@ public final class Matcher implements MatchResult {
     LiteralPreparedRunner(
         String literal,
         boolean foldCase,
+        boolean unicodeFold,
         StringLiteralSearch.Plan literalSearchPlan,
         byte[] literalUtf8,
         int[] failure,
@@ -6170,6 +6385,7 @@ public final class Matcher implements MatchResult {
         ClassHashChain classHashChain) {
       this.literal = literal;
       this.foldCase = foldCase;
+      this.unicodeFold = unicodeFold;
       this.literalSearchPlan = literalSearchPlan;
       this.literalUtf8 = literalUtf8;
       this.failure = failure;
@@ -6183,7 +6399,17 @@ public final class Matcher implements MatchResult {
                   : null);
       int literalLen = literal != null ? literal.length() : 0;
       if (foldCase && literalLen > 0) {
-        if (literalLen == 1) {
+        if (unicodeFold) {
+          this.anchorOffset = RarityOracle.rarestAsciiOnlyFoldOffset(literal, literalLen);
+          if (this.anchorOffset >= 0) {
+            char c = literal.charAt(this.anchorOffset);
+            this.anchorLow = Ascii.toLowerCase(c);
+            this.anchorHigh = Ascii.toUpperCase(c);
+          } else {
+            this.anchorLow = 0;
+            this.anchorHigh = 0;
+          }
+        } else if (literalLen == 1) {
           this.anchorOffset = 0;
           char c = literal.charAt(0);
           this.anchorLow = Ascii.toLowerCase(c);
@@ -6195,7 +6421,7 @@ public final class Matcher implements MatchResult {
           this.anchorHigh = Ascii.toUpperCase(c);
         }
       } else {
-        this.anchorOffset = 0;
+        this.anchorOffset = -1;
         this.anchorLow = 0;
         this.anchorHigh = 0;
       }
@@ -6238,11 +6464,27 @@ public final class Matcher implements MatchResult {
       int idx;
       int matchLength;
       if (matcher.textScanner instanceof StringRegionInputScanner regionScanner) {
+        if (unicodeFold) {
+          idx =
+              indexOfUnicodeIgnoreCase(regionScanner, literal, classHashChain, matcher.searchFrom);
+        } else if (foldCase) {
+          idx =
+              regionScanner.indexOfIgnoreCase(
+                  literal, anchorOffset, anchorLow, anchorHigh, matcher.searchFrom);
+        } else {
+          idx = regionScanner.indexOf(literal, matcher.searchFrom, regionScanner.length());
+        }
+        matchLength = matchLengthChars;
+      } else if (unicodeFold) {
         idx =
-            foldCase
-                ? regionScanner.indexOfIgnoreCase(
-                    literal, anchorOffset, anchorLow, anchorHigh, matcher.searchFrom)
-                : regionScanner.indexOf(literal, matcher.searchFrom, regionScanner.length());
+            indexOfUnicodeIgnoreCase(
+                matcher.text,
+                literal,
+                anchorOffset,
+                anchorLow,
+                anchorHigh,
+                classHashChain,
+                matcher.searchFrom);
         matchLength = matchLengthChars;
       } else if (foldCase) {
         idx =
@@ -6299,16 +6541,28 @@ public final class Matcher implements MatchResult {
       matcher.capturesResolved = true;
       if (matcher.textScanner instanceof StringRegionInputScanner regionScanner) {
         matcher.diagnosticBoundary(MatchStrategy.LITERAL);
+        boolean lengthOk =
+            fullMatch
+                ? regionScanner.length() == matchLengthChars
+                : regionScanner.length() >= matchLengthChars;
         boolean matched =
-            (!fullMatch || regionScanner.length() == matchLengthChars)
-                && regionScanner.startsWith(literal, 0, foldCase);
+            lengthOk
+                && (unicodeFold
+                    ? Utf16.regionMatchesUnicodeIgnoreCase(regionScanner, 0, literal)
+                    : regionScanner.startsWith(literal, 0, foldCase));
         return matched
             ? matcher.applyGroupZeroMatchResult(0, matchLengthChars)
             : matcher.applyFailedMatchResult();
       } else if (matcher.text != null) {
         matcher.diagnosticBoundary(MatchStrategy.LITERAL);
         boolean matched;
-        if (foldCase) {
+        if (unicodeFold) {
+          matched =
+              (fullMatch
+                      ? matcher.text.length() == matchLengthChars
+                      : matcher.text.length() >= matchLengthChars)
+                  && Utf16.regionMatchesUnicodeIgnoreCase(matcher.text, 0, literal);
+        } else if (foldCase) {
           matched =
               (fullMatch
                       ? matcher.text.length() == matchLengthChars

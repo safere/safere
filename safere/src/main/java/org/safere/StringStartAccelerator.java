@@ -47,9 +47,9 @@ sealed interface StringStartAccelerator {
       case MultiAnchorDescriptor.StartPlan.None unusedNone -> null;
       case MultiAnchorDescriptor.StartPlan.Literal lit ->
           lit.foldCase()
-              ? (Ascii.isAscii(lit.prefix())
-                  ? CaseInsensitiveLiteral.create(lit.prefix())
-                  : UnicodeCaseInsensitiveLiteral.create(lit.prefix()))
+              ? (lit.unicodeFold() || !Ascii.isAscii(lit.prefix())
+                  ? UnicodeCaseInsensitiveLiteral.create(lit.prefix())
+                  : CaseInsensitiveLiteral.create(lit.prefix()))
               : Literal.create(lit.prefix());
       case MultiAnchorDescriptor.StartPlan.CharClass cc ->
           hasWordBoundary || !cc.scanInfo().isSelective()
@@ -245,16 +245,29 @@ sealed interface StringStartAccelerator {
     }
   }
 
-  record UnicodeCaseInsensitiveLiteral(String prefix, ClassHashChain classHashChain)
+  record UnicodeCaseInsensitiveLiteral(
+      String prefix,
+      int anchorOffset,
+      char anchorLow,
+      char anchorHigh,
+      ClassHashChain classHashChain)
       implements StringStartAccelerator {
 
     static UnicodeCaseInsensitiveLiteral create(String prefix) {
       if (prefix == null || prefix.isEmpty()) {
-        return new UnicodeCaseInsensitiveLiteral(prefix, null);
+        return new UnicodeCaseInsensitiveLiteral(prefix, -1, '\0', '\0', null);
+      }
+      int anchorOffset = RarityOracle.rarestAsciiOnlyFoldOffset(prefix, prefix.length());
+      char anchorLow = 0;
+      char anchorHigh = 0;
+      if (anchorOffset >= 0) {
+        char anchor = prefix.charAt(anchorOffset);
+        anchorLow = Ascii.toLowerCase(anchor);
+        anchorHigh = Ascii.toUpperCase(anchor);
       }
       ClassHashChain chain =
           prefix.length() >= 4 ? ClassHashChain.compileCaseInsensitive(prefix) : null;
-      return new UnicodeCaseInsensitiveLiteral(prefix, chain);
+      return new UnicodeCaseInsensitiveLiteral(prefix, anchorOffset, anchorLow, anchorHigh, chain);
     }
 
     @Override
@@ -266,13 +279,8 @@ sealed interface StringStartAccelerator {
       if (prefix == null || prefix.isEmpty()) {
         return Math.min(Math.max(0, fromIndex), text.length());
       }
-      int pos = Math.max(0, fromIndex);
-      if (classHashChain != null) {
-        long limit = WorkLimit.forRemaining(text.length() - pos);
-        int result = classHashChain.search(text, pos, limit);
-        return result == -2 ? Utf16.indexOfUnicodeIgnoreCase(text, prefix, pos) : result;
-      }
-      return Utf16.indexOfUnicodeIgnoreCase(text, prefix, pos);
+      return Matcher.indexOfUnicodeIgnoreCase(
+          text, prefix, anchorOffset, anchorLow, anchorHigh, classHashChain, fromIndex);
     }
   }
 

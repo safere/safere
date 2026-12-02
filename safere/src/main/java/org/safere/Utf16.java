@@ -15,10 +15,27 @@ final class Utf16 {
     if (pattern.isEmpty()) {
       return Math.min(Math.max(0, start), input.length());
     }
+    int from = Math.max(0, start);
+    if (pattern.length() == 1) {
+      char p0 = pattern.charAt(0);
+      for (int i = from; i < input.length(); i++) {
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record();
+        }
+        char c = input.charAt(i);
+        if (c == p0 || unicodeEqualsIgnoreCase(c, p0)) {
+          return i;
+        }
+      }
+      return -1;
+    }
     int[] patternCodePoints = pattern.codePoints().toArray();
     int[] failure = unicodeFailure(patternCodePoints);
     int matched = 0;
-    for (int i = Math.max(0, start); i < input.length(); ) {
+    for (int i = from; i < input.length(); ) {
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record();
+      }
       int codePoint = Character.codePointAt(input, i);
       int next = i + Character.charCount(codePoint);
       while (matched > 0 && !unicodeEqualsIgnoreCase(codePoint, patternCodePoints[matched])) {
@@ -41,6 +58,9 @@ final class Utf16 {
     while (patternIndex < pattern.length()) {
       if (inputIndex >= input.length()) {
         return false;
+      }
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record();
       }
       int inputCodePoint = Character.codePointAt(input, inputIndex);
       int patternCodePoint = pattern.codePointAt(patternIndex);
@@ -71,6 +91,9 @@ final class Utf16 {
   private static boolean unicodeEqualsIgnoreCase(int left, int right) {
     if (left == right) {
       return true;
+    }
+    if (left < 128 && right < 128) {
+      return Ascii.toLowerCase(left) == Ascii.toLowerCase(right);
     }
     int folded = Inst.simpleFold(left);
     while (folded != left) {
