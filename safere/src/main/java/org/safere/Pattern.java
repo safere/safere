@@ -388,14 +388,15 @@ public final class Pattern implements Serializable {
     // An extra guard there can perturb C2 compilation of their inlined byte-scanning loops.
     String literalMatch =
         enginePathOptions.literalFastPaths() ? this.matchDescriptor.literalMatch() : null;
+    // Folded literals use the UTF-8 engine, which cannot use the exact-literal byte tables.
     this.literalMatchUtf8 =
-        literalMatch == null ? null : literalMatch.getBytes(StandardCharsets.UTF_8);
+        literalMatch == null || this.matchDescriptor.literalFoldCase()
+            ? null
+            : literalMatch.getBytes(StandardCharsets.UTF_8);
     this.literalMatchFailure = literalMatchUtf8 == null ? null : literalFailure(literalMatchUtf8);
     this.literalMatchShifts = literalMatchUtf8 == null ? null : literalShifts(literalMatchUtf8);
     this.literalMatchRareByteOffset =
-        literalMatchUtf8 == null || this.matchDescriptor.literalFoldCase()
-            ? -1
-            : RarityOracle.rarestUtf8LiteralByteOffset(literalMatchUtf8);
+        literalMatchUtf8 == null ? -1 : RarityOracle.rarestUtf8LiteralByteOffset(literalMatchUtf8);
     this.literalSearchPlan =
         literalMatch == null || this.matchDescriptor.literalFoldCase()
             ? null
@@ -416,7 +417,10 @@ public final class Pattern implements Serializable {
         wideLeadingExpansion && prog.searchesEveryUtf16Unit()
             ? null
             : StringStartAccelerator.create(
-                this.multiAnchor, prog.hasWordBoundary(), prog.searchesEveryUtf16Unit());
+                this.multiAnchor,
+                prog.hasWordBoundary(),
+                prog.searchesEveryUtf16Unit(),
+                this.matchDescriptor);
     this.enginePathOptions = enginePathOptions;
     this.rejectPrefilter = RejectPrefilter.create(this.multiAnchor, prog.searchesEveryUtf16Unit());
     this.innerLiteralSearch =
@@ -452,8 +456,8 @@ public final class Pattern implements Serializable {
     }
     this.defaultPreparedMatchRunner = createPreparedRunner(false);
     this.regionPreparedMatchRunner = createPreparedRunner(true);
-    // Literal runners answer String find() without the forward DFA, so its program and setup
-    // are built on first use by another operation.
+    // Literal runners answer String find() without the forward DFA. Its program and setup are
+    // built on first use by a path that needs the DFA, including UTF-8 find() for folded literals.
     if (!(defaultPreparedMatchRunner instanceof Matcher.LiteralPreparedRunner
         || defaultPreparedMatchRunner instanceof Matcher.LiteralAlternationPreparedRunner)) {
       forwardDfaSetup();
