@@ -9,7 +9,7 @@ package org.safere;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.BitSet;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -37,6 +37,12 @@ final class Compiler extends Walker<Compiler.Frag> {
   private boolean reversed;
   private boolean forDfa;
   private boolean enforceEmptyStop;
+
+  // Used only by empty-stop compilation. Low bits mark the two exit slots, and high bits hold
+  // the clone ID. Reuse the array across splits and clear only the entries touched by each split.
+  private static final int SPLIT_EXIT_BITS = 2;
+  private int[] splitState;
+  private IntArrayList splitWorklist;
 
   private final int maxInst;
   private int nextLoopReg;
@@ -707,51 +713,68 @@ final class Compiler extends Walker<Compiler.Frag> {
     if (isNoMatch(a)) {
       return SplitFrag.NO_MATCH;
     }
-    BitSet exitSlots = new BitSet();
-    int cur = PatchList.head(a.end);
-    while (cur != 0) {
-      exitSlots.set(cur);
-      Inst ip = prog.mutableInst(cur >> 1);
-      cur = (cur & 1) != 0 ? ip.out1 : ip.out;
+    int size = prog.size();
+    if (splitState == null) {
+      splitState = new int[Math.max(16, size)];
+      splitWorklist = new IntArrayList(8);
+    } else if (splitState.length < size) {
+      splitState = Arrays.copyOf(splitState, Math.max(size, 2 * splitState.length));
     }
-
-    int[] cloneOf = new int[prog.size()];
-    IntArrayList worklist = new IntArrayList(8);
-    int begin = cloneIfEpsilon(a.begin, cloneOf, worklist);
+    markSplitExits(a.end, true);
+    int begin = cloneIfEpsilon(a.begin);
     if (failed) {
       return SplitFrag.NO_MATCH;
     }
 
     long emptyEnd = PatchList.EMPTY;
-    while (!worklist.isEmpty()) {
-      int origId = worklist.removeLast();
-      int copyId = cloneOf[origId];
+    for (int i = 0; i < splitWorklist.size(); i++) {
+      int origId = splitWorklist.get(i);
+      int state = splitState[origId];
+      int copyId = state >>> SPLIT_EXIT_BITS;
       Inst orig = prog.mutableInst(origId);
       Inst copy = prog.mutableInst(copyId);
 
-      if (exitSlots.get(origId << 1)) {
-        copy.out = 0;
+      if ((state & 1) != 0) {
         emptyEnd = PatchList.append(prog, emptyEnd, PatchList.mk(copyId << 1));
       } else {
-        copy.out = cloneIfEpsilon(orig.out, cloneOf, worklist);
+        copy.out = cloneIfEpsilon(orig.out);
       }
 
       if (orig.op == InstOp.ALT) {
-        if (exitSlots.get((origId << 1) | 1)) {
-          copy.out1 = 0;
+        if ((state & 2) != 0) {
           emptyEnd = PatchList.append(prog, emptyEnd, PatchList.mk((copyId << 1) | 1));
         } else {
-          copy.out1 = cloneIfEpsilon(orig.out1, cloneOf, worklist);
+          copy.out1 = cloneIfEpsilon(orig.out1);
         }
       }
       if (failed) {
         return SplitFrag.NO_MATCH;
       }
     }
+    for (int i = 0; i < splitWorklist.size(); i++) {
+      splitState[splitWorklist.get(i)] = 0;
+    }
+    markSplitExits(a.end, false);
+    splitWorklist.clear();
     return new SplitFrag(begin, emptyEnd, a.end);
   }
 
-  private int cloneIfEpsilon(int id, int[] cloneOf, IntArrayList worklist) {
+  private void markSplitExits(long exits, boolean mark) {
+    int slot = PatchList.head(exits);
+    while (slot != 0) {
+      int id = slot >>> 1;
+      int field = slot & 1;
+      if (mark) {
+        splitState[id] |= 1 << field;
+      } else {
+        splitState[id] = 0;
+      }
+      Inst inst = prog.mutableInst(id);
+      slot = field == 0 ? inst.out : inst.out1;
+    }
+  }
+
+  private int cloneIfEpsilon(int id) {
     if (id == 0) {
       return 0;
     }
@@ -759,7 +782,7 @@ final class Compiler extends Walker<Compiler.Frag> {
     if (!isEpsilonOp(orig.op)) {
       return id;
     }
-    int existing = cloneOf[id];
+    int existing = splitState[id] >>> SPLIT_EXIT_BITS;
     if (existing != 0) {
       return existing;
     }
@@ -774,8 +797,8 @@ final class Compiler extends Walker<Compiler.Frag> {
     copy.foldCase = orig.foldCase;
     copy.out = 0;
     copy.out1 = 0;
-    cloneOf[id] = copyId;
-    worklist.add(id);
+    splitState[id] |= copyId << SPLIT_EXIT_BITS;
+    splitWorklist.add(id);
     return copyId;
   }
 

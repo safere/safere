@@ -8,9 +8,11 @@ package org.safere;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
@@ -41,6 +43,40 @@ class NullableLoopDfaGroupZeroTest {
   @AfterEach
   void disableDiagnostics() {
     Pattern.setDiagnostics(SafeReMatchDiagnostics.NONE);
+  }
+
+  @Test
+  void siblingNullableLoopsAllocateLinearlyDuringDfaCompilation()
+      throws ReflectiveOperationException {
+    Object bean =
+        Class.forName("java.lang.management.ManagementFactory")
+            .getMethod("getThreadMXBean")
+            .invoke(null);
+    Class<?> type = Class.forName("com.sun.management.ThreadMXBean");
+    Assumptions.assumeTrue(type.isInstance(bean));
+    Assumptions.assumeTrue(
+        (Boolean) type.getMethod("isThreadAllocatedMemorySupported").invoke(bean));
+    type.getMethod("setThreadAllocatedMemoryEnabled", boolean.class).invoke(bean, true);
+    Method allocated = type.getMethod("getThreadAllocatedBytes", long.class);
+    long thread = Thread.currentThread().threadId();
+
+    for (String loop : List.of("(?:(a?)*b)", "(?:(a?){1,3}b)")) {
+      Compiler.Prepared small =
+          Compiler.prepare(Parser.parse(loop.repeat(256), ParseFlags.LIKE_PERL));
+      Compiler.Prepared large =
+          Compiler.prepare(Parser.parse(loop.repeat(1024), ParseFlags.LIKE_PERL));
+      Compiler.compileForDfa(small, false);
+      Compiler.compileForDfa(large, false);
+      long before = (Long) allocated.invoke(bean, thread);
+      Prog smallProg = Compiler.compileForDfa(small, false);
+      long smallBytes = (Long) allocated.invoke(bean, thread) - before;
+      before = (Long) allocated.invoke(bean, thread);
+      Prog largeProg = Compiler.compileForDfa(large, false);
+      long largeBytes = (Long) allocated.invoke(bean, thread) - before;
+      assertThat(smallProg).isNotNull();
+      assertThat(largeProg).isNotNull();
+      assertThat(largeBytes).as("compiler allocation for %s", loop).isLessThan(6 * smallBytes);
+    }
   }
 
   @Test
