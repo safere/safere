@@ -32,7 +32,9 @@ only positions past the previous-match boundary, where any future `\G` assertion
 For programs that need extra state, the key preserves the whole frontier, including thread order,
 progress state, and pending grapheme work. The matcher discards old checkpoints as the cursor
 advances and resumes ordinary search when it passes the scanned range. The fixed program
-bounds the number and size of keys per checkpoint.
+bounds the number and size of keys per checkpoint. For a fixed compiled pattern, peak memo
+space is at most linear in input length, including staged observations and the checkpoint
+index. The memo has no fixed byte ceiling.
 
 Use explicit stacks and worklists for user-controlled nesting. Engine state,
 capture bookkeeping, caches, Unicode context, and fallback work must each have

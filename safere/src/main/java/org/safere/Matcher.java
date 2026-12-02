@@ -891,22 +891,8 @@ public final class Matcher implements MatchResult {
    * the match start and bounded by the match end.
    */
   private int findWithStartRegister(InputScanner scanner, int effectiveStart, Prog prog) {
-    StartRegisterSearch search = preparedStartRegister();
-    if (search == null) {
-      return effectiveStart;
-    }
-    long result = search.find(scanner, effectiveStart, startBackoff);
-    if (result == StartRegisterSearch.SKIPPED) {
-      return effectiveStart;
-    }
-    recordDfaFindScan(scanner, effectiveStart, search.searchEnd(), search.nativeScanUnits());
-    startBackoff = search.startBackoff();
-    diagnosticParticipation(MatchStrategy.DFA, StrategyRole.REJECT_PREFILTER);
-    DiagnosticOperation activeDiagnostics = diagnosticOperation;
-    if (activeDiagnostics != null) {
-      activeDiagnostics.accumulator().incrementForwardDfaSearchCount();
-    }
-    if (result == StartRegisterSearch.FALLBACK) {
+    long result = searchWithStartRegister(scanner, effectiveStart);
+    if (result == StartRegisterSearch.SKIPPED || result == StartRegisterSearch.FALLBACK) {
       return effectiveStart;
     }
     if (result <= StartRegisterSearch.HANDOFF) {
@@ -917,8 +903,27 @@ public final class Matcher implements MatchResult {
       applyFailedMatchResult();
       return REGISTER_NO_MATCH;
     }
-    applyDeferredMatchResult((int) (result >>> 32), (int) result, prog.numCaptures(), true, false);
+    applyDeferredMatchResult(
+        unpackStart(result), unpackEnd(result), prog.numCaptures(), true, false);
     return REGISTER_MATCH;
+  }
+
+  private long searchWithStartRegister(InputScanner scanner, int effectiveStart) {
+    StartRegisterSearch search = preparedStartRegister();
+    if (search == null) {
+      return StartRegisterSearch.SKIPPED;
+    }
+    long result = search.find(scanner, effectiveStart, startBackoff);
+    if (result != StartRegisterSearch.SKIPPED) {
+      recordDfaFindScan(scanner, effectiveStart, search.searchEnd(), search.nativeScanUnits());
+      startBackoff = search.startBackoff();
+      diagnosticParticipation(MatchStrategy.DFA, StrategyRole.REJECT_PREFILTER);
+      DiagnosticOperation activeDiagnostics = diagnosticOperation;
+      if (activeDiagnostics != null) {
+        activeDiagnostics.accumulator().incrementForwardDfaSearchCount();
+      }
+    }
+    return result;
   }
 
   private StartRegisterSearch preparedStartRegister() {
@@ -1885,6 +1890,9 @@ public final class Matcher implements MatchResult {
   private static final int DFA_TAIL_OVERLAPS = 8;
   // Charge scalar DFA overlaps more heavily than native self-loop scans.
   private static final int DFA_SCALAR_OVERLAP_WEIGHT = 32;
+  // The NFA pays for queues and checkpoint lookup on each search, even for a one-unit match.
+  // Charge this separately for accelerated scans, where it can outweigh scanning the whole tail.
+  private static final int DFA_STRING_NATIVE_TAIL_FIXED_COST = 320 * DFA_SCALAR_OVERLAP_WEIGHT;
   private int findScanStart;
   private int findScanEnd;
   private int findBitStateEndBound;
@@ -1931,7 +1939,7 @@ public final class Matcher implements MatchResult {
   private void recordDfaFindScan(InputScanner scanner, int start, int end, int nativeUnits) {
     int span = end - start;
     if (span > FIND_LOOKAHEAD_LIMIT && end + findInputOffset(scanner) >= findScanEnd) {
-      // Single-ASCII intrinsic scans are much cheaper than walking those units in the NFA.
+      // Word-at-a-time byte scans and String intrinsics are much cheaper than scalar NFA steps.
       recordFindScanEnd(scanner, end);
       findNativeScanUnits = nativeUnits;
     }
@@ -1965,12 +1973,13 @@ public final class Matcher implements MatchResult {
     int weight = dfaEligible ? DFA_SCALAR_OVERLAP_WEIGHT : 1;
     int nativeUnits =
         dfaEligible && scanEnd == findScanEnd ? Math.min(tail, findNativeScanUnits) : 0;
-    // The default UTF-8 byte search scans a machine word at a time. String uses the
-    // JVM indexOf intrinsic, which amortizes more bytes per iteration on long runs.
-    int nativeWeight =
-        textScanner instanceof Utf8InputScanner ? DFA_SCALAR_OVERLAP_WEIGHT / Long.BYTES : 1;
+    // UTF-8 scans process a word at a time but can test several escapes per word. String's
+    // single-byte indexOf intrinsic amortizes more input per iteration on long runs.
+    boolean utf8 = textScanner instanceof Utf8InputScanner;
+    int nativeWeight = utf8 ? DFA_SCALAR_OVERLAP_WEIGHT / 4 : 1;
     long cost = (long) weight * (tail - nativeUnits) + (long) nativeWeight * nativeUnits;
-    long excess = cost - weight * lookahead;
+    long fixedCost = !utf8 && nativeUnits > tail / 2 ? DFA_STRING_NATIVE_TAIL_FIXED_COST : 0;
+    long excess = cost - weight * lookahead - fixedCost;
     if (excess <= 0) {
       return;
     }
@@ -4155,6 +4164,24 @@ public final class Matcher implements MatchResult {
         matchOffsets[1] = result[1];
         prepareFindTailMemo(result[1]);
         return 1;
+      }
+
+      if (findTailRetryUsed && !hasStartAcceleration) {
+        // Short matches after memo handoff can recover their bounds in one forward pass.
+        long result = searchWithStartRegister(scanner, pos);
+        if (result >= 0) {
+          matchOffsets[0] = unpackStart(result);
+          matchOffsets[1] = unpackEnd(result);
+          prepareFindTailMemo(matchOffsets[1]);
+          return 1;
+        }
+        if (result == StartRegisterSearch.NO_MATCH) {
+          break;
+        }
+        if (result <= StartRegisterSearch.HANDOFF) {
+          pos = StartRegisterSearch.handoffPosition(result);
+          startPositionPreselected = false;
+        }
       }
 
       diagnosticParticipation(MatchStrategy.DFA, StrategyRole.CANDIDATE_VERIFICATION);
