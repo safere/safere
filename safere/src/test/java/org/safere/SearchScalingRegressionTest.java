@@ -542,7 +542,7 @@ class SearchScalingRegressionTest {
   @Test
   void spacedUnicodeFoldedMatchesDoNotRescanTheTailForTheOtherCase() {
     String gap = "_".repeat(64);
-    for (String literal : new String[] {"sherlock", "SHERLOCK", "hello", "HELLO"}) {
+    for (String literal : new String[] {"sh", "SH", "sherlock", "SHERLOCK", "hello", "HELLO"}) {
       Pattern pattern = Pattern.compile("(?iu)" + literal);
       String unit = gap + literal;
       assertThat(pattern.matcher(unit.repeat(200)).results().count()).isEqualTo(200);
