@@ -249,6 +249,13 @@ class UnicodeFoldLiteralDifferentialTest {
     assertThat(cjkSherlock.matcher("\u4e2dSHERLOCK").find()).isTrue();
     assertThat(cjkSherlock.matcher("\u4e2d\u017fherloc\u212a").find()).isFalse();
 
+    Pattern mixedAscii = Pattern.compile("(?i)\u4e2d" + "k".repeat(12));
+    String denseFalseAnchors = "k".repeat(8192) + "\u4e2d\u212a" + "k".repeat(11);
+    assertThat(mixedAscii.matcher(denseFalseAnchors).find()).isFalse();
+    Matcher afterFalseAnchors = mixedAscii.matcher(denseFalseAnchors + "\u4e2d" + "K".repeat(12));
+    assertThat(afterFalseAnchors.find()).isTrue();
+    assertThat(afterFalseAnchors.start()).isEqualTo(denseFalseAnchors.length());
+
     Pattern asciiSherlock = Pattern.compile("(?i)sherlock");
     assertThat(asciiSherlock.matcher("ck".repeat(20) + "\u017fherloc\u212a").find()).isFalse();
     assertThat(asciiSherlock.matcher("ck".repeat(20) + "SHERLOCK").find()).isTrue();

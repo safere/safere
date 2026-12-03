@@ -3165,9 +3165,8 @@ public final class Matcher implements MatchResult {
     }
     int length = text.length();
     int pos = Math.max(0, fromIndex);
-    if (!Ascii.isAscii(prefix)) {
-      return Ascii.indexOfLinearIgnoreCase(text, prefix, pos);
-    }
+    // The 2-gram table includes Unicode fold variants, so it is a conservative skip filter.
+    // Verify every candidate with ASCII folding and use ASCII KMP when the budget is exhausted.
     long verificationWork = 0;
     long workLimit = -1;
     boolean twoCases = low != high;
