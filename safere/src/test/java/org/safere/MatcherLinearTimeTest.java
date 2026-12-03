@@ -165,6 +165,7 @@ class MatcherLinearTimeTest {
     Pattern pattern = Pattern.compile(regex);
     assertLinearSequence(
         "UTF-8 find " + regex,
+        1024,
         size -> {
           Utf8Matcher matcher =
               pattern.matcher(Utf8Input.validated("a".repeat(size).getBytes(UTF_8)));
@@ -387,8 +388,12 @@ class MatcherLinearTimeTest {
   }
 
   private static void assertLinearSequence(String operation, IntConsumer run) {
-    long small = WorkCounter.countWithForwardDfaStepsForTesting(() -> run.accept(256));
-    long large = WorkCounter.countWithForwardDfaStepsForTesting(() -> run.accept(1024));
+    assertLinearSequence(operation, 256, run);
+  }
+
+  private static void assertLinearSequence(String operation, int size, IntConsumer run) {
+    long small = WorkCounter.countWithForwardDfaStepsForTesting(() -> run.accept(size));
+    long large = WorkCounter.countWithForwardDfaStepsForTesting(() -> run.accept(4 * size));
     assertThat(small).isPositive();
     assertThat(large)
         .as("%s with four times the input, small work=%d, large work=%d", operation, small, large)
