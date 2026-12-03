@@ -469,12 +469,8 @@ public final class Pattern implements Serializable {
     this.defaultPreparedMatchRunner = createPreparedRunner(false);
     this.regionPreparedMatchRunner = createPreparedRunner(true);
     this.forwardDfaSupported = computeForwardDfaSupport();
-    // Literal runners answer String find() without the forward DFA. Its program and setup are
-    // built on first use by a path that needs the DFA, including UTF-8 find() for folded literals.
     // Programs the forward DFA cannot run never need its setup.
-    if (forwardDfaSupported
-        && !(defaultPreparedMatchRunner instanceof Matcher.LiteralPreparedRunner
-            || defaultPreparedMatchRunner instanceof Matcher.LiteralAlternationPreparedRunner)) {
+    if (forwardDfaSupported && defaultFindUsuallyRunsForwardDfa()) {
       forwardDfaSetup();
     }
     RejectPrefilter baseFindReject =
@@ -549,6 +545,47 @@ public final class Pattern implements Serializable {
       return false;
     }
     flatProg = flattened;
+    return true;
+  }
+
+  /**
+   * Returns whether the default runner's String {@code find()} usually runs the forward DFA. When
+   * it does not, the forward DFA program and setup are built on first use by an operation that
+   * needs them.
+   *
+   * <ul>
+   *   <li>Literal, literal-alternation and keyword runners search without it.
+   *   <li>The single-class runner searches without it when the pattern is a single character class.
+   *   <li>The start-anchored OnePass runner runs OnePass on inputs up to {@link
+   *       Matcher#ONEPASS_TEXT_LIMIT_WITH_CAPTURES} when the pattern has capturing groups. Without
+   *       groups, its limit is short enough that the forward DFA is the usual engine.
+   * </ul>
+   *
+   * <p>Operations that build the forward DFA on first use for these patterns include region
+   * searches, {@code matches()} and {@code lookingAt()} on keyword patterns, {@code asPredicate()}
+   * and {@code find(Utf8Input)} on single-class and OnePass patterns, {@code replaceAll()} and
+   * {@code split()} on OnePass patterns, and OnePass searches over longer inputs.
+   *
+   * <p>This runs before the default runner is wrapped for the reverse-inner search, which uses the
+   * forward DFA. That search never applies to these runners: it requires an unaccelerated start
+   * plan and no leading text anchor.
+   */
+  private boolean defaultFindUsuallyRunsForwardDfa() {
+    Matcher.PreparedMatchRunner runner = defaultPreparedMatchRunner;
+    if (runner instanceof Matcher.LiteralPreparedRunner
+        || runner instanceof Matcher.LiteralAlternationPreparedRunner
+        || runner instanceof Matcher.KeywordAlternationPreparedRunner) {
+      return false;
+    }
+    if (runner instanceof Matcher.SingleCharClassPreparedRunner) {
+      return matchDescriptor.singleCharClass() == null;
+    }
+    if (runner instanceof Matcher.OnePassAnchoredPreparedRunner) {
+      // Inspect the field: the accessor would build OnePass.
+      OnePassAnalysis analysis = onePassAnalysis;
+      // canFind() implies a start-anchored program.
+      return analysis == null || !analysis.canFind() || numGroups() == 0;
+    }
     return true;
   }
 
