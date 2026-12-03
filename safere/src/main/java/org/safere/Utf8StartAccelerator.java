@@ -51,20 +51,7 @@ sealed interface Utf8StartAccelerator {
           yield Literal.create(lit.prefix());
         }
         if (!lit.utf8Compatible()) {
-          String utf8Prefix = MultiAnchorCompiler.utf8UniformFoldPrefix(lit.prefix());
-          if (!utf8Prefix.isEmpty()) {
-            if (RarityOracle.isPoisonousAnchor(utf8Prefix, true)) {
-              yield null;
-            }
-            yield Ascii.isAscii(utf8Prefix)
-                ? CaseInsensitiveLiteral.create(utf8Prefix)
-                : UnicodeCaseInsensitiveLiteral.create(utf8Prefix);
-          }
-          yield !hasWordBoundary
-                  && lit.utf8FallbackClass() != null
-                  && lit.utf8FallbackClass().isSelective()
-              ? new CharClass(lit.utf8FallbackClass())
-              : null;
+          yield create(lit.utf8Fallback(), hasWordBoundary, unixLines);
         }
         yield lit.unicodeFold() || !Ascii.isAscii(lit.prefix())
             ? UnicodeCaseInsensitiveLiteral.create(lit.prefix())

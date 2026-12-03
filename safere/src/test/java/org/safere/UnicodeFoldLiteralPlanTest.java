@@ -8,6 +8,7 @@ package org.safere;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.nio.CharBuffer;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.safere.MultiAnchorDescriptor.StartPlan;
@@ -113,6 +114,221 @@ class UnicodeFoldLiteralPlanTest {
     assertThat(pattern.stringStartAccelerator())
         .isInstanceOf(StringStartAccelerator.LeadingExpansion.class);
     assertThat(pattern.utf8StartAccelerator()).isNull();
+  }
+
+  @Test
+  void utf8KeepsFixedOffsetFilterWhenFoldedStringPrefixShrinks() {
+    // [sSſ][kKK]ab: String uses folded prefix "sk", while UTF-8 shrinks "sk" to a single class
+    // and must keep FixedOffset("ab") without a duplicate whole-input "ab" reject scan.
+    Pattern skAb = Pattern.compile("[sS\u017f][kK\u212a]ab");
+    assertThat(skAb.stringStartAccelerator())
+        .isInstanceOf(StringStartAccelerator.UnicodeCaseInsensitiveLiteral.class);
+    assertThat(skAb.utf8StartAccelerator()).isInstanceOf(Utf8StartAccelerator.FixedOffset.class);
+    Utf8StartAccelerator.FixedOffset skAbUtf8 =
+        (Utf8StartAccelerator.FixedOffset) skAb.utf8StartAccelerator();
+    assertThat(skAbUtf8.fixedOffset().literal()).isEqualTo("ab");
+    assertThat(skAbUtf8.fixedOffset().minOffset()).isEqualTo(2);
+    assertThat(skAbUtf8.fixedOffset().maxOffset()).isEqualTo(2);
+    assertThat(skAb.findPlan().utf8Reject()).isNull();
+    assertThat(skAb.findPlan().stringReject()).isInstanceOf(RejectPrefilter.Literal.class);
+
+    // [aA][sSſ][kKK]ab: UTF-8 uniform prefix "a" is poisonous, so UTF-8 keeps FixedOffset("ab").
+    Pattern askAb = Pattern.compile("[aA][sS\u017f][kK\u212a]ab");
+    assertThat(askAb.stringStartAccelerator())
+        .isInstanceOf(StringStartAccelerator.UnicodeCaseInsensitiveLiteral.class);
+    assertThat(askAb.utf8StartAccelerator()).isInstanceOf(Utf8StartAccelerator.FixedOffset.class);
+    assertThat(
+            ((Utf8StartAccelerator.FixedOffset) askAb.utf8StartAccelerator())
+                .fixedOffset()
+                .literal())
+        .isEqualTo("ab");
+    assertThat(askAb.findPlan().utf8Reject()).isNull();
+
+    // [aA][bB][sSſ][kKK][qQ]xy: UTF-8 trimmed prefix "ab" loses selectivity to FixedOffset("xy").
+    Pattern abskqXy = Pattern.compile("[aA][bB][sS\u017f][kK\u212a][qQ]xy");
+    assertThat(abskqXy.stringStartAccelerator())
+        .isInstanceOf(StringStartAccelerator.UnicodeCaseInsensitiveLiteral.class);
+    assertThat(abskqXy.utf8StartAccelerator()).isInstanceOf(Utf8StartAccelerator.FixedOffset.class);
+    assertThat(
+            ((Utf8StartAccelerator.FixedOffset) abskqXy.utf8StartAccelerator())
+                .fixedOffset()
+                .literal())
+        .isEqualTo("xy");
+
+    // [qQ][zZ][sSſ][kKK]ab: UTF-8 trimmed prefix "qz" still beats FixedOffset("ab").
+    Pattern qzskAb = Pattern.compile("[qQ][zZ][sS\u017f][kK\u212a]ab");
+    assertThat(qzskAb.utf8StartAccelerator())
+        .isInstanceOf(Utf8StartAccelerator.CaseInsensitiveLiteral.class);
+    assertThat(
+            ((Utf8StartAccelerator.CaseInsensitiveLiteral) qzskAb.utf8StartAccelerator()).prefix())
+        .isEqualTo("qz");
+
+    // End-anchored suffix is preserved in UTF-8 reject while dropping the covered literal reject.
+    Pattern skAbEnd = Pattern.compile("[sS\u017f][kK\u212a]ab.*cd$");
+    assertThat(skAbEnd.utf8StartAccelerator()).isInstanceOf(Utf8StartAccelerator.FixedOffset.class);
+    assertThat(skAbEnd.findPlan().utf8Reject())
+        .isInstanceOf(RejectPrefilter.EndAnchoredSuffix.class);
+
+    // With startAcceleration disabled, UTF-8 retains its literal reject prefilter.
+    Pattern skAbNoStart =
+        Pattern.compile(
+            "[sS\u017f][kK\u212a]ab",
+            0,
+            EnginePathOptions.builder().startAcceleration(false).build());
+    assertThat(skAbNoStart.findPlan().utf8Reject()).isInstanceOf(RejectPrefilter.Literal.class);
+
+    // Poisonous trimmed UTF-8 prefix without a fixed-offset literal stays unaccelerated on UTF-8.
+    Pattern askWord = Pattern.compile("(?iu)as\\w+");
+    assertThat(askWord.stringStartAccelerator())
+        .isInstanceOf(StringStartAccelerator.UnicodeCaseInsensitiveLiteral.class);
+    assertThat(askWord.utf8StartAccelerator()).isNull();
+
+    // Fixed-offset UTF-8 fallback works with word boundaries and under wide leading expansions.
+    Pattern wbSkAb = Pattern.compile("\\b[sS\u017f][kK\u212a]ab");
+    assertThat(wbSkAb.utf8StartAccelerator()).isInstanceOf(Utf8StartAccelerator.FixedOffset.class);
+    Pattern dotStarSkAb = Pattern.compile(".*[sS\u017f][kK\u212a]ab");
+    assertThat(dotStarSkAb.utf8StartAccelerator())
+        .isInstanceOf(Utf8StartAccelerator.LeadingExpansion.class);
+
+    // Verify exact UTF-8 and String matching on decoy and multibyte hits.
+    String decoy = "sKxy ".repeat(200) + "ab";
+    assertThat(skAb.matcher(decoy).find()).isFalse();
+    assertThat(skAb.matcher(Utf8Input.validated(decoy.getBytes(UTF_8))).find()).isFalse();
+    assertThat(skAb.find(Utf8Input.validated(decoy.getBytes(UTF_8)))).isFalse();
+    for (String hit : List.of("skab", "SKab", "\u017f\u212aab", "s\u212aab", "\u017fKab")) {
+      String full = "sKxy " + hit + " tail";
+      Matcher sm = skAb.matcher(full);
+      assertThat(sm.find()).as("String %s", hit).isTrue();
+      assertThat(sm.group()).isEqualTo(hit);
+      byte[] bytes = full.getBytes(UTF_8);
+      Utf8Matcher um = skAb.matcher(Utf8Input.validated(bytes));
+      assertThat(um.find()).as("UTF-8 %s", hit).isTrue();
+      assertThat(new String(bytes, um.start(), um.end() - um.start(), UTF_8)).isEqualTo(hit);
+    }
+  }
+
+  @Test
+  void multilineLineAnchorDoesNotDropUnicodeFoldPartners() {
+    Pattern pattern = Pattern.compile("(?imu)^sherlock");
+    assertThat(pattern.startPlan()).isInstanceOf(StartPlan.LineAnchor.class);
+    assertThat(((StartPlan.LineAnchor) pattern.startPlan()).innerPlan())
+        .isInstanceOf(StartPlan.CharClass.class);
+
+    Pattern https = Pattern.compile("(?imu)^https://\\S+");
+    assertThat(https.startPlan()).isInstanceOf(StartPlan.LineAnchor.class);
+    assertThat(((StartPlan.LineAnchor) https.startPlan()).innerPlan())
+        .isEqualTo(new StartPlan.Literal("http", true));
+    String denseHttps = "http\u017f ".repeat(10) + "\nhttp\u017f://example.com\n";
+    assertThat(https.matcher(denseHttps).find()).isTrue();
+    assertThat(https.matcher(Utf8Input.validated(denseHttps.getBytes(UTF_8))).find()).isTrue();
+    String input = "intro\n\u017fherloc\u212a\nother\nSHERLOCK";
+    Matcher m = pattern.matcher(input);
+    assertThat(m.find()).isTrue();
+    assertThat(m.start()).isEqualTo(6);
+    assertThat(m.end()).isEqualTo(14);
+    assertThat(m.find()).isTrue();
+    assertThat(m.start()).isEqualTo(21);
+    assertThat(m.end()).isEqualTo(29);
+    assertThat(m.find()).isFalse();
+
+    byte[] utf8Bytes = input.getBytes(UTF_8);
+    Utf8Matcher um = pattern.matcher(Utf8Input.validated(utf8Bytes));
+    assertThat(um.find()).isTrue();
+    assertThat(new String(utf8Bytes, um.start(), um.end() - um.start(), UTF_8))
+        .isEqualTo("\u017fherloc\u212a");
+    assertThat(um.find()).isTrue();
+    assertThat(new String(utf8Bytes, um.start(), um.end() - um.start(), UTF_8))
+        .isEqualTo("SHERLOCK");
+    assertThat(um.find()).isFalse();
+  }
+
+  @Test
+  void longNonAsciiFoldedLiteralUsesCompiledWholeMatchEngineWhileKeepingLazyFind() {
+    String unit = "\u0448\u0435\u0440\u043b\u043e\u043a"; // "шерлок"
+    String upper = "\u0428\u0415\u0420\u041b\u041e\u041a"; // "ШЕРЛОК"
+    Pattern longNonAscii = Pattern.compile("(?iu)" + unit.repeat(32));
+    assertThat(longNonAscii.literalUnicodeFold()).isTrue();
+    assertThat(longNonAscii.onePassAnalyzed()).isFalse();
+    // find() does not eagerly build OnePass.
+    assertThat(longNonAscii.matcher("prefix " + upper.repeat(32)).find()).isTrue();
+    assertThat(longNonAscii.onePassAnalyzed()).isFalse();
+    // Wrong-length matches() rejects in O(1) without building OnePass.
+    assertThat(longNonAscii.matcher(upper.repeat(31)).matches()).isFalse();
+    assertThat(longNonAscii.onePassAnalyzed()).isFalse();
+    // Same-length matches() delegates to the compiled whole-match engine (OnePass).
+    assertThat(longNonAscii.matcher(upper.repeat(32)).matches()).isTrue();
+    assertThat(longNonAscii.onePassAnalyzed()).isTrue();
+    assertThat(longNonAscii.matcher(upper.repeat(31) + "x".repeat(6)).matches()).isFalse();
+
+    // Short literals with <= 3 non-ASCII code points stay direct without building OnePass;
+    // >= 4 non-ASCII code points delegate to OnePass.
+    Pattern threeNonAscii = Pattern.compile("(?iu)\u0448\u0435\u0440");
+    assertThat(threeNonAscii.matcher("\u0428\u0415\u0420").matches()).isTrue();
+    assertThat(threeNonAscii.onePassAnalyzed()).isFalse();
+
+    Pattern fourNonAscii = Pattern.compile("(?iu)\u0448\u0435\u0440\u043b");
+    assertThat(fourNonAscii.matcher("\u0428\u0415\u0420\u041b").matches()).isTrue();
+    assertThat(fourNonAscii.onePassAnalyzed()).isTrue();
+
+    Pattern cafes = Pattern.compile("(?iu)caf\u00e9s");
+    assertThat(cafes.matcher("CAF\u00c9\u017f").matches()).isTrue();
+    assertThat(cafes.onePassAnalyzed()).isFalse();
+
+    // Long non-ASCII literals on UTF-8 must bypass the UTF-16 char-length pre-check.
+    Utf8Input longNonAsciiUtf8 = Utf8Input.validated(upper.repeat(32).getBytes(UTF_8));
+    assertThat(longNonAscii.matcher(longNonAsciiUtf8).matches()).isTrue();
+    assertThat(longNonAscii.matcher(longNonAsciiUtf8).lookingAt()).isTrue();
+    Pattern longDeseret = Pattern.compile("(?iu)" + "\uD801\uDC00\uD801\uDC01".repeat(32));
+    Utf8Input longDeseretUtf8 =
+        Utf8Input.validated("\uD801\uDC28\uD801\uDC29".repeat(32).getBytes(UTF_8));
+    assertThat(longDeseret.matcher(longDeseretUtf8).matches()).isTrue();
+
+    // Long ASCII+s/k literals also stay direct in Utf16 without building OnePass.
+    Pattern longSherlock = Pattern.compile("(?iu)" + "sherlock".repeat(32));
+    assertThat(longSherlock.matcher("\u017fherloc\u212a".repeat(32)).matches()).isTrue();
+    assertThat(longSherlock.onePassAnalyzed()).isFalse();
+  }
+
+  @Test
+  void simpleFoldAsciiBoundaryAndUtf16RegionMatchesInvariantsHold() {
+    // Verify Utf16's ASCII<->non-ASCII simple-fold fast path matches Inst.simpleFold exhaustively.
+    for (int cp = 0; cp < 128; cp++) {
+      int folded = Inst.simpleFold(cp);
+      while (folded != cp) {
+        if (folded >= 128) {
+          boolean expectedSk =
+              ((cp | 0x20) == 's' && folded == 0x017F) || ((cp | 0x20) == 'k' && folded == 0x212A);
+          assertThat(expectedSk)
+              .as("Unexpected non-ASCII simpleFold partner U+%04X for ASCII U+%04X", folded, cp)
+              .isTrue();
+        }
+        folded = Inst.simpleFold(folded);
+      }
+    }
+
+    // Opaque region boundary ending on a high surrogate must not read past the region end,
+    // and starting on a low surrogate must not read before the region start.
+    String surrogateText = "a\uD801\uDC00b";
+    StringRegionInputScanner splitRegion = new StringRegionInputScanner(surrogateText, 0, 2);
+    assertThat(Utf16.regionMatchesUnicodeIgnoreCase(splitRegion, 0, "a\uD801")).isTrue();
+    assertThat(Utf16.regionMatchesUnicodeIgnoreCase(splitRegion, 0, "a\uD801\uDC00")).isFalse();
+    StringRegionInputScanner lowSurrogateStart = new StringRegionInputScanner(surrogateText, 2, 4);
+    assertThat(Utf16.regionMatchesUnicodeIgnoreCase(lowSurrogateStart, 0, "\uDC00b")).isTrue();
+    assertThat(Utf16.regionMatchesUnicodeIgnoreCase(surrogateText, 0, "a\uD801")).isFalse();
+    assertThat(Utf16.regionMatchesUnicodeIgnoreCase(surrogateText, 0, "a\uD801\uDC28")).isTrue();
+    assertThat(Utf16.regionMatchesUnicodeIgnoreCase("a\uD801x", 0, "a\uD801")).isTrue();
+    assertThat(Utf16.regionMatchesUnicodeIgnoreCase("\u017fherloc\u212a", 0, "sherlock")).isTrue();
+    assertThat(Utf16.regionMatchesUnicodeIgnoreCase("sherlock", 0, "\u017fherloc\u212a")).isTrue();
+    assertThat(Utf16.regionMatchesUnicodeIgnoreCase("\u0130tem", 0, "item")).isFalse();
+    // Cross-UTF-16-width simple-fold pair (U+1E9E <-> U+1DF95) must not match.
+    assertThat(Utf16.regionMatchesUnicodeIgnoreCase("\uD837\uDF95", 0, "\u1E9E")).isFalse();
+    assertThat(Utf16.regionMatchesUnicodeIgnoreCase("\u1E9E", 0, "\uD837\uDF95")).isFalse();
+    // Generic CharSequence overload agrees on out-of-bounds empty pattern and valid matches.
+    CharBuffer buf = CharBuffer.wrap("\u017fherloc\u212a");
+    assertThat(Utf16.regionMatchesUnicodeIgnoreCase(buf, 0, "sherlock")).isTrue();
+    assertThat(Utf16.regionMatchesUnicodeIgnoreCase(buf, -1, "")).isFalse();
+    assertThat(Utf16.regionMatchesUnicodeIgnoreCase(buf, 99, "")).isFalse();
+    assertThat(Utf16.regionMatchesUnicodeIgnoreCase(buf, 0, "")).isTrue();
   }
 
   @Test

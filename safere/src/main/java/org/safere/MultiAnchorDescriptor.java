@@ -176,7 +176,7 @@ final class MultiAnchorDescriptor {
         boolean foldCase,
         boolean unicodeFold,
         boolean utf8Compatible,
-        CharClassScanInfo utf8FallbackClass)
+        StartPlan utf8Fallback)
         implements StartPlan {
       /** Convenience constructor for ASCII-only or uniform-UTF-8-width folded literals. */
       Literal(String prefix, boolean foldCase) {
@@ -185,6 +185,9 @@ final class MultiAnchorDescriptor {
 
       public Literal {
         Objects.requireNonNull(prefix, "prefix");
+        if (utf8Fallback instanceof Literal lit && !lit.utf8Compatible()) {
+          throw new IllegalArgumentException("utf8Fallback literal must be UTF-8 compatible");
+        }
       }
     }
 

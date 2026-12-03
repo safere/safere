@@ -238,6 +238,20 @@ class UnicodeFoldLiteralDifferentialTest {
     assertThat(wrapped.matcher("X\u0130:").matches()).isTrue();
     assertThat(wrapped.matcher("xi\u0307:").matches()).isFalse();
     assertThat(wrapped.matcher("xi\u0307:").find()).isFalse();
+
+    // ASCII-only (?i) with non-ASCII chars or work-budget exhaustion must never fold s/k to ſ/K.
+    Pattern dottedIS = Pattern.compile("(?i)\u0130s");
+    assertThat(dottedIS.matcher("\u0130S").find()).isTrue();
+    assertThat(dottedIS.matcher("\u0130\u017f").find()).isFalse();
+    assertThat(dottedIS.matcher("\u0130\u017f").matches()).isFalse();
+
+    Pattern cjkSherlock = Pattern.compile("(?i)\u4e2dsherlock");
+    assertThat(cjkSherlock.matcher("\u4e2dSHERLOCK").find()).isTrue();
+    assertThat(cjkSherlock.matcher("\u4e2d\u017fherloc\u212a").find()).isFalse();
+
+    Pattern asciiSherlock = Pattern.compile("(?i)sherlock");
+    assertThat(asciiSherlock.matcher("ck".repeat(20) + "\u017fherloc\u212a").find()).isFalse();
+    assertThat(asciiSherlock.matcher("ck".repeat(20) + "SHERLOCK").find()).isTrue();
   }
 
   @Test
@@ -251,6 +265,79 @@ class UnicodeFoldLiteralDifferentialTest {
     assertThat(mixedK.matcher("te\u017ftk").matches()).isTrue();
     assertThat(mixedK.matcher("te\u017ftK").matches()).isTrue();
     assertThat(mixedK.matcher("te\u017ft\u212a").matches()).isFalse();
+  }
+
+  @Test
+  void longFoldedLiteralsAndMultilineAnchorsMatchAcrossVariants() {
+    // 32 copies of "sherlock" (256 UTF-16 units) against 32 copies of "ſherlocK".
+    Pattern longSherlock = Pattern.compile("(?iu)" + "sherlock".repeat(32));
+    String foldedSherlock = "\u017fherloc\u212a".repeat(32);
+    assertThat(longSherlock.matcher(foldedSherlock).matches()).isTrue();
+    assertThat(longSherlock.matcher(foldedSherlock + "x").matches()).isFalse();
+    assertThat(longSherlock.matcher(foldedSherlock + "x").lookingAt()).isTrue();
+    assertThat(longSherlock.matcher(foldedSherlock.substring(0, 255) + "x").matches()).isFalse();
+    assertThat(longSherlock.matcher("x" + foldedSherlock + "y").region(1, 257).matches()).isTrue();
+
+    // 64 copies (512 UTF-16 units, past the OnePass limit).
+    Pattern veryLongSherlock = Pattern.compile("(?iu)" + "sherlock".repeat(64));
+    assertThat(veryLongSherlock.matcher("\u017fherloc\u212a".repeat(64)).matches()).isTrue();
+
+    // Long non-ASCII folded literals (Cyrillic, Latin-1, and supplementary Deseret).
+    String cyrLower = "\u0448\u0435\u0440\u043b\u043e\u043a";
+    String cyrUpper = "\u0428\u0415\u0420\u041b\u041e\u041a";
+    Pattern longCyrillic = Pattern.compile("(?iu)" + cyrLower.repeat(32));
+    assertThat(longCyrillic.matcher(cyrUpper.repeat(32)).matches()).isTrue();
+    assertThat(longCyrillic.matcher(cyrUpper.repeat(32) + "!").lookingAt()).isTrue();
+    assertThat(longCyrillic.matcher(cyrUpper.repeat(32) + "x".repeat(300)).lookingAt()).isTrue();
+    assertThat(longCyrillic.matcher(cyrUpper.repeat(31) + cyrLower + "!").matches()).isFalse();
+    assertThat(longCyrillic.matcher("x" + cyrUpper.repeat(32) + "y").region(1, 193).matches())
+        .isTrue();
+
+    // Past the 256-char OnePass limit (64 * 6 = 384 chars -> DFA) and start-anchored find().
+    Pattern veryLongCyrillic = Pattern.compile("(?iu)" + cyrLower.repeat(64));
+    assertThat(veryLongCyrillic.matcher(cyrUpper.repeat(64)).matches()).isTrue();
+    assertThat(veryLongCyrillic.matcher(cyrUpper.repeat(63) + "xxxxxx").matches()).isFalse();
+
+    Pattern anchoredLongCyrillic = Pattern.compile("(?iu)^" + cyrLower.repeat(32));
+    Matcher alc = anchoredLongCyrillic.matcher(cyrUpper.repeat(32) + " tail");
+    assertThat(alc.find()).isTrue();
+    assertThat(alc.start()).isEqualTo(0);
+    assertThat(alc.end()).isEqualTo(192);
+    assertThat(alc.find()).isFalse();
+    assertThat(anchoredLongCyrillic.matcher("x" + cyrUpper.repeat(32)).find()).isFalse();
+
+    Pattern longDeseret = Pattern.compile("(?iu)" + "\uD801\uDC00\uD801\uDC01".repeat(32));
+    assertThat(longDeseret.matcher("\uD801\uDC28\uD801\uDC29".repeat(32)).matches()).isTrue();
+    assertThat(
+            longDeseret
+                .matcher("\uD801\uDC28\uD801\uDC29".repeat(31) + "\uD801\uDC28\uD801x")
+                .matches())
+        .isFalse();
+
+    // Multiline line-anchored (?imu)^ patterns must match Unicode fold partners after newlines,
+    // including after dense non-line-start hits that trigger LineAnchor's line-stepping fallback.
+    Pattern multilineSherlock = Pattern.compile("(?imu)^sherlock");
+    Matcher ms = multilineSherlock.matcher("abc\n\u017fherloc\u212a\r\nSHERLOCK");
+    assertThat(ms.find()).isTrue();
+    assertThat(ms.start()).isEqualTo(4);
+    assertThat(ms.end()).isEqualTo(12);
+    assertThat(ms.find()).isTrue();
+    assertThat(ms.start()).isEqualTo(14);
+    assertThat(ms.end()).isEqualTo(22);
+    assertThat(ms.find()).isFalse();
+
+    Pattern multilineHttps = Pattern.compile("(?imu)^https://\\S+");
+    Matcher mh = multilineHttps.matcher("http\u017f ".repeat(10) + "\nhttp\u017f://example.com\ny");
+    assertThat(mh.find()).isTrue();
+    assertThat(mh.group()).isEqualTo("http\u017f://example.com");
+
+    // Fixed-offset exact suffix after folded s/k prefix.
+    Pattern skAb = Pattern.compile("[sS\u017f][kK\u212a]ab");
+    assertThat(skAb.matcher("sKxy ".repeat(100) + "ab").find()).isFalse();
+    Matcher skHit = skAb.matcher("sKxy \u017f\u212aab end");
+    assertThat(skHit.find()).isTrue();
+    assertThat(skHit.start()).isEqualTo(5);
+    assertThat(skHit.end()).isEqualTo(9);
   }
 
   private static int[] firstMatchAtOrAfter(List<int[]> matches, int from) {

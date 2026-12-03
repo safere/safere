@@ -137,6 +137,42 @@ sealed interface RejectPrefilter
     return filter;
   }
 
+  /**
+   * Drops any {@link Literal} whose required substring is contained in {@code coveredLiteral}, so
+   * UTF-8 {@code find()} does not scan the whole input twice when a {@link
+   * Utf8StartAccelerator.FixedOffset} accelerator already searches for {@code coveredLiteral}.
+   */
+  static RejectPrefilter withoutLiteral(RejectPrefilter filter, String coveredLiteral) {
+    if (filter instanceof Literal lit && coveredLiteral.contains(lit.literal())) {
+      return null;
+    }
+    if (filter instanceof Composite(RejectPrefilter[] filters)) {
+      List<RejectPrefilter> kept = null;
+      for (int i = 0; i < filters.length; i++) {
+        if (filters[i] instanceof Literal lit && coveredLiteral.contains(lit.literal())) {
+          if (kept == null) {
+            kept = new ArrayList<>(filters.length - 1);
+            for (int j = 0; j < i; j++) {
+              kept.add(filters[j]);
+            }
+          }
+        } else if (kept != null) {
+          kept.add(filters[i]);
+        }
+      }
+      if (kept == null) {
+        return filter;
+      }
+      if (kept.isEmpty()) {
+        return null;
+      }
+      return kept.size() == 1
+          ? kept.getFirst()
+          : new Composite(kept.toArray(RejectPrefilter[]::new));
+    }
+    return filter;
+  }
+
   static RejectPrefilter create(MultiAnchorDescriptor descriptor) {
     return create(descriptor, false);
   }

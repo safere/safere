@@ -64,7 +64,84 @@ final class Utf16 {
     return -1;
   }
 
+  static boolean regionMatchesUnicodeIgnoreCase(String input, int offset, String pattern) {
+    return regionMatchesUnicodeIgnoreCase(input, offset, input.length(), pattern);
+  }
+
+  static boolean regionMatchesUnicodeIgnoreCase(String input, int offset, int end, String pattern) {
+    int patternLength = pattern.length();
+    if (offset < 0 || offset > end - patternLength) {
+      return false;
+    }
+    int i = 0;
+    while (i < patternLength) {
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record();
+      }
+      char inputChar = input.charAt(offset + i);
+      char patternChar = pattern.charAt(i);
+      if (!Character.isHighSurrogate(patternChar)) {
+        if (inputChar == patternChar) {
+          i++;
+          continue;
+        }
+        if (patternChar < 128) {
+          if (inputChar < 128) {
+            if (Ascii.toLowerCase(inputChar) != Ascii.toLowerCase(patternChar)) {
+              return false;
+            }
+          } else if (!isAsciiNonAsciiSimpleFold(patternChar, inputChar)) {
+            return false;
+          }
+          i++;
+          continue;
+        }
+        if (inputChar < 128) {
+          if (!isAsciiNonAsciiSimpleFold(inputChar, patternChar)) {
+            return false;
+          }
+          i++;
+          continue;
+        }
+        if (Character.isHighSurrogate(inputChar)
+            && offset + i + 1 < end
+            && Character.isLowSurrogate(input.charAt(offset + i + 1))) {
+          return false;
+        }
+        if (!unicodeEqualsIgnoreCase(inputChar, patternChar)) {
+          return false;
+        }
+        i++;
+        continue;
+      }
+      int inputCodePoint = codePointAt(input, offset + i, end);
+      int patternCodePoint = pattern.codePointAt(i);
+      if (!unicodeEqualsIgnoreCase(inputCodePoint, patternCodePoint)) {
+        return false;
+      }
+      int inputWidth = Character.charCount(inputCodePoint);
+      if (inputWidth != Character.charCount(patternCodePoint)) {
+        return false;
+      }
+      i += inputWidth;
+    }
+    return true;
+  }
+
   static boolean regionMatchesUnicodeIgnoreCase(CharSequence input, int offset, String pattern) {
+    if (input instanceof String s) {
+      return regionMatchesUnicodeIgnoreCase(s, offset, s.length(), pattern);
+    }
+    if (input instanceof StringRegionInputScanner region) {
+      if (offset < 0 || offset > region.length() - pattern.length()) {
+        return false;
+      }
+      return regionMatchesUnicodeIgnoreCase(
+          region.text(), region.offset() + offset, region.offset() + region.length(), pattern);
+    }
+    if (offset < 0 || offset > input.length() - pattern.length()) {
+      return false;
+    }
     int inputIndex = offset;
     int patternIndex = 0;
     while (patternIndex < pattern.length()) {
@@ -79,10 +156,26 @@ final class Utf16 {
       if (!unicodeEqualsIgnoreCase(inputCodePoint, patternCodePoint)) {
         return false;
       }
-      inputIndex += Character.charCount(inputCodePoint);
-      patternIndex += Character.charCount(patternCodePoint);
+      int inputWidth = Character.charCount(inputCodePoint);
+      int patternWidth = Character.charCount(patternCodePoint);
+      if (inputWidth != patternWidth) {
+        return false;
+      }
+      inputIndex += inputWidth;
+      patternIndex += patternWidth;
     }
     return inputIndex == offset + pattern.length();
+  }
+
+  private static int codePointAt(String s, int index, int limit) {
+    char c1 = s.charAt(index);
+    if (Character.isHighSurrogate(c1) && index + 1 < limit) {
+      char c2 = s.charAt(index + 1);
+      if (Character.isLowSurrogate(c2)) {
+        return Character.toCodePoint(c1, c2);
+      }
+    }
+    return c1;
   }
 
   private static int[] unicodeFailure(int[] pattern) {
@@ -104,8 +197,14 @@ final class Utf16 {
     if (left == right) {
       return true;
     }
-    if (left < 128 && right < 128) {
-      return Ascii.toLowerCase(left) == Ascii.toLowerCase(right);
+    if (left < 128) {
+      if (right < 128) {
+        return Ascii.toLowerCase(left) == Ascii.toLowerCase(right);
+      }
+      return isAsciiNonAsciiSimpleFold(left, right);
+    }
+    if (right < 128) {
+      return isAsciiNonAsciiSimpleFold(right, left);
     }
     int folded = Inst.simpleFold(left);
     while (folded != left) {
@@ -115,5 +214,15 @@ final class Utf16 {
       folded = Inst.simpleFold(folded);
     }
     return false;
+  }
+
+  /**
+   * Returns whether an ASCII code point and a non-ASCII code point share an {@link
+   * Inst#simpleFold(int)} cycle: {@code s}/{@code S}/{@code U+017F} and {@code k}/{@code K}/{@code
+   * U+212A}.
+   */
+  private static boolean isAsciiNonAsciiSimpleFold(int ascii, int nonAscii) {
+    return (nonAscii == '\u017f' && (ascii | 0x20) == 's')
+        || (nonAscii == '\u212a' && (ascii | 0x20) == 'k');
   }
 }

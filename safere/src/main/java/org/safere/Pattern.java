@@ -484,16 +484,20 @@ public final class Pattern implements Serializable {
             && supportsForwardDfa(forwardProgram);
     RejectPrefilter baseFindReject =
         this.innerLiteralSearch == null || !this.forwardDfaSupported ? this.rejectPrefilter : null;
-    RejectPrefilter utf8FindReject =
-        baseFindReject != null
-                && enginePathOptions.startAcceleration()
-                && this.utf8StartAccelerator != null
-                && !prog.anchorStart()
-                // A wide expansion leaves short inputs to the forward search without scanning,
-                // so it doesn't cover disjoint literals there.
-                && !FindPlan.isWideLeadingExpansion(this.multiAnchor.startPlan())
-            ? RejectPrefilter.withoutDisjointLiterals(baseFindReject)
-            : baseFindReject;
+    RejectPrefilter utf8FindReject = baseFindReject;
+    if (utf8FindReject != null
+        && enginePathOptions.startAcceleration()
+        && this.utf8StartAccelerator != null
+        && !prog.anchorStart()
+        // A wide expansion leaves short inputs to the forward search without scanning,
+        // so it doesn't cover disjoint literals there.
+        && !FindPlan.isWideLeadingExpansion(this.multiAnchor.startPlan())) {
+      utf8FindReject = RejectPrefilter.withoutDisjointLiterals(utf8FindReject);
+      if (utf8FindReject != null
+          && this.utf8StartAccelerator instanceof Utf8StartAccelerator.FixedOffset fo) {
+        utf8FindReject = RejectPrefilter.withoutLiteral(utf8FindReject, fo.fixedOffset().literal());
+      }
+    }
     this.findPlan =
         FindPlan.create(
             this.multiAnchor,
