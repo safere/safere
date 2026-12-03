@@ -1908,8 +1908,11 @@ public final class Matcher implements MatchResult {
   private long findTailDebt;
 
   private void clearFindTail() {
-    findTailRetryUsed = false;
-    discardFindTailMemo();
+    // A nonzero end marks outstanding debt or an active memo.
+    if (findTailEnd != 0 || findTailRetryUsed) {
+      findTailRetryUsed = false;
+      discardFindTailMemo();
+    }
   }
 
   private void discardFindTailMemo() {
@@ -1948,10 +1951,16 @@ public final class Matcher implements MatchResult {
     }
   }
 
+  @MaxBytecodeSize(
+      value = 35,
+      reason = "The no-overlap guard runs after each resolved match and should inline.")
   private void prepareFindTailMemo(int end) {
-    if (findScanEnd - end <= FIND_LOOKAHEAD_LIMIT && findBitStateWork == 0) {
-      return;
+    if (findScanEnd - end > FIND_LOOKAHEAD_LIMIT || findBitStateWork != 0) {
+      prepareFindTailMemoSlow(end);
     }
+  }
+
+  private void prepareFindTailMemoSlow(int end) {
     Prog prog = parentPattern.prog();
     if (prog.anchorStart()) {
       return;
@@ -5622,6 +5631,9 @@ public final class Matcher implements MatchResult {
     }
   }
 
+  @MaxBytecodeSize(
+      value = 325,
+      reason = "Inlining into Pattern.split lets a rejected input avoid allocating match state.")
   int findSplitPositions(int limit, SplitBuffer buffer) {
     if (parentPattern.prog().hasPreviousMatchEnd()) {
       // Splitting must retain the previous match boundary between delimiter searches.
@@ -5649,6 +5661,10 @@ public final class Matcher implements MatchResult {
     if (firstEndAnchoredStart == -1) {
       return 0;
     }
+    return collectSplitPositions(limit, buffer, firstEndAnchoredStart);
+  }
+
+  private int collectSplitPositions(int limit, SplitBuffer buffer, int firstEndAnchoredStart) {
     int last = 0;
     int searchFrom = 0;
     int textLen = text.length();
