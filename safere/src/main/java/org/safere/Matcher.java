@@ -2626,6 +2626,15 @@ public final class Matcher implements MatchResult {
 
   private boolean selectFindWithExactEngine(
       InputScanner scanner, int effectiveStart, boolean independentInput, int matchEndHint) {
+    if (independentInput) {
+      long literalMatch = parentPattern.findLiteralAlternationAfterDfa(scanner, effectiveStart);
+      if (literalMatch != LiteralAlternation.FALLBACK) {
+        diagnosticBoundary(MatchStrategy.LITERAL_ALTERNATION);
+        return literalMatch == LiteralAlternation.NO_MATCH
+            ? applyFailedMatchResult()
+            : applyGroupZeroMatchResult((int) (literalMatch >>> 32), (int) literalMatch);
+      }
+    }
     Prog prog = parentPattern.prog();
     // Fallback: an exact search is already necessary. If an operation requires inner captures or
     // callers have consumed them before, collect them in this pass rather than replaying it on
@@ -6011,6 +6020,11 @@ public final class Matcher implements MatchResult {
       }
     }
 
+    long literalMatch = parentPattern.findLiteralAlternationAfterDfa(scanner, effectiveStart);
+    if (literalMatch != LiteralAlternation.FALLBACK) {
+      return literalMatch;
+    }
+
     int nsubmatch = 1;
     int[] result =
         searchWithBitStateOrNfa(
@@ -6122,6 +6136,15 @@ public final class Matcher implements MatchResult {
       }
       if (result == LiteralAlternation.FALLBACK) {
         return fallback.find(matcher, regionActive);
+      }
+      if (result < LiteralAlternation.FALLBACK) {
+        int from = matcher.searchFrom;
+        matcher.searchFrom = LiteralAlternation.fallbackStart(result);
+        try {
+          return fallback.find(matcher, regionActive);
+        } finally {
+          matcher.searchFrom = from;
+        }
       }
       matcher.diagnosticBoundary(MatchStrategy.LITERAL_ALTERNATION);
       return result == LiteralAlternation.NO_MATCH

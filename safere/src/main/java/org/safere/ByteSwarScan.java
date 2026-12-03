@@ -599,12 +599,17 @@ abstract class ByteSwarScan {
    *     work budget was exhausted before either could be established
    */
   static int indexOfFiltered(byte[] bytes, int offset, int length, byte[] literal, int start) {
+    return indexOfFiltered(
+        bytes, offset, length, literal, start, WorkLimit.forRemaining(length - start));
+  }
+
+  static int indexOfFiltered(
+      byte[] bytes, int offset, int length, byte[] literal, int start, long workLimit) {
     int last = literal.length - 1;
     int lastStart = lastMatchStart(length, literal.length);
     long repeatedFirst = (literal[0] & 0xFFL) * BYTE_ONES;
     long repeatedLast = (literal[last] & 0xFFL) * BYTE_ONES;
     long work = 0;
-    long workLimit = WorkLimit.forRemaining(length - start);
     int position = start;
     while (position <= lastStart) {
       long candidates =

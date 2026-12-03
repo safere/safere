@@ -680,6 +680,11 @@ final class Utf8InputScanner extends ByteSwarScan implements InputScanner {
   }
 
   int indexOfWithin(byte[] literal, int[] failure, int start, int maxStart) {
+    return indexOfWithin(literal, failure, start, maxStart, 0);
+  }
+
+  /** With budget shares, return -2 on exhaustion so an alternation can try its DFA. */
+  int indexOfWithin(byte[] literal, int[] failure, int start, int maxStart, int budgetShares) {
     if (literal.length == 0) {
       return start <= maxStart ? start : -1;
     }
@@ -688,10 +693,23 @@ final class Utf8InputScanner extends ByteSwarScan implements InputScanner {
       return -1;
     }
     int limit = lastStart + literal.length;
-    if (!WorkCounterConfig.ENABLED
-        && limit - start >= ByteSwarScan.filterThreshold(literal.length)) {
-      int result = ByteSwarScan.indexOfFiltered(bytes, offset, limit, literal, start);
-      if (result >= -1) {
+    // In an alternation, even a small filtered window can choose the DFA before any KMP pass.
+    long filterLength =
+        budgetShares > 0
+            ? ByteSwarScan.MIN_FILTER_LENGTH
+            : ByteSwarScan.filterThreshold(literal.length);
+    if (!WorkCounterConfig.ENABLED && limit - start >= filterLength) {
+      int result =
+          budgetShares > 0
+              ? ByteSwarScan.indexOfFiltered(
+                  bytes,
+                  offset,
+                  limit,
+                  literal,
+                  start,
+                  WorkLimit.shareOfRemaining(limit - start, budgetShares))
+              : ByteSwarScan.indexOfFiltered(bytes, offset, limit, literal, start);
+      if (result >= -1 || budgetShares > 0) {
         return result;
       }
     }

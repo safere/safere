@@ -16,6 +16,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @Isolated
 @Execution(ExecutionMode.SAME_THREAD)
@@ -86,6 +88,107 @@ class LiteralAlternationUtf8Test {
         }
       }
     }
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {1, 32})
+  void denseLongLiteralEndpointsLetTheDfaSearchFirst(int repeat) {
+    String literal = "ababbbaaabbbbabb".repeat(repeat);
+    String regex = literal + "|" + "baaaabbbabaabbaa".repeat(repeat);
+    Pattern pattern = Pattern.compile(regex);
+    assertThat(pattern.preparedMatchRunner(false))
+        .isInstanceOf(Matcher.LiteralAlternationPreparedRunner.class);
+    Pattern.setDiagnostics(recorder);
+    String prefix = "aabb".repeat(4096);
+    for (String header : List.of("", "x".repeat(512), "a" + "x".repeat(512))) {
+      String text = header + prefix + literal;
+      assertThat(pattern.matcher(header + prefix).find()).isFalse();
+      assertThat(pattern.matcher(text).find()).isTrue();
+      assertThat(operations.getLast().forwardDfaSearchCount()).isPositive();
+      Utf8Input input = Utf8Input.validated(text.getBytes(UTF_8));
+      assertThat(pattern.find(input)).isTrue();
+      assertThat(operations.getLast().forwardDfaSearchCount()).isPositive();
+      assertThat(pattern.matcher(input).find()).isTrue();
+      assertThat(operations.getLast().forwardDfaSearchCount()).isPositive();
+    }
+
+    // The DFA can start in the dense tail after the literal search rules out the padding.
+    String padding = "x".repeat(32_768);
+    String shortTail = padding + "aabb".repeat(1_024);
+    LiteralAlternation plan = LiteralAlternation.compile(pattern.ast(), false, true, null);
+    for (long result :
+        new long[] {
+          plan.find(shortTail, 0), plan.find(new Utf8InputScanner(shortTail.getBytes(UTF_8)), 0)
+        }) {
+      assertThat(result).isLessThan(LiteralAlternation.FALLBACK);
+      assertThat(LiteralAlternation.fallbackStart(result))
+          .isBetween(padding.length(), padding.length() + 1_024);
+    }
+    assertThat(pattern.matcher(shortTail).find()).isFalse();
+    assertThat(operations.getLast().forwardDfaSearchCount()).isPositive();
+    assertThat(pattern.find(Utf8Input.validated(shortTail.getBytes(UTF_8)))).isFalse();
+    assertThat(operations.getLast().forwardDfaSearchCount()).isPositive();
+  }
+
+  @Test
+  void denseTailHandoffPreservesBoundsAndAlternativePriority() {
+    String longer = "ababbbaaabbbbabb";
+    String shorter = longer.substring(0, longer.length() - 1);
+    for (String regex : List.of(longer + "|middle|" + shorter, shorter + "|middle|" + longer)) {
+      Pattern pattern = Pattern.compile(regex);
+      for (int denseLength : new int[] {1_020, 1_024, 1_028, 4_096}) {
+        String text = "é😀".repeat(8_192) + "aabb".repeat(denseLength / 4) + longer + "middle";
+        List<String> matches = jdkFinds(regex, text);
+        assertThat(stringFinds(pattern, text)).isEqualTo(matches);
+        assertThat(utf8Finds(pattern, text)).isEqualTo(matches);
+        String withPrefix = "middle" + text;
+        Matcher region = pattern.matcher(withPrefix).region(6, withPrefix.length());
+        java.util.regex.Matcher expected =
+            java.util.regex.Pattern.compile(regex)
+                .matcher(withPrefix)
+                .region(6, withPrefix.length());
+        while (expected.find()) {
+          assertThat(region.find()).isTrue();
+          assertThat(region.start()).isEqualTo(expected.start());
+          assertThat(region.end()).isEqualTo(expected.end());
+        }
+        assertThat(region.find()).isFalse();
+        assertThat(pattern.find(Utf8Input.validated(text.getBytes(UTF_8)))).isTrue();
+      }
+    }
+  }
+
+  @Test
+  void continuationCanUseLongLiteralsWhenTheDfaFillsItsCache() {
+    String regex = "banana|" + "a".repeat(4096) + "z|cherry";
+    // Keep start acceleration from skipping the gap that fills the DFA cache.
+    Pattern pattern =
+        Pattern.compile(regex, 0, EnginePathOptions.builder().startAcceleration(false).build());
+    StrategyDecision dfaFallback =
+        new StrategyDecision(
+            MatchStrategy.DFA, StrategyDisposition.FALLBACK, StrategyReason.DFA_BUDGET_EXCEEDED);
+    String gap = "a".repeat(16_384);
+    String text = "banana" + gap + "cherry";
+    Pattern.setDiagnostics(recorder);
+    Matcher matcher = pattern.matcher(text);
+    assertThat(matcher.find()).isTrue();
+    assertThat(matcher.find()).isTrue();
+    assertThat(matcher.start()).isEqualTo(6 + gap.length());
+    assertThat(operations.getLast().strategyDecisions()).contains(dfaFallback);
+    assertThat(operations.getLast().boundaryStrategy())
+        .isEqualTo(MatchStrategy.LITERAL_ALTERNATION);
+    assertThat(matcher.find()).isFalse();
+
+    Utf8Matcher utf8 = pattern.matcher(Utf8Input.validated(text.getBytes(UTF_8)));
+    assertThat(utf8.find()).isTrue();
+    assertThat(utf8.find()).isTrue();
+    assertThat(utf8.start()).isEqualTo(6 + gap.length());
+    assertThat(operations.getLast().strategyDecisions()).contains(dfaFallback);
+    assertThat(operations.getLast().boundaryStrategy())
+        .isEqualTo(MatchStrategy.LITERAL_ALTERNATION);
+    assertThat(utf8.find()).isFalse();
+    assertThat(pattern.matcher(text).replaceAll("_")).isEqualTo("_" + gap + "_");
+    assertThat(pattern.split(text, -1)).containsExactly("", gap, "");
   }
 
   @Test
