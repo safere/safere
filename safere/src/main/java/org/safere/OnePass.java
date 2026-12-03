@@ -90,18 +90,17 @@ final class OnePass {
   // -------------------------------------------------------------------------
 
   /**
-   * Flattened action table with one row of {@code numClasses + 1} cells per state. {@code
-   * flatActions[stateOffset]} is the state's match action ({@link #NO_ACTION} if it is not a match
-   * state), and {@code flatActions[stateOffset + column]} is the transition for the equivalence
-   * class whose {@linkplain #classOf column} is {@code column}. Transitions carry the pre-scaled
-   * offset of the next state's row.
+   * Flattened action table with one row of {@code boundaries.length + 1} cells per state.
+   * Transitions are indexed by equivalence class and carry the pre-scaled offset of the next
+   * state's row. The last cell holds the state's match action ({@link #NO_ACTION} if it is not a
+   * match state).
    */
   private final long[] flatActions;
 
   /** Sorted code point boundaries defining equivalence classes. */
   private final int[] boundaries;
 
-  /** Direct lookup table mapping ASCII code points (0–127) to equivalence class columns. */
+  /** Direct lookup table mapping ASCII code points (0–127) to equivalence class indices. */
   private final int[] asciiClassMap;
 
   /** Whether the program requires end-of-text matching (stripped trailing {@code $} or \z). */
@@ -392,7 +391,7 @@ final class OnePass {
 
   /**
    * Grows the action table while the automaton is built. Each state's row holds its match action in
-   * the first cell, followed by one transition per equivalence class.
+   * the last cell, after one transition per equivalence class.
    */
   private static final class BuildTables {
     private final int stride;
@@ -423,19 +422,19 @@ final class OnePass {
     }
 
     long action(int state, int cls) {
-      return actions[state * stride + 1 + cls];
+      return actions[state * stride + cls];
     }
 
     void setAction(int state, int cls, long action) {
-      actions[state * stride + 1 + cls] = action;
+      actions[state * stride + cls] = action;
     }
 
     long matchAction(int state) {
-      return actions[state * stride];
+      return actions[(state + 1) * stride - 1];
     }
 
     void setMatchAction(int state, long action) {
-      actions[state * stride] = action;
+      actions[(state + 1) * stride - 1] = action;
     }
 
     /** Returns the table trimmed to the states that were allocated. */
@@ -579,6 +578,7 @@ final class OnePass {
     int[] bestCap = reuseGroups != null && reuseGroups.length >= ncap ? reuseGroups : new int[ncap];
 
     long[] fa = flatActions;
+    int matchColumn = boundaries.length;
     int[] ascMap = asciiClassMap;
     String stringText =
         text instanceof StringInputScanner stringScanner ? stringScanner.text() : null;
@@ -590,7 +590,7 @@ final class OnePass {
       // Check match condition at current state BEFORE consuming next character.
       boolean shouldCopy = false;
       if (!endMatch && !(anchorEnd && !dollarAnchorEnd)) {
-        long matchAct = fa[stateOffset];
+        long matchAct = fa[stateOffset + matchColumn];
         if (matchAct != NO_ACTION) {
           int reqEmpty = (int) (matchAct & EMPTY_MASK);
           if (reqEmpty == 0
@@ -653,7 +653,7 @@ final class OnePass {
         boolean skipCopy = false;
         if ((action & MATCH_WINS_MASK) == 0) {
           int nextStateOffset = (int) (action >>> INDEX_SHIFT);
-          long nextMatchAct = fa[nextStateOffset];
+          long nextMatchAct = fa[nextStateOffset + matchColumn];
           if (nextMatchAct != NO_ACTION && (nextMatchAct & EMPTY_MASK) == 0) {
             skipCopy = true;
           }
@@ -685,7 +685,7 @@ final class OnePass {
 
     // Final match check at endPos (the position after the last character).
     if (pos == endPos) {
-      long matchAct = fa[stateOffset];
+      long matchAct = fa[stateOffset + matchColumn];
       if (matchAct != NO_ACTION) {
         int reqEmpty = (int) (matchAct & EMPTY_MASK);
         if (reqEmpty == 0
@@ -753,32 +753,27 @@ final class OnePass {
     return null;
   }
 
-  /**
-   * Maps a code point to the column of its equivalence class within a state's row of {@link
-   * #flatActions}: the class index plus one, since the first cell holds the match action.
-   */
+  /** Maps a code point to its equivalence class index. */
   private int classOf(int cp) {
     if (cp < 128 && cp >= 0) {
       return asciiClassMap[cp];
     }
-    return classColumn(boundaries, cp);
+    return classIndex(boundaries, cp);
   }
 
-  private static int classColumn(int[] boundaries, int cp) {
-    // Callers pass decoded code points, which are never negative: boundaries[0] is 0, so the
-    // column is at least 1 and never the match-action cell.
+  private static int classIndex(int[] boundaries, int cp) {
     int idx = Arrays.binarySearch(boundaries, cp);
-    return ((idx >= 0) ? idx : (-idx - 1) - 1) + 1;
+    return idx >= 0 ? idx : -idx - 2;
   }
 
   /**
    * Builds a 128-element lookup table mapping ASCII code points (0–127) to their equivalence class
-   * columns, avoiding binary search for the most common characters.
+   * indices, avoiding binary search for the most common characters.
    */
   private static int[] buildAsciiClassMap(int[] boundaries) {
     int[] map = new int[128];
     for (int cp = 0; cp < 128; cp++) {
-      map[cp] = classColumn(boundaries, cp);
+      map[cp] = classIndex(boundaries, cp);
     }
     return map;
   }
