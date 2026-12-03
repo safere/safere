@@ -19,7 +19,6 @@ import java.util.Arrays;
 import java.util.Deque;
 import java.util.EnumSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
@@ -147,6 +146,7 @@ public final class Pattern implements Serializable {
   private final transient AstAnalysis astAnalysis;
   private final transient String prefix;
   private final transient boolean prefixFoldCase;
+  private final transient boolean prefixUnicodeFold;
   private final transient MatchDescriptor matchDescriptor;
   private final transient byte[] literalMatchUtf8;
   private final transient int[] literalMatchFailure;
@@ -373,6 +373,7 @@ public final class Pattern implements Serializable {
     this.multiAnchor = multiAnchor != null ? multiAnchor : MultiAnchorDescriptor.NONE;
     this.prefix = this.multiAnchor.prefix();
     this.prefixFoldCase = this.multiAnchor.prefixFoldCase();
+    this.prefixUnicodeFold = this.multiAnchor.prefixUnicodeFold();
     this.prefixUtf8 =
         this.prefix == null || this.prefix.isEmpty()
             ? null
@@ -387,14 +388,15 @@ public final class Pattern implements Serializable {
     // An extra guard there can perturb C2 compilation of their inlined byte-scanning loops.
     String literalMatch =
         enginePathOptions.literalFastPaths() ? this.matchDescriptor.literalMatch() : null;
+    // Folded literals use the UTF-8 engine, which cannot use the exact-literal byte tables.
     this.literalMatchUtf8 =
-        literalMatch == null ? null : literalMatch.getBytes(StandardCharsets.UTF_8);
+        literalMatch == null || this.matchDescriptor.literalFoldCase()
+            ? null
+            : literalMatch.getBytes(StandardCharsets.UTF_8);
     this.literalMatchFailure = literalMatchUtf8 == null ? null : literalFailure(literalMatchUtf8);
     this.literalMatchShifts = literalMatchUtf8 == null ? null : literalShifts(literalMatchUtf8);
     this.literalMatchRareByteOffset =
-        literalMatchUtf8 == null || this.matchDescriptor.literalFoldCase()
-            ? -1
-            : RarityOracle.rarestUtf8LiteralByteOffset(literalMatchUtf8);
+        literalMatchUtf8 == null ? -1 : RarityOracle.rarestUtf8LiteralByteOffset(literalMatchUtf8);
     this.literalSearchPlan =
         literalMatch == null || this.matchDescriptor.literalFoldCase()
             ? null
@@ -415,7 +417,10 @@ public final class Pattern implements Serializable {
         wideLeadingExpansion && prog.searchesEveryUtf16Unit()
             ? null
             : StringStartAccelerator.create(
-                this.multiAnchor, prog.hasWordBoundary(), prog.searchesEveryUtf16Unit());
+                this.multiAnchor,
+                prog.hasWordBoundary(),
+                prog.searchesEveryUtf16Unit(),
+                this.matchDescriptor);
     this.enginePathOptions = enginePathOptions;
     this.rejectPrefilter = RejectPrefilter.create(this.multiAnchor, prog.searchesEveryUtf16Unit());
     this.innerLiteralSearch =
@@ -451,8 +456,8 @@ public final class Pattern implements Serializable {
     }
     this.defaultPreparedMatchRunner = createPreparedRunner(false);
     this.regionPreparedMatchRunner = createPreparedRunner(true);
-    // Literal runners answer String find() without the forward DFA, so its program and setup
-    // are built on first use by another operation.
+    // Literal runners answer String find() without the forward DFA. Its program and setup are
+    // built on first use by a path that needs the DFA, including UTF-8 find() for folded literals.
     if (!(defaultPreparedMatchRunner instanceof Matcher.LiteralPreparedRunner
         || defaultPreparedMatchRunner instanceof Matcher.LiteralAlternationPreparedRunner)) {
       forwardDfaSetup();
@@ -467,16 +472,20 @@ public final class Pattern implements Serializable {
             && supportsForwardDfa(forwardProgram);
     RejectPrefilter baseFindReject =
         this.innerLiteralSearch == null || !this.forwardDfaSupported ? this.rejectPrefilter : null;
-    RejectPrefilter utf8FindReject =
-        baseFindReject != null
-                && enginePathOptions.startAcceleration()
-                && this.utf8StartAccelerator != null
-                && !prog.anchorStart()
-                // A wide expansion leaves short inputs to the forward search without scanning,
-                // so it doesn't cover disjoint literals there.
-                && !FindPlan.isWideLeadingExpansion(this.multiAnchor.startPlan())
-            ? RejectPrefilter.withoutDisjointLiterals(baseFindReject)
-            : baseFindReject;
+    RejectPrefilter utf8FindReject = baseFindReject;
+    if (utf8FindReject != null
+        && enginePathOptions.startAcceleration()
+        && this.utf8StartAccelerator != null
+        && !prog.anchorStart()
+        // A wide expansion leaves short inputs to the forward search without scanning,
+        // so it doesn't cover disjoint literals there.
+        && !FindPlan.isWideLeadingExpansion(this.multiAnchor.startPlan())) {
+      utf8FindReject = RejectPrefilter.withoutDisjointLiterals(utf8FindReject);
+      if (utf8FindReject != null
+          && this.utf8StartAccelerator instanceof Utf8StartAccelerator.FixedOffset fo) {
+        utf8FindReject = RejectPrefilter.withoutLiteral(utf8FindReject, fo.fixedOffset().literal());
+      }
+    }
     this.findPlan =
         FindPlan.create(
             this.multiAnchor,
@@ -520,6 +529,7 @@ public final class Pattern implements Serializable {
     LiteralResult literalMatchResult = extractLiteralMatch(metadataAst);
     String literalMatch = literalMatchResult.literal();
     boolean literalFoldCase = literalMatchResult.foldCase();
+    boolean literalUnicodeFold = literalMatchResult.unicodeFold();
     boolean hasUserCaptures = astAnalysis.hasUserCaptures();
     CharClassScanInfo singleCharClass = extractSingleCharClass(metadataAst, hasUserCaptures);
     KeywordAlternation keywordAlternation = extractKeywordAlternation(metadataAst, flags);
@@ -535,6 +545,7 @@ public final class Pattern implements Serializable {
     return new MatchDescriptor(
         literalMatch,
         literalFoldCase,
+        literalUnicodeFold,
         singleCharClass,
         keywordAlternation,
         ccMatch,
@@ -1704,6 +1715,7 @@ public final class Pattern implements Serializable {
       return new Matcher.LiteralPreparedRunner(
           literal,
           matchDescriptor.literalFoldCase(),
+          matchDescriptor.literalUnicodeFold(),
           literalSearchPlan,
           literalMatchUtf8,
           literalMatchFailure,
@@ -2190,7 +2202,9 @@ public final class Pattern implements Serializable {
    * end-anchored reverse-first rejection).
    */
   boolean canUseReverseDfa() {
-    return !prog.anchorStart() && !prog.hasPreviousMatchEnd() && !matchDescriptor.hasFindFastPath();
+    return !prog.anchorStart()
+        && !prog.hasPreviousMatchEnd()
+        && !matchDescriptor.hasUtf8FindFastPath();
   }
 
   /**
@@ -2215,6 +2229,11 @@ public final class Pattern implements Serializable {
   /** Returns whether the prefix should be matched case-insensitively. */
   boolean prefixFoldCase() {
     return prefixFoldCase;
+  }
+
+  /** Returns whether the prefix requires Unicode simple-fold matching rather than ASCII folding. */
+  boolean prefixUnicodeFold() {
+    return prefixUnicodeFold;
   }
 
   /**
@@ -2503,6 +2522,10 @@ public final class Pattern implements Serializable {
 
   boolean literalFoldCase() {
     return matchDescriptor.literalFoldCase();
+  }
+
+  boolean literalUnicodeFold() {
+    return matchDescriptor.literalUnicodeFold();
   }
 
   byte[] literalMatchUtf8() {
@@ -3346,8 +3369,8 @@ public final class Pattern implements Serializable {
     return ccb.build();
   }
 
-  private record LiteralResult(String literal, boolean foldCase) {
-    static final LiteralResult NONE = new LiteralResult(null, false);
+  private record LiteralResult(String literal, boolean foldCase, boolean unicodeFold) {
+    static final LiteralResult NONE = new LiteralResult(null, false, false);
   }
 
   /**
@@ -3355,7 +3378,8 @@ public final class Pattern implements Serializable {
    * quantifiers, no alternation). Transparent groups (e.g. non-capturing groups) are unwrapped.
    *
    * <p>Returns {@link LiteralResult#NONE} if the pattern is not fully literal. For case-insensitive
-   * patterns, returns the lowercase version and foldCase=true.
+   * patterns, returns the normalized lowercase version with {@code foldCase=true}, and sets {@code
+   * unicodeFold=true} when Unicode simple-fold matching is required.
    */
   private static LiteralResult extractLiteralMatch(Regexp re) {
     Regexp node = re;
@@ -3370,6 +3394,8 @@ public final class Pattern implements Serializable {
 
     boolean foldCase = false;
     boolean foldCaseInitialized = false;
+    boolean unicodeFold = false;
+    boolean hasAsciiOnlyNonUniformFold = false;
     StringBuilder sb = new StringBuilder();
 
     switch (node.op) {
@@ -3378,7 +3404,7 @@ public final class Pattern implements Serializable {
           return LiteralResult.NONE;
         }
         foldCase = (node.flags & ParseFlags.FOLD_CASE) != 0;
-        sb.appendCodePoint(node.rune);
+        sb.appendCodePoint(foldCase ? Ascii.toLowerCase(node.rune) : node.rune);
       }
       case LITERAL_STRING -> {
         foldCase = (node.flags & ParseFlags.FOLD_CASE) != 0;
@@ -3387,13 +3413,13 @@ public final class Pattern implements Serializable {
             if (!Utils.isValidRune(r)) {
               return LiteralResult.NONE;
             }
-            sb.appendCodePoint(r);
+            sb.appendCodePoint(foldCase ? Ascii.toLowerCase(r) : r);
           }
         }
       }
       case CONCAT -> {
         for (Regexp child : node.subs) {
-          // Each child must be LITERAL or LITERAL_STRING (not wrapped in CAPTURE etc.)
+          // Each child must be LITERAL, LITERAL_STRING, or a Unicode simple-fold CHAR_CLASS.
           Regexp c = child;
           while (c != null && (c.op == RegexpOp.CAPTURE || c.op == RegexpOp.NON_CAPTURE)) {
             c = c.sub();
@@ -3408,6 +3434,7 @@ public final class Pattern implements Serializable {
             continue;
           }
           boolean childFoldCase = (c.flags & ParseFlags.FOLD_CASE) != 0;
+          boolean childUnicodeCase = (c.flags & ParseFlags.UNICODE_CASE) != 0;
           switch (c.op) {
             case LITERAL -> {
               if (!Utils.isValidRune(c.rune)) {
@@ -3420,8 +3447,13 @@ public final class Pattern implements Serializable {
                 } else if (childFoldCase != foldCase) {
                   return LiteralResult.NONE;
                 }
+                if (childFoldCase
+                    && !childUnicodeCase
+                    && !MultiAnchorCompiler.isAsciiOnlyFoldCycle(c.rune)) {
+                  hasAsciiOnlyNonUniformFold = true;
+                }
               }
-              sb.appendCodePoint(c.rune);
+              sb.appendCodePoint(childFoldCase ? Ascii.toLowerCase(c.rune) : c.rune);
             }
             case LITERAL_STRING -> {
               if (c.runes == null) {
@@ -3438,9 +3470,31 @@ public final class Pattern implements Serializable {
                   } else if (childFoldCase != foldCase) {
                     return LiteralResult.NONE;
                   }
+                  if (childFoldCase
+                      && !childUnicodeCase
+                      && !MultiAnchorCompiler.isAsciiOnlyFoldCycle(r)) {
+                    hasAsciiOnlyNonUniformFold = true;
+                  }
                 }
-                sb.appendCodePoint(r);
+                sb.appendCodePoint(childFoldCase ? Ascii.toLowerCase(r) : r);
               }
+            }
+            case CHAR_CLASS -> {
+              int rep = MultiAnchorCompiler.simpleFoldClassRepresentative(c.charClass);
+              if (rep < 0) {
+                return LiteralResult.NONE;
+              }
+              if (!foldCaseInitialized) {
+                foldCase = true;
+                foldCaseInitialized = true;
+              } else if (!foldCase) {
+                return LiteralResult.NONE;
+              }
+              if (!MultiAnchorCompiler.isAsciiOnlyFoldCycle(rep)) {
+                unicodeFold = true;
+              }
+              sb.appendCodePoint(
+                  MultiAnchorCompiler.normalizeSimpleFoldRepresentative(rep, c.charClass));
             }
             default -> {
               return LiteralResult.NONE;
@@ -3450,18 +3504,20 @@ public final class Pattern implements Serializable {
       }
       case EMPTY_MATCH -> {
         // Empty pattern matches empty string.
-        return new LiteralResult("", false);
+        return new LiteralResult("", false, false);
       }
       default -> {
         return LiteralResult.NONE;
       }
     }
 
-    if (sb.isEmpty()) {
-      return new LiteralResult("", false);
+    if (unicodeFold && hasAsciiOnlyNonUniformFold) {
+      return LiteralResult.NONE;
     }
-    return new LiteralResult(
-        foldCase ? sb.toString().toLowerCase(Locale.ROOT) : sb.toString(), foldCase);
+    if (sb.isEmpty()) {
+      return new LiteralResult("", false, false);
+    }
+    return new LiteralResult(sb.toString(), foldCase, unicodeFold);
   }
 
   /** Deserialization: recompile the pattern from the stored string and flags. */

@@ -46,12 +46,17 @@ sealed interface Utf8StartAccelerator {
     }
     return switch (plan) {
       case MultiAnchorDescriptor.StartPlan.None unusedNone -> null;
-      case MultiAnchorDescriptor.StartPlan.Literal lit ->
-          lit.foldCase()
-              ? (Ascii.isAscii(lit.prefix())
-                  ? CaseInsensitiveLiteral.create(lit.prefix())
-                  : UnicodeCaseInsensitiveLiteral.create(lit.prefix()))
-              : Literal.create(lit.prefix());
+      case MultiAnchorDescriptor.StartPlan.Literal lit -> {
+        if (!lit.foldCase()) {
+          yield Literal.create(lit.prefix());
+        }
+        if (!lit.utf8Compatible()) {
+          yield create(lit.utf8Fallback(), hasWordBoundary, unixLines);
+        }
+        yield lit.unicodeFold() || !Ascii.isAscii(lit.prefix())
+            ? UnicodeCaseInsensitiveLiteral.create(lit.prefix())
+            : CaseInsensitiveLiteral.create(lit.prefix());
+      }
       case MultiAnchorDescriptor.StartPlan.CharClass cc ->
           hasWordBoundary || !cc.scanInfo().isSelective() ? null : new CharClass(cc.scanInfo());
       case MultiAnchorDescriptor.StartPlan.FixedOffset fo -> FixedOffset.create(fo);
@@ -80,13 +85,14 @@ sealed interface Utf8StartAccelerator {
         InnerLiteralSet innerLiterals = StringStartAccelerator.LeadingExpansion.innerLiterals(le);
         Utf8StartAccelerator inner =
             innerLiterals != null ? null : create(le.innerPlan(), hasWordBoundary, unixLines);
-        // This wrapper does not retain the folded filter's per-search scan cursor, and an optional
-        // single-character leading class before a non-ASCII inner class is faster in the UTF-8
-        // byte DFA than running an un-memoized scalar UTF-8 code-point scan plus inner DFA check.
+        boolean wideLeadingClass = MultiAnchorCompiler.isWideLeadingClass(le.leadingClass());
+        // A wide leading expansion needs a selective inner literal to pay for walking backward.
+        // A folded literal with mixed UTF-8 widths may have degraded to a single class.
+        // The wrapper also lacks the Unicode folded filter's cursor, and the byte DFA is faster
+        // than scanning a non-ASCII inner class after an optional single character.
         if (inner instanceof UnicodeCaseInsensitiveLiteral
-            || (le.maxRepetition() == 1
-                && inner instanceof CharClass cc
-                && !cc.scanInfo().isAscii())) {
+            || (inner instanceof CharClass cc
+                && (wideLeadingClass || (le.maxRepetition() == 1 && !cc.scanInfo().isAscii())))) {
           yield null;
         }
         yield inner != null || innerLiterals != null
@@ -95,7 +101,7 @@ sealed interface Utf8StartAccelerator {
                 le.minRepetition(),
                 le.maxRepetition(),
                 le.hasLeadingAssertions(),
-                MultiAnchorCompiler.isWideLeadingClass(le.leadingClass()),
+                wideLeadingClass,
                 LeadingExpansion.ExcludedSet.of(le),
                 inner,
                 innerLiterals)

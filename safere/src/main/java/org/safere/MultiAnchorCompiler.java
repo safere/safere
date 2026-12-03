@@ -39,8 +39,14 @@ final class MultiAnchorCompiler {
 
   private static final int MAX_LEADING_CLASS_RUNES = 150_000;
 
-  record PrefixResult(String prefix, boolean foldCase) {
-    static final PrefixResult NO_PREFIX = new PrefixResult(null, false);
+  record PrefixResult(
+      String prefix, boolean foldCase, boolean unicodeFold, boolean utf8Compatible) {
+    static final PrefixResult NO_PREFIX = new PrefixResult(null, false, false, true);
+
+    /** Convenience constructor for ASCII-only or uniform-UTF-8-width folded prefixes. */
+    PrefixResult(String prefix, boolean foldCase) {
+      this(prefix, foldCase, foldCase && prefix != null && !Ascii.isAscii(prefix), true);
+    }
   }
 
   @SuppressWarnings("ArrayRecordComponent")
@@ -221,6 +227,8 @@ final class MultiAnchorCompiler {
 
     String prefix = start.prefix().prefix();
     boolean prefixFoldCase = start.prefix().foldCase();
+    boolean prefixUnicodeFold = start.prefix().unicodeFold();
+    boolean prefixUtf8Compatible = start.prefix().utf8Compatible();
     FixedOffsetLiteral fol = start.fixedOffsetLiteral();
 
     boolean prefixPoisonous =
@@ -274,7 +282,13 @@ final class MultiAnchorCompiler {
     }
 
     if (prefix != null && !prefixPoisonous) {
-      return new MultiAnchorDescriptor.StartPlan.Literal(prefix, prefixFoldCase);
+      StartPlan utf8Fallback =
+          prefixUtf8Compatible
+              ? null
+              : extractUtf8FallbackPlan(
+                  prefix, fol, folPoisonous, start.charClassPrefix(), leadingLiteral);
+      return new MultiAnchorDescriptor.StartPlan.Literal(
+          prefix, prefixFoldCase, prefixUnicodeFold, prefixUtf8Compatible, utf8Fallback);
     }
 
     ClassAnchor classAnchor = analysis.classAnchor();
@@ -433,6 +447,48 @@ final class MultiAnchorCompiler {
   }
 
   /**
+   * Computes the UTF-8 start plan for a folded {@link StartPlan.Literal} whose String prefix spans
+   * characters with non-uniform UTF-8 fold widths (such as {@code s}/{@code S}/{@code U+017F} or
+   * {@code k}/{@code K}/{@code U+212A}).
+   *
+   * <p>Re-evaluates the trimmed UTF-8-uniform leading prefix against any non-poisonous fixed-offset
+   * exact literal so UTF-8 keeps the exact fixed-offset filter whenever the trimmed prefix shrinks
+   * to a character class, becomes poisonous, or loses selectivity to the fixed-offset literal.
+   */
+  private static MultiAnchorDescriptor.StartPlan extractUtf8FallbackPlan(
+      String prefix,
+      FixedOffsetLiteral fol,
+      boolean folPoisonous,
+      CharClassScanInfo charClassPrefix,
+      String leadingLiteral) {
+    String utf8Prefix = utf8UniformFoldPrefix(prefix);
+    boolean utf8PrefixEmpty = utf8Prefix.isEmpty();
+    boolean utf8PrefixPoisonous =
+        !utf8PrefixEmpty && RarityOracle.isPoisonousAnchor(utf8Prefix, true);
+    if (fol != null && !folPoisonous) {
+      if (utf8PrefixEmpty
+          || utf8PrefixPoisonous
+          || RarityOracle.literalSelectivityScore(fol.literal())
+              > RarityOracle.literalSelectivityScore(utf8Prefix, true)) {
+        return new MultiAnchorDescriptor.StartPlan.FixedOffset(
+            new Pattern.FixedOffsetLiteral(
+                fol.literal(), fol.minOffset(), fol.maxOffset(), fol.discreteOffsets()),
+            charClassPrefix,
+            leadingLiteral);
+      }
+    }
+    if (!utf8PrefixEmpty) {
+      if (utf8PrefixPoisonous) {
+        return MultiAnchorDescriptor.StartPlan.None.INSTANCE;
+      }
+      return new MultiAnchorDescriptor.StartPlan.Literal(utf8Prefix, true);
+    }
+    return charClassPrefix != null
+        ? new MultiAnchorDescriptor.StartPlan.CharClass(charClassPrefix)
+        : MultiAnchorDescriptor.StartPlan.None.INSTANCE;
+  }
+
+  /**
    * Returns a selective literal or character-class plan that must match immediately at a required
    * line start, or {@code null} when scanning should step between line starts directly.
    *
@@ -446,11 +502,17 @@ final class MultiAnchorCompiler {
     }
     String prefix = start.prefix().prefix();
     boolean prefixFoldCase = start.prefix().foldCase();
-    if (prefix != null
-        && !prefix.isEmpty()
-        && (!prefixFoldCase || Ascii.isAscii(prefix))
-        && !RarityOracle.isPoisonousAnchor(prefix, prefixFoldCase)) {
-      return new StartPlan.Literal(prefix, prefixFoldCase);
+    if (prefix != null && !prefix.isEmpty()) {
+      if (prefixFoldCase && start.prefix().unicodeFold()) {
+        // Only characters whose simple-fold cycle stays inside ASCII are safe for ASCII
+        // CaseInsensitiveLiteral. Uniform UTF-8 width on ASCII implies an ASCII-only fold cycle.
+        prefix = utf8UniformFoldPrefix(prefix);
+      }
+      if (!prefix.isEmpty()
+          && (!prefixFoldCase || Ascii.isAscii(prefix))
+          && !RarityOracle.isPoisonousAnchor(prefix, prefixFoldCase)) {
+        return new StartPlan.Literal(prefix, prefixFoldCase);
+      }
     }
     CharClassScanInfo cc = start.charClassPrefix();
     // Both substrates disable line-anchor class scans for word-boundary programs.
@@ -840,7 +902,11 @@ final class MultiAnchorCompiler {
       int rep = simpleFoldClassRepresentative(cc);
       PrefixResult prefix =
           rep >= 0
-              ? new PrefixResult(Character.toString(rep).toLowerCase(Locale.ROOT), true)
+              ? new PrefixResult(
+                  Character.toString(normalizeSimpleFoldRepresentative(rep, cc)),
+                  true,
+                  !isAsciiOnlyFoldCycle(rep),
+                  hasUniformUtf8FoldWidth(rep))
               : PrefixResult.NO_PREFIX;
       return new NodeAnalysis(
           width,
@@ -1714,6 +1780,8 @@ final class MultiAnchorCompiler {
     work.add(re);
     StringBuilder prefix = new StringBuilder();
     boolean sawFoldClass = false;
+    boolean unicodeFold = false;
+    boolean utf8Compatible = true;
 
     while (!work.isEmpty()) {
       Regexp node = unwrapCaptures(work.removeFirst());
@@ -1735,7 +1803,13 @@ final class MultiAnchorCompiler {
         if (representative < 0) {
           break;
         }
-        prefix.appendCodePoint(representative);
+        prefix.appendCodePoint(normalizeSimpleFoldRepresentative(representative, node.charClass));
+        if (!isAsciiOnlyFoldCycle(representative)) {
+          unicodeFold = true;
+        }
+        if (!hasUniformUtf8FoldWidth(representative)) {
+          utf8Compatible = false;
+        }
         sawFoldClass = true;
         continue;
       }
@@ -1762,29 +1836,37 @@ final class MultiAnchorCompiler {
     }
 
     return sawFoldClass && !prefix.isEmpty()
-        ? new PrefixResult(prefix.toString().toLowerCase(Locale.ROOT), true)
-        : new PrefixResult(null, false);
+        ? new PrefixResult(prefix.toString(), true, unicodeFold, utf8Compatible)
+        : PrefixResult.NO_PREFIX;
   }
 
   private static boolean appendFoldCompatibleLiteral(StringBuilder prefix, int rune, int flags) {
     if (!Utils.isValidRune(rune)) {
       return false;
     }
-    if ((flags & ParseFlags.FOLD_CASE) == 0 && Inst.simpleFold(rune) != rune) {
-      return false;
+    if (Inst.simpleFold(rune) != rune) {
+      if ((flags & ParseFlags.FOLD_CASE) == 0 || !isAsciiOnlyFoldCycle(rune)) {
+        return false;
+      }
+      prefix.appendCodePoint(Ascii.toLowerCase(rune));
+      return true;
     }
     prefix.appendCodePoint(rune);
     return true;
   }
 
-  private static int simpleFoldClassRepresentative(CharClass charClass) {
+  /**
+   * Returns the least code point of {@code charClass} when it is an exact UTF-16-width-preserving
+   * Unicode simple-fold cycle (matching {@link Inst#simpleFold(int)}), or {@code -1} otherwise.
+   */
+  static int simpleFoldClassRepresentative(CharClass charClass) {
     if (charClass == null
         || charClass.isEmpty()
         || charClass.numRunes() > MAX_UNICODE_FOLD_CLASS_RUNES) {
       return -1;
     }
     int representative = charClass.lo(0);
-    int utf8Width = utf8Width(representative);
+    int charCount = Character.charCount(representative);
     int folded = Inst.simpleFold(representative);
     if (folded == representative) {
       return -1;
@@ -1793,7 +1875,7 @@ final class MultiAnchorCompiler {
     // asking for the full Unicode closure, whose index is expensive to initialize.
     int cycleLength = 1;
     while (folded != representative) {
-      if (!charClass.contains(folded) || utf8Width(folded) != utf8Width) {
+      if (!charClass.contains(folded) || Character.charCount(folded) != charCount) {
         return -1;
       }
       cycleLength++;
@@ -1816,6 +1898,70 @@ final class MultiAnchorCompiler {
       }
     }
     return representative;
+  }
+
+  /**
+   * Normalizes a simple-fold representative to lowercase when single-code-point lowercasing stays
+   * in the same fold class and UTF-16 width.
+   */
+  static int normalizeSimpleFoldRepresentative(int representative, CharClass charClass) {
+    int lower = Character.toLowerCase(representative);
+    if (lower != representative
+        && Character.charCount(lower) == Character.charCount(representative)
+        && charClass.contains(lower)) {
+      return lower;
+    }
+    return representative;
+  }
+
+  /**
+   * Returns whether every member of {@code codePoint}'s {@link Inst#simpleFold(int)} cycle is
+   * ASCII, so ASCII-only case folding matches the exact same set as Unicode simple folding.
+   */
+  static boolean isAsciiOnlyFoldCycle(int codePoint) {
+    if (codePoint >= 128) {
+      return false;
+    }
+    int folded = Inst.simpleFold(codePoint);
+    while (folded != codePoint) {
+      if (folded >= 128) {
+        return false;
+      }
+      folded = Inst.simpleFold(folded);
+    }
+    return true;
+  }
+
+  /**
+   * Returns whether every member of {@code codePoint}'s {@link Inst#simpleFold(int)} cycle has the
+   * same UTF-8 encoded byte width.
+   */
+  static boolean hasUniformUtf8FoldWidth(int codePoint) {
+    int width = utf8Width(codePoint);
+    int folded = Inst.simpleFold(codePoint);
+    while (folded != codePoint) {
+      if (utf8Width(folded) != width) {
+        return false;
+      }
+      folded = Inst.simpleFold(folded);
+    }
+    return true;
+  }
+
+  /**
+   * Returns the longest leading substring of {@code prefix} whose code points all have uniform
+   * UTF-8 byte width across their {@link Inst#simpleFold(int)} cycles.
+   */
+  static String utf8UniformFoldPrefix(String prefix) {
+    int i = 0;
+    while (i < prefix.length()) {
+      int cp = prefix.codePointAt(i);
+      if (!hasUniformUtf8FoldWidth(cp)) {
+        break;
+      }
+      i += Character.charCount(cp);
+    }
+    return i == prefix.length() ? prefix : prefix.substring(0, i);
   }
 
   private static int utf8Width(int codePoint) {
