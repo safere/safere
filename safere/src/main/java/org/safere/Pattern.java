@@ -383,18 +383,34 @@ public final class Pattern implements Serializable {
             ? null
             : this.anchoredPrefix.getBytes(StandardCharsets.UTF_8);
     this.matchDescriptor = matchDescriptor != null ? matchDescriptor : MatchDescriptor.NONE;
+    this.utf8StartAccelerator =
+        Utf8StartAccelerator.create(
+            this.multiAnchor, prog.hasWordBoundary(), prog.lineStartUnixLines());
     // Fold the option into prepared literal data so the search methods need no extra guard.
     // An extra guard there can perturb C2 compilation of their inlined byte-scanning loops.
     String literalMatch =
         enginePathOptions.literalFastPaths() ? this.matchDescriptor.literalMatch() : null;
-    this.literalMatchUtf8 =
+    byte[] literalUtf8 =
         literalMatch == null ? null : literalMatch.getBytes(StandardCharsets.UTF_8);
-    this.literalMatchFailure = literalMatchUtf8 == null ? null : literalFailure(literalMatchUtf8);
-    this.literalMatchShifts = literalMatchUtf8 == null ? null : literalShifts(literalMatchUtf8);
-    this.literalMatchRareByteOffset =
-        literalMatchUtf8 == null || this.matchDescriptor.literalFoldCase()
-            ? -1
-            : RarityOracle.rarestUtf8LiteralByteOffset(literalMatchUtf8);
+    if (literalUtf8 != null
+        && !this.matchDescriptor.literalFoldCase()
+        && this.utf8StartAccelerator instanceof Utf8StartAccelerator.Literal startLiteral
+        && Arrays.equals(startLiteral.prefixUtf8(), literalUtf8)) {
+      // The start accelerator of a literal pattern searches for the same bytes, so share its
+      // tables rather than building a second copy.
+      this.literalMatchUtf8 = startLiteral.prefixUtf8();
+      this.literalMatchFailure = startLiteral.prefixUtf8Failure();
+      this.literalMatchShifts = startLiteral.prefixUtf8Shifts();
+      this.literalMatchRareByteOffset = startLiteral.rareByteOffset();
+    } else {
+      this.literalMatchUtf8 = literalUtf8;
+      this.literalMatchFailure = literalUtf8 == null ? null : literalFailure(literalUtf8);
+      this.literalMatchShifts = literalUtf8 == null ? null : literalShifts(literalUtf8);
+      this.literalMatchRareByteOffset =
+          literalUtf8 == null || this.matchDescriptor.literalFoldCase()
+              ? -1
+              : RarityOracle.rarestUtf8LiteralByteOffset(literalUtf8);
+    }
     this.literalSearchPlan =
         literalMatch == null || this.matchDescriptor.literalFoldCase()
             ? null
@@ -402,9 +418,6 @@ public final class Pattern implements Serializable {
     this.startsWithGraphemeClusterBoundary = startsWithGraphemeClusterBoundary;
     this.charClassPrefix = this.multiAnchor.charClassPrefix();
     this.anchoredCharClassPrefix = this.multiAnchor.anchoredCharClassPrefix();
-    this.utf8StartAccelerator =
-        Utf8StartAccelerator.create(
-            this.multiAnchor, prog.hasWordBoundary(), prog.lineStartUnixLines());
     boolean wideLeadingExpansion =
         this.multiAnchor.startPlan() instanceof MultiAnchorDescriptor.StartPlan.LeadingExpansion le
             && MultiAnchorCompiler.isWideLeadingClass(le.leadingClass());
