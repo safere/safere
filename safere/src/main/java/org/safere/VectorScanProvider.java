@@ -20,6 +20,37 @@ interface VectorScanProvider {
   int UNSUPPORTED = -2;
 
   /**
+   * Encodes an early fallback position {@code resumePos} after proving no match starts before it.
+   *
+   * <p>Encoded values are strictly below {@link #UNSUPPORTED}, preserving {@code >= 0} for matches,
+   * {@code -1} for absence, and {@link #UNSUPPORTED} when the kernel cannot run at all.
+   */
+  static int encodeFallback(int resumePos) {
+    if (resumePos < 0 || resumePos > Integer.MAX_VALUE - 2) {
+      return UNSUPPORTED;
+    }
+    return UNSUPPORTED - 1 - resumePos;
+  }
+
+  /**
+   * Returns whether {@code result} is a resolved match position ({@code >= 0}) or absence ({@code
+   * -1}).
+   */
+  static boolean isResolved(int result) {
+    return result >= -1;
+  }
+
+  /** Returns whether {@code result} is an encoded early fallback position. */
+  static boolean isFallback(int result) {
+    return result < UNSUPPORTED;
+  }
+
+  /** Decodes the fallback resume position from an {@link #isFallback} return value. */
+  static int fallbackPosition(int result) {
+    return UNSUPPORTED - 1 - result;
+  }
+
+  /**
    * Returns the shortest search window, in bytes, for which the {@code kind} kernel is expected to
    * beat the SWAR and scalar fallbacks.
    *
@@ -57,10 +88,18 @@ interface VectorScanProvider {
     return UNSUPPORTED;
   }
 
-  /** Returns a match position, {@code -1} when absent, or {@link #UNSUPPORTED}. */
+  /**
+   * Returns a match position ({@code >= start}), {@code -1} when absent, {@link #UNSUPPORTED} when
+   * the kernel cannot run, or an encoded early-fallback position ({@link #isFallback}) whose {@link
+   * #fallbackPosition} is {@code >= start} and lies on a UTF-8 code-point boundary.
+   */
   int indexOfTeddy(byte[] bytes, int offset, int length, TeddyModel model, int start);
 
-  /** Returns a match position, {@code -1} when absent, or {@link #UNSUPPORTED}. */
+  /**
+   * Returns a match position ({@code >= start}), {@code -1} when absent, {@link #UNSUPPORTED} when
+   * the kernel cannot run, or an encoded early-fallback position ({@link #isFallback}) whose {@link
+   * #fallbackPosition} is {@code >= start} and lies on a UTF-8 code-point boundary.
+   */
   int indexOfMultiLiteral(
       byte[] bytes,
       int offset,

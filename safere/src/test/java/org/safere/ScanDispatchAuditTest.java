@@ -348,14 +348,18 @@ class ScanDispatchAuditTest {
             consulted(ScanKind.TEDDY, teddyMin - 1),
             new ScanEvent(ScanKind.TEDDY, ScanDirection.FORWARD, teddyMin - 1, ScanPath.DECLINED));
     int teddyFromWide = LONG_INPUT.length - teddyMin;
-    assertThat(captureScan(() -> teddy.findCandidate(scanner, teddyFromWide)))
+    List<ScanEvent> teddyWideEvents =
+        ScanAudit.captureForTesting(() ->
+            assertThat(teddy.findCandidate(scanner, teddyFromWide))
+                .isEqualTo(TeddyVectorScan.isSupported() ? -1 : teddyFromWide));
+    assertThat(teddyWideEvents)
         .containsExactly(
             consulted(ScanKind.TEDDY, teddyMin),
             new ScanEvent(
                 ScanKind.TEDDY,
                 ScanDirection.FORWARD,
                 teddyMin,
-                TeddyVectorScan.isSupported() ? ScanPath.VECTOR : ScanPath.SCALAR));
+                TeddyVectorScan.isSupported() ? ScanPath.VECTOR : ScanPath.DECLINED));
 
     // 7. MULTI_LITERAL
     MultiLiteralInfo multiLiteralInfo = MultiLiteralInfo.create(LITERALS);
