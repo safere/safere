@@ -8,9 +8,20 @@ package org.safere.re2ffm;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.lang.foreign.MemorySegment;
+import java.lang.reflect.Modifier;
 import org.junit.jupiter.api.Test;
 
 final class RE2FfmTest {
+
+  @Test
+  void compiledPatternKeepsItsNativeHandlePrivate() {
+    assertThat(RE2FfmPattern.class.getDeclaredMethods())
+        .noneMatch(
+            method ->
+                method.getReturnType() == MemorySegment.class
+                    && !Modifier.isPrivate(method.getModifiers()));
+  }
 
   @Test
   void testSimpleSplit() {
