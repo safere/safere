@@ -9,6 +9,9 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
+import java.util.function.BooleanSupplier;
+import java.util.function.IntSupplier;
+import java.util.function.Predicate;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -76,6 +79,57 @@ class LiteralAlternationWorkTest {
             .isLessThan(16L * inputLength);
       }
     }
+  }
+
+  @Test
+  void predicateKeepsDenseLongLiteralMissesAndLateHitsBounded() {
+    Pattern pattern = Pattern.compile("a".repeat(4_096) + "z|banana|cherry|durian|elderberry|fig");
+    assertThat(pattern.rejectPrefilter()).isNull();
+    Predicate<String> predicate = pattern.asPredicate();
+    String gap = "a".repeat(16_384);
+    assertThat(
+            WorkCounter.countWithForwardDfaStepsForTesting(
+                () -> assertThat(predicate.test(gap)).isFalse()))
+        .isPositive()
+        .isLessThan(32L * gap.length());
+    assertThat(
+            WorkCounter.countWithForwardDfaStepsForTesting(
+                () -> assertThat(predicate.test(gap + "cherry")).isTrue()))
+        .isPositive()
+        .isLessThan(32L * gap.length());
+  }
+
+  @Test
+  void continuationThroughDenseLongLiteralMissesKeepsWorkBounded() {
+    Pattern pattern =
+        Pattern.compile(
+            "banana|" + "a".repeat(4_096) + "z|cherry",
+            0,
+            EnginePathOptions.builder().startAcceleration(false).build());
+    for (int length : new int[] {16_384, 65_536}) {
+      String text = "banana" + "a".repeat(length) + "cherry";
+      Matcher string = pattern.matcher(text);
+      Utf8Matcher utf8 = pattern.matcher(Utf8Input.validated(text.getBytes(UTF_8)));
+      assertThat(continuationWork(string::find, string::start, length + 6))
+          .isPositive()
+          .isLessThan(16L * length);
+      assertThat(continuationWork(utf8::find, utf8::start, length + 6))
+          .isPositive()
+          .isLessThan(16L * length);
+    }
+  }
+
+  @Test
+  void denseTailHandoffKeepsDfaWorkIndependentOfSkippedPadding() {
+    Pattern pattern =
+        Pattern.compile(
+            "ababbbaaabbbbabb|baaaabbbabaabbaa",
+            0,
+            EnginePathOptions.builder().startAcceleration(false).build());
+    String tail = "aabb".repeat(1_024);
+    long shortPaddingSteps = paddedMissDfaSteps(pattern, tail, 4_096);
+    assertThat(shortPaddingSteps).isPositive();
+    assertThat(paddedMissDfaSteps(pattern, tail, 262_144)).isEqualTo(shortPaddingSteps);
   }
 
   @Test
@@ -252,6 +306,19 @@ class LiteralAlternationWorkTest {
   private static long regionMissWork(Pattern pattern, String region) {
     Matcher matcher = pattern.matcher("north!" + region + "back").region(6, 6 + region.length());
     return WorkCounter.countForTesting(() -> assertThat(matcher.find()).isFalse());
+  }
+
+  private static long continuationWork(BooleanSupplier find, IntSupplier start, int secondStart) {
+    assertThat(find.getAsBoolean()).isTrue();
+    return WorkCounter.countWithForwardDfaStepsForTesting(() -> {
+      assertThat(find.getAsBoolean()).isTrue();
+      assertThat(start.getAsInt()).isEqualTo(secondStart);
+    });
+  }
+
+  private static long paddedMissDfaSteps(Pattern pattern, String tail, int paddingLength) {
+    Matcher matcher = pattern.matcher("x".repeat(paddingLength) + tail);
+    return WorkCounter.countForwardDfaStepsForTesting(() -> assertThat(matcher.find()).isFalse());
   }
 
   private static long work(Pattern pattern, String text) {

@@ -886,10 +886,6 @@ public final class Pattern implements Serializable {
     if (result != null) {
       return result.matched();
     }
-    long literalMatch = findLiteralAlternationAfterDfa(scanner, searchStart);
-    if (literalMatch != LiteralAlternation.FALLBACK) {
-      return literalMatch != LiteralAlternation.NO_MATCH;
-    }
     return Nfa.search(
             nfaProg(prog),
             scanner,
@@ -1005,11 +1001,6 @@ public final class Pattern implements Serializable {
     }
     diagnostics.decision(
         MatchStrategy.DFA, StrategyDisposition.FALLBACK, StrategyReason.DFA_BUDGET_EXCEEDED);
-    long literalMatch = findLiteralAlternationAfterDfa(scanner, searchStart);
-    if (literalMatch != LiteralAlternation.FALLBACK) {
-      diagnostics.boundary(MatchStrategy.LITERAL_ALTERNATION);
-      return literalMatch != LiteralAlternation.NO_MATCH;
-    }
     boolean matched =
         Nfa.search(
                 nfaProg(prog),
@@ -1525,10 +1516,9 @@ public final class Pattern implements Serializable {
 
   /**
    * Returns whether this pattern occurs in {@code input}, with the same result as {@code
-   * matcher(input).find()} but without creating a matcher or computing match bounds. Follows the
-   * same strategy sequence as {@link #findWithoutDiagnostics(Utf8InputScanner)}, with the String
-   * literal, prefix and start-accelerator data. With diagnostics enabled, delegates to a matcher so
-   * the reported operation is unchanged.
+   * matcher(input).find()} but without creating a matcher or computing match bounds. Uses the
+   * String literal, prefix and start-accelerator data. With diagnostics enabled, delegates to a
+   * matcher so the reported operation is unchanged.
    */
   private boolean findInString(String input) {
     if (!canFindWithoutMatcher() || SafeReMatchDiagnostics.isEnabled(diagnostics())) {
@@ -1607,6 +1597,10 @@ public final class Pattern implements Serializable {
                 AdaptiveBackoff.NEUTRAL);
     if (result != null) {
       return result.matched();
+    }
+    long literalMatch = findLiteralAlternationAfterDfa(scanner, searchStart);
+    if (literalMatch != LiteralAlternation.FALLBACK) {
+      return literalMatch != LiteralAlternation.NO_MATCH;
     }
     return Nfa.search(
             nfaProg(prog),
