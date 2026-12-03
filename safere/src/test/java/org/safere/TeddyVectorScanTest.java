@@ -156,6 +156,79 @@ class TeddyVectorScanTest {
   }
 
   @Test
+  void nearMissTailBoundariesRespectLiteralLengthAndVectorWidths() {
+    assumeTrue(VectorScanProviders.vectorProviderAvailable(), "Vector provider is not enabled");
+    String longLit = "a".repeat(64) + "z";
+    String[] literals = {longLit, "banana", "cherry", "durian", "elderberry", "fig"};
+    TeddyModel model = TeddyModel.compile(literals, 64);
+    assertThat(model).isNotNull();
+    Pattern pattern = Pattern.compile(String.join("|", literals));
+
+    String cleanPrefix = "x".repeat(2048);
+    int prefixLen = cleanPrefix.length();
+    for (int tailLen : new int[] {63, 64, 65, 68, 69, 128, 256}) {
+      byte[] absentBytes = (cleanPrefix + "a".repeat(tailLen)).getBytes(US_ASCII);
+      if (TeddyVectorScan.isSupported()) {
+        int res = TeddyVectorScan.indexOfTeddyUtf8(absentBytes, 0, absentBytes.length, model, 0);
+        if (tailLen >= 128) {
+          // Exceeds both literal length (65) and maximum supported vector width (64) plus 5
+          // strikes, so every supported SIMD width (128/256/512-bit) concedes at prefixLen + 5.
+          assertThat(VectorScanProvider.isFallback(res)).as("tailLen %s", tailLen).isTrue();
+          assertThat(VectorScanProvider.fallbackPosition(res))
+              .as("tailLen %s", tailLen)
+              .isEqualTo(prefixLen + 5);
+        } else if (VectorScanProvider.isFallback(res)) {
+          assertThat(VectorScanProvider.fallbackPosition(res))
+              .as("tailLen %s", tailLen)
+              .isBetween(prefixLen, absentBytes.length - model.minLength());
+        } else {
+          assertThat(res).as("tailLen %s", tailLen).isEqualTo(-1);
+        }
+      }
+      assertThat(pattern.find(Utf8Input.validated(absentBytes)))
+          .as("absent tailLen %s", tailLen)
+          .isFalse();
+
+      byte[] bananaBytes = (cleanPrefix + "a".repeat(tailLen) + "banana").getBytes(US_ASCII);
+      Utf8Matcher bananaMatcher = pattern.matcher(Utf8Input.validated(bananaBytes));
+      assertThat(bananaMatcher.find()).as("banana tailLen %s", tailLen).isTrue();
+      assertThat(bananaMatcher.start()).isEqualTo(prefixLen + tailLen);
+      assertThat(bananaMatcher.end()).isEqualTo(prefixLen + tailLen + "banana".length());
+
+      if (tailLen >= 64) {
+        byte[] longMatchBytes = (cleanPrefix + "a".repeat(tailLen) + "z").getBytes(US_ASCII);
+        Utf8Matcher longMatcher = pattern.matcher(Utf8Input.validated(longMatchBytes));
+        assertThat(longMatcher.find()).as("long match tailLen %s", tailLen).isTrue();
+        assertThat(longMatcher.start()).isEqualTo(prefixLen + tailLen - 64);
+        assertThat(longMatcher.end()).isEqualTo(longMatchBytes.length);
+      }
+    }
+
+    // A single false positive at length - 64 followed by a match inside the final 64 bytes
+    // exercises the hot-loop -> backoff -> scalar-tail handoff on both 256-bit and 512-bit
+    // vectors, while matching inside the backoff vector loop on 128-bit vectors.
+    String[] tailLiterals = {
+      "a".repeat(12) + "z", "a".repeat(12) + "MATCH", "banana", "cherry", "durian", "elderberry"
+    };
+    TeddyModel tailModel = TeddyModel.compile(tailLiterals, 64);
+    assertThat(tailModel).isNotNull();
+    byte[] tailMatchBytes =
+        ("x".repeat(1024) + "aaax" + "x".repeat(43) + "a".repeat(12) + "MATCH").getBytes(US_ASCII);
+    int expectedTailStart = 1024 + 4 + 43;
+    if (TeddyVectorScan.isSupported()) {
+      int tailRes =
+          TeddyVectorScan.indexOfTeddyUtf8(tailMatchBytes, 0, tailMatchBytes.length, tailModel, 0);
+      assertThat(tailRes).isEqualTo(expectedTailStart);
+    }
+    Utf8Matcher tailMatcher =
+        Pattern.compile(String.join("|", tailLiterals))
+            .matcher(Utf8Input.validated(tailMatchBytes));
+    assertThat(tailMatcher.find()).isTrue();
+    assertThat(tailMatcher.start()).isEqualTo(expectedTailStart);
+    assertThat(tailMatcher.end()).isEqualTo(tailMatchBytes.length);
+  }
+
+  @Test
   void sparseFalsePositivesRepayStrikesAndStillFindLateMatch() {
     assumeTrue(VectorScanProviders.vectorProviderAvailable(), "Vector provider is not enabled");
     assumeTrue(TeddyVectorScan.isSupported(), "Teddy vector width is not supported");
