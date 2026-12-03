@@ -282,12 +282,13 @@ final class MultiAnchorCompiler {
     }
 
     if (prefix != null && !prefixPoisonous) {
+      StartPlan utf8Fallback =
+          prefixUtf8Compatible
+              ? null
+              : extractUtf8FallbackPlan(
+                  prefix, fol, folPoisonous, start.charClassPrefix(), leadingLiteral);
       return new MultiAnchorDescriptor.StartPlan.Literal(
-          prefix,
-          prefixFoldCase,
-          prefixUnicodeFold,
-          prefixUtf8Compatible,
-          prefixUtf8Compatible ? null : start.charClassPrefix());
+          prefix, prefixFoldCase, prefixUnicodeFold, prefixUtf8Compatible, utf8Fallback);
     }
 
     ClassAnchor classAnchor = analysis.classAnchor();
@@ -446,6 +447,48 @@ final class MultiAnchorCompiler {
   }
 
   /**
+   * Computes the UTF-8 start plan for a folded {@link StartPlan.Literal} whose String prefix spans
+   * characters with non-uniform UTF-8 fold widths (such as {@code s}/{@code S}/{@code U+017F} or
+   * {@code k}/{@code K}/{@code U+212A}).
+   *
+   * <p>Re-evaluates the trimmed UTF-8-uniform leading prefix against any non-poisonous fixed-offset
+   * exact literal so UTF-8 keeps the exact fixed-offset filter whenever the trimmed prefix shrinks
+   * to a character class, becomes poisonous, or loses selectivity to the fixed-offset literal.
+   */
+  private static MultiAnchorDescriptor.StartPlan extractUtf8FallbackPlan(
+      String prefix,
+      FixedOffsetLiteral fol,
+      boolean folPoisonous,
+      CharClassScanInfo charClassPrefix,
+      String leadingLiteral) {
+    String utf8Prefix = utf8UniformFoldPrefix(prefix);
+    boolean utf8PrefixEmpty = utf8Prefix.isEmpty();
+    boolean utf8PrefixPoisonous =
+        !utf8PrefixEmpty && RarityOracle.isPoisonousAnchor(utf8Prefix, true);
+    if (fol != null && !folPoisonous) {
+      if (utf8PrefixEmpty
+          || utf8PrefixPoisonous
+          || RarityOracle.literalSelectivityScore(fol.literal())
+              > RarityOracle.literalSelectivityScore(utf8Prefix, true)) {
+        return new MultiAnchorDescriptor.StartPlan.FixedOffset(
+            new Pattern.FixedOffsetLiteral(
+                fol.literal(), fol.minOffset(), fol.maxOffset(), fol.discreteOffsets()),
+            charClassPrefix,
+            leadingLiteral);
+      }
+    }
+    if (!utf8PrefixEmpty) {
+      if (utf8PrefixPoisonous) {
+        return MultiAnchorDescriptor.StartPlan.None.INSTANCE;
+      }
+      return new MultiAnchorDescriptor.StartPlan.Literal(utf8Prefix, true);
+    }
+    return charClassPrefix != null
+        ? new MultiAnchorDescriptor.StartPlan.CharClass(charClassPrefix)
+        : MultiAnchorDescriptor.StartPlan.None.INSTANCE;
+  }
+
+  /**
    * Returns a selective literal or character-class plan that must match immediately at a required
    * line start, or {@code null} when scanning should step between line starts directly.
    *
@@ -459,11 +502,17 @@ final class MultiAnchorCompiler {
     }
     String prefix = start.prefix().prefix();
     boolean prefixFoldCase = start.prefix().foldCase();
-    if (prefix != null
-        && !prefix.isEmpty()
-        && (!prefixFoldCase || Ascii.isAscii(prefix))
-        && !RarityOracle.isPoisonousAnchor(prefix, prefixFoldCase)) {
-      return new StartPlan.Literal(prefix, prefixFoldCase);
+    if (prefix != null && !prefix.isEmpty()) {
+      if (prefixFoldCase && start.prefix().unicodeFold()) {
+        // Only characters whose simple-fold cycle stays inside ASCII are safe for ASCII
+        // CaseInsensitiveLiteral. Uniform UTF-8 width on ASCII implies an ASCII-only fold cycle.
+        prefix = utf8UniformFoldPrefix(prefix);
+      }
+      if (!prefix.isEmpty()
+          && (!prefixFoldCase || Ascii.isAscii(prefix))
+          && !RarityOracle.isPoisonousAnchor(prefix, prefixFoldCase)) {
+        return new StartPlan.Literal(prefix, prefixFoldCase);
+      }
     }
     CharClassScanInfo cc = start.charClassPrefix();
     // Both substrates disable line-anchor class scans for word-boundary programs.

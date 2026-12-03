@@ -3129,9 +3129,7 @@ public final class Matcher implements MatchResult {
       return Math.min(Math.max(0, fromIndex), text.length());
     }
     if (prefixLen == 1) {
-      return Ascii.isAscii(prefix)
-          ? Ascii.indexOfIgnoreCase(text, prefix.charAt(0), fromIndex)
-          : Utf16.indexOfUnicodeIgnoreCase(text, prefix, fromIndex);
+      return Ascii.indexOfIgnoreCase(text, prefix.charAt(0), fromIndex);
     }
     int anchorOffset = RarityOracle.rarestAsciiOffset(prefix, prefixLen, true);
     char anchor = prefix.charAt(anchorOffset);
@@ -3161,22 +3159,14 @@ public final class Matcher implements MatchResult {
         return Math.min(Math.max(0, fromIndex), text.length());
       }
       case 1 -> {
-        return Ascii.isAscii(prefix)
-            ? Ascii.indexOfIgnoreCase(text, low, high, fromIndex)
-            : Utf16.indexOfUnicodeIgnoreCase(text, prefix, fromIndex);
+        return Ascii.indexOfIgnoreCase(text, low, high, fromIndex);
       }
       default -> {}
     }
     int length = text.length();
     int pos = Math.max(0, fromIndex);
-    boolean isAsciiPrefix = Ascii.isAscii(prefix);
-    if (!isAsciiPrefix) {
-      if (classHashChain != null) {
-        long limit = WorkLimit.forRemaining(length - pos);
-        int result = classHashChain.search(text, pos, limit);
-        return result == -2 ? Utf16.indexOfUnicodeIgnoreCase(text, prefix, pos) : result;
-      }
-      return Utf16.indexOfUnicodeIgnoreCase(text, prefix, pos);
+    if (!Ascii.isAscii(prefix)) {
+      return Ascii.indexOfLinearIgnoreCase(text, prefix, pos);
     }
     long verificationWork = 0;
     long workLimit = -1;
@@ -3213,10 +3203,6 @@ public final class Matcher implements MatchResult {
             workLimit = WorkLimit.forRemaining(length - pos);
           }
           if (WorkLimit.isExhausted(verificationWork, workLimit)) {
-            if (classHashChain != null) {
-              int result = classHashChain.search(text, pos + 1, workLimit);
-              return result == -2 ? Ascii.indexOfLinearIgnoreCase(text, prefix, pos + 1) : result;
-            }
             return Ascii.indexOfLinearIgnoreCase(text, prefix, pos + 1);
           }
         }
@@ -3254,10 +3240,6 @@ public final class Matcher implements MatchResult {
       }
       verificationWork += prefixLen;
       if (WorkLimit.isExhausted(verificationWork, workLimit)) {
-        if (classHashChain != null) {
-          int result = classHashChain.search(text, pos, workLimit);
-          return result == -2 ? Ascii.indexOfLinearIgnoreCase(text, prefix, pos) : result;
-        }
         return Ascii.indexOfLinearIgnoreCase(text, prefix, pos);
       }
     }
@@ -6314,9 +6296,16 @@ public final class Matcher implements MatchResult {
   }
 
   static final class LiteralPreparedRunner implements PreparedMatchRunner {
+    // Unicode-folded literals with more than this many non-ASCII code points delegate whole-input
+    // matches()/lookingAt() to the compiled fallback engine (OnePass/DFA) so repeated non-ASCII
+    // simple-fold comparisons do not binary-search the global Unicode fold table per character.
+    // ASCII literals (including s/S/U+017F and k/K/U+212A) never touch the fold table in Utf16.
+    private static final int MAX_DIRECT_NON_ASCII_FOLD_CODE_POINTS = 3;
+
     private final String literal;
     private final boolean foldCase;
     private final boolean unicodeFold;
+    private final boolean delegateUnicodeMatches;
     private final StringLiteralSearch.Plan literalSearchPlan;
     private final byte[] literalUtf8;
     private final int[] failure;
@@ -6358,6 +6347,8 @@ public final class Matcher implements MatchResult {
                   ? ClassHashChain.compileCaseInsensitive(literal)
                   : null);
       int literalLen = literal != null ? literal.length() : 0;
+      this.delegateUnicodeMatches =
+          unicodeFold && exceedsDirectNonAsciiFoldLimit(literal, literalLen);
       if (foldCase && literalLen > 0) {
         if (unicodeFold) {
           this.anchorOffset = RarityOracle.rarestAsciiOnlyFoldOffset(literal, literalLen);
@@ -6405,6 +6396,18 @@ public final class Matcher implements MatchResult {
 
     ClassHashChain classHashChain() {
       return classHashChain;
+    }
+
+    private static boolean exceedsDirectNonAsciiFoldLimit(String literal, int length) {
+      int nonAscii = 0;
+      for (int i = 0; i < length; ) {
+        int cp = literal.codePointAt(i);
+        if (cp >= 128 && ++nonAscii > MAX_DIRECT_NON_ASCII_FOLD_CODE_POINTS) {
+          return true;
+        }
+        i += Character.charCount(cp);
+      }
+      return false;
     }
 
     @Override
@@ -6496,6 +6499,17 @@ public final class Matcher implements MatchResult {
       if (foldCase
           && matcher.text == null
           && !(matcher.textScanner instanceof StringRegionInputScanner)) {
+        return fullMatch ? fallback.matches(matcher) : fallback.lookingAt(matcher);
+      }
+      if (delegateUnicodeMatches) {
+        int inputLength =
+            matcher.text != null ? matcher.text.length() : matcher.textScanner.length();
+        boolean lengthOk =
+            fullMatch ? inputLength == matchLengthChars : inputLength >= matchLengthChars;
+        if (!lengthOk) {
+          matcher.diagnosticBoundary(MatchStrategy.LITERAL);
+          return matcher.applyFailedMatchResult();
+        }
         return fullMatch ? fallback.matches(matcher) : fallback.lookingAt(matcher);
       }
       matcher.capturesResolved = true;
