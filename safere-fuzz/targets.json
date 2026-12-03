@@ -71,6 +71,7 @@
     "oss_fuzz": false,
     "seeds": "src/test/resources/org/safere/fuzz/FindSequenceFuzzerInputs",
     "methods": [
+      "foldedClassGraphemeCandidateStarts",
       "internalGraphemeBoundaryContinuation",
       "sequence"
     ]
