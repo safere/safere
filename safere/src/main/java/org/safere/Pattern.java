@@ -129,6 +129,20 @@ public final class Pattern implements Serializable {
   /** Whether the forward DFA supports {@link #flatDfaProg()}, known without building it. */
   private final transient boolean forwardDfaSupported;
 
+  /**
+   * Relative instruction budget for empty-stop forward DFA compilation so deeply nested nullable
+   * loops fail closed to the unguarded existence DFA instead of growing quadratically.
+   */
+  static final int EMPTY_STOP_DFA_MAX_INST_FACTOR = 4;
+
+  static final int EMPTY_STOP_DFA_MAX_INST_SLACK = 256;
+
+  /**
+   * Whether the forward DFA program faithfully models nullable-loop empty-stop semantics for
+   * group-zero bounds.
+   */
+  private final transient boolean dfaGroupZeroReliable;
+
   private final transient Regexp ast;
   private final transient AstAnalysis astAnalysis;
   private final transient String prefix;
@@ -334,8 +348,24 @@ public final class Pattern implements Serializable {
     this.prog = prog;
     if (enginePathOptions.dfa() && prog.numLoopRegs() > 0) {
       this.flatProg = prog.flattenedCopy();
-      Prog dfaProg = Compiler.compileForDfa(prepared, false);
-      this.flatDfaProg = dfaProg != null ? dfaProg.flattenedCopy() : this.flatProg;
+      int emptyStopBudget =
+          (int)
+              Math.min(
+                  Compiler.DEFAULT_MAX_INST,
+                  (long) prog.size() * EMPTY_STOP_DFA_MAX_INST_FACTOR
+                      + EMPTY_STOP_DFA_MAX_INST_SLACK);
+      Prog dfaProg = Compiler.compileForDfa(prepared, false, true, emptyStopBudget);
+      if (dfaProg != null) {
+        this.flatDfaProg = dfaProg.flattenedCopy();
+        this.dfaGroupZeroReliable = true;
+      } else {
+        Prog existenceDfaProg = Compiler.compileForDfa(prepared, false, false);
+        this.flatDfaProg =
+            existenceDfaProg != null ? existenceDfaProg.flattenedCopy() : this.flatProg;
+        this.dfaGroupZeroReliable = false;
+      }
+    } else {
+      this.dfaGroupZeroReliable = prog.numLoopRegs() == 0;
     }
 
     this.ast = ast;
@@ -373,7 +403,8 @@ public final class Pattern implements Serializable {
     this.charClassPrefix = this.multiAnchor.charClassPrefix();
     this.anchoredCharClassPrefix = this.multiAnchor.anchoredCharClassPrefix();
     this.utf8StartAccelerator =
-        Utf8StartAccelerator.create(this.multiAnchor, prog.hasWordBoundary());
+        Utf8StartAccelerator.create(
+            this.multiAnchor, prog.hasWordBoundary(), prog.lineStartUnixLines());
     boolean wideLeadingExpansion =
         this.multiAnchor.startPlan() instanceof MultiAnchorDescriptor.StartPlan.LeadingExpansion le
             && MultiAnchorCompiler.isWideLeadingClass(le.leadingClass());
@@ -602,7 +633,8 @@ public final class Pattern implements Serializable {
     // simplification deliberately lowers away.
     Regexp metadataAst = prepared.simplifiedSource();
     AstAnalysis astAnalysis = AstAnalysis.analyze(re);
-    MultiAnchorDescriptor multiAnchor = MultiAnchorCompiler.compile(metadataAst, effectiveFlags);
+    MultiAnchorDescriptor multiAnchor =
+        MultiAnchorCompiler.compile(metadataAst, effectiveFlags, compiled.hasWordBoundary());
     MatchDescriptor matchDescriptor = extractMatchDescriptor(metadataAst, astAnalysis, flags);
     boolean startsWithGcb =
         compiled.hasGraphemeSemantics() && startsWithGraphemeClusterBoundary(metadataAst);
@@ -2144,7 +2176,7 @@ public final class Pattern implements Serializable {
 
   /** Returns whether the DFA can model the program's repetition semantics for group zero. */
   boolean dfaGroupZeroReliable() {
-    return prog.numLoopRegs() == 0;
+    return dfaGroupZeroReliable;
   }
 
   /**

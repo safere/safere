@@ -134,7 +134,9 @@ class FindBoundsDemandTest {
   @Tag("work-counter")
   void displayingAnUnreadMatchLeavesTheNextFindEligibleForDeferral() {
     String text = "x aay aaay " + "a".repeat(700);
-    var matcher = Pattern.compile(NULLABLE).matcher(text);
+    var matcher =
+        Pattern.compile(NULLABLE, 0, EnginePathOptions.builder().reverseDfa(false).build())
+            .matcher(text);
     assertThat(matcher.find()).isTrue();
     assertThat(
             WorkCounter.countForTesting(

@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import org.safere.Pattern.FixedOffsetLiteral;
+import org.safere.Pattern.StartAcceleration;
 
 /**
  * Encapsulates pre-computed start acceleration search strategies for finding candidate match
@@ -22,14 +23,24 @@ sealed interface Utf8StartAccelerator {
    * acceleration strategy applies.
    */
   static Utf8StartAccelerator create(MultiAnchorDescriptor descriptor, boolean hasWordBoundary) {
+    return create(descriptor, hasWordBoundary, false);
+  }
+
+  static Utf8StartAccelerator create(
+      MultiAnchorDescriptor descriptor, boolean hasWordBoundary, boolean unixLines) {
     if (descriptor == null) {
       return null;
     }
-    return create(descriptor.startPlan(), hasWordBoundary);
+    return create(descriptor.startPlan(), hasWordBoundary, unixLines);
   }
 
   static Utf8StartAccelerator create(
       MultiAnchorDescriptor.StartPlan plan, boolean hasWordBoundary) {
+    return create(plan, hasWordBoundary, false);
+  }
+
+  static Utf8StartAccelerator create(
+      MultiAnchorDescriptor.StartPlan plan, boolean hasWordBoundary, boolean unixLines) {
     if (plan == null || plan instanceof MultiAnchorDescriptor.StartPlan.None) {
       return null;
     }
@@ -68,7 +79,7 @@ sealed interface Utf8StartAccelerator {
       case MultiAnchorDescriptor.StartPlan.LeadingExpansion le -> {
         InnerLiteralSet innerLiterals = StringStartAccelerator.LeadingExpansion.innerLiterals(le);
         Utf8StartAccelerator inner =
-            innerLiterals != null ? null : create(le.innerPlan(), hasWordBoundary);
+            innerLiterals != null ? null : create(le.innerPlan(), hasWordBoundary, unixLines);
         // This wrapper does not retain the folded filter's per-search scan cursor, and an optional
         // single-character leading class before a non-ASCII inner class is faster in the UTF-8
         // byte DFA than running an un-memoized scalar UTF-8 code-point scan plus inner DFA check.
@@ -90,7 +101,8 @@ sealed interface Utf8StartAccelerator {
                 innerLiterals)
             : null;
       }
-      case MultiAnchorDescriptor.StartPlan.LineAnchor unusedLa -> null;
+      case MultiAnchorDescriptor.StartPlan.LineAnchor la ->
+          LineAnchor.create(la, hasWordBoundary, unixLines);
     };
   }
 
@@ -115,6 +127,7 @@ sealed interface Utf8StartAccelerator {
       case Teddy t -> t.findCandidate(scanner, pos);
       case MultiLiteral ml -> ml.findCandidate(scanner, pos);
       case LeadingExpansion le -> le.findCandidate(scanner, pos);
+      case LineAnchor la -> la.findCandidate(scanner, pos);
     };
   }
 
@@ -1160,6 +1173,297 @@ sealed interface Utf8StartAccelerator {
             }
           }
         }
+      }
+      return -1;
+    }
+  }
+
+  /**
+   * UTF-8 counterpart of {@link StringStartAccelerator.LineAnchor}.
+   *
+   * <p>Scans for a leading literal or selective character class when present and verifies {@link
+   * #isBeginLine}, falling back to SWAR/byte line-start stepping after {@link
+   * AcceleratorPolicy#LINE_ANCHOR_FALSE_HIT_LIMIT} dense non-line-start hits to keep worst-case
+   * work strictly linear. Without a selective inner plan, steps directly between line starts using
+   * single-byte LF scanning in {@code UNIX_LINES} mode or SWAR LF/CR/non-ASCII scanning in default
+   * mode.
+   */
+  record LineAnchor(
+      StartAcceleration startAcceleration,
+      Utf8StartAccelerator inner,
+      int innerMinStride,
+      boolean unixLines,
+      AcceleratorPolicy policy)
+      implements Utf8StartAccelerator {
+
+    static LineAnchor create(
+        MultiAnchorDescriptor.StartPlan.LineAnchor plan,
+        boolean hasWordBoundary,
+        boolean unixLines) {
+      StartAcceleration acceleration = plan.acceleration();
+      if (!acceleration.requireLineStart) {
+        return null;
+      }
+      MultiAnchorDescriptor.StartPlan innerPlan = plan.innerPlan();
+      if (innerPlan instanceof MultiAnchorDescriptor.StartPlan.Literal lit) {
+        Utf8StartAccelerator inner = Utf8StartAccelerator.create(lit, hasWordBoundary, unixLines);
+        if (inner != null && !(inner instanceof UnicodeCaseInsensitiveLiteral)) {
+          int minLen =
+              inner instanceof Literal literal
+                  ? literal.prefixUtf8().length
+                  : lit.prefix().length();
+          int minStride = Math.max(AcceleratorPolicy.LINE_ANCHOR_MIN_FALSE_HIT_STRIDE, minLen);
+          return new LineAnchor(
+              acceleration, inner, minStride, unixLines, AcceleratorPolicy.LINE_ANCHOR_LITERAL);
+        }
+      }
+      if (hasWordBoundary) {
+        return null;
+      }
+      if (innerPlan instanceof MultiAnchorDescriptor.StartPlan.CharClass cc) {
+        Utf8StartAccelerator inner = Utf8StartAccelerator.create(cc, false, unixLines);
+        if (inner != null) {
+          return new LineAnchor(
+              acceleration,
+              inner,
+              AcceleratorPolicy.LINE_ANCHOR_MIN_FALSE_HIT_STRIDE,
+              unixLines,
+              AcceleratorPolicy.LINE_ANCHOR_CHAR_CLASS);
+        }
+      }
+      // Without a selective inner plan, an ASCII first-char filter, or LF-only UNIX_LINES scanning,
+      // every line start is a candidate and default-mode terminator scanning must also inspect
+      // non-ASCII bytes; the UTF-8 DFA already steps across every line without accelerator churn.
+      if (acceleration.asciiStart == null && !unixLines) {
+        return null;
+      }
+      return new LineAnchor(
+          acceleration,
+          null,
+          AcceleratorPolicy.LINE_ANCHOR_MIN_FALSE_HIT_STRIDE,
+          unixLines,
+          AcceleratorPolicy.LINE_ANCHOR);
+    }
+
+    @Override
+    public AcceleratorPolicy policy() {
+      return policy;
+    }
+
+    int findCandidate(Utf8InputScanner scanner, int fromIndex) {
+      if (inner != null) {
+        return findWithInner(scanner, fromIndex);
+      }
+      return findByLineStarts(scanner, fromIndex);
+    }
+
+    private int findWithInner(Utf8InputScanner scanner, int fromIndex) {
+      int pos = Math.max(0, fromIndex);
+      int length = scanner.length();
+      if (pos >= length) {
+        return -1;
+      }
+      byte[] bytes = scanner.bytes();
+      int base = scanner.offset();
+      int denseFalseHits = 0;
+      int lastHit = pos;
+      while (pos < length) {
+        int hit = findInnerCandidate(scanner, pos);
+        if (hit < 0) {
+          return -1;
+        }
+        if (isBeginLine(scanner, hit, unixLines)) {
+          return hit;
+        }
+        if (hit - lastHit < innerMinStride) {
+          if (++denseFalseHits == AcceleratorPolicy.LINE_ANCHOR_FALSE_HIT_LIMIT) {
+            return findByLineStartsAfter(scanner, hit);
+          }
+        } else {
+          denseFalseHits = 0;
+        }
+        lastHit = hit;
+        pos = hit + 1;
+        // Advance past UTF-8 continuation bytes so the next scan starts on a code-point boundary.
+        while (pos < length && (bytes[base + pos] & 0xC0) == 0x80) {
+          pos++;
+        }
+      }
+      return -1;
+    }
+
+    private int findInnerCandidate(Utf8InputScanner scanner, int fromIndex) {
+      return switch (inner) {
+        case Literal lit -> lit.findCandidate(scanner, fromIndex);
+        case CaseInsensitiveLiteral cil -> cil.findCandidate(scanner, fromIndex);
+        case CharClass cc -> cc.findCandidate(scanner, fromIndex);
+        default -> fromIndex;
+      };
+    }
+
+    private int findByLineStartsAfter(Utf8InputScanner scanner, int pos) {
+      int lineStart = nextLineStartAfter(scanner, pos, unixLines);
+      while (lineStart >= 0) {
+        if (matchesInnerFirstUnit(scanner, lineStart)) {
+          return lineStart;
+        }
+        lineStart = nextLineStartAfter(scanner, lineStart, unixLines);
+      }
+      return -1;
+    }
+
+    private boolean matchesInnerFirstUnit(Utf8InputScanner scanner, int pos) {
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record();
+      }
+      return switch (inner) {
+        case Literal lit ->
+            lit.prefixUtf8().length == 0
+                || scanner.bytes()[scanner.offset() + pos] == lit.prefixUtf8()[0];
+        case CaseInsensitiveLiteral cil -> {
+          int b = scanner.asciiAt(pos);
+          yield b >= 0 && Ascii.equalsIgnoreCase(b, cil.prefix().charAt(0));
+        }
+        case CharClass cc ->
+            cc.scanInfo().isAscii()
+                ? cc.scanInfo().contains(scanner.asciiAt(pos))
+                : cc.scanInfo().contains(scanner.codePointAt(pos));
+        default -> true;
+      };
+    }
+
+    private int findByLineStarts(Utf8InputScanner scanner, int fromIndex) {
+      int pos = Math.max(0, fromIndex);
+      int length = scanner.length();
+      if (pos >= length) {
+        return -1;
+      }
+      if (!isBeginLine(scanner, pos, unixLines)) {
+        pos = nextLineStartAfter(scanner, pos, unixLines);
+        if (pos < 0) {
+          return -1;
+        }
+      }
+      AsciiBitmap asciiStart = startAcceleration.asciiStart;
+      if (asciiStart == null) {
+        return pos;
+      }
+      while (pos >= 0) {
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record();
+        }
+        if (asciiStart.contains(scanner.asciiAt(pos))) {
+          return pos;
+        }
+        pos = nextLineStartAfter(scanner, pos, unixLines);
+      }
+      return -1;
+    }
+
+    /**
+     * Returns whether {@code pos} is a Java multiline line start within {@code scanner}. Recognizes
+     * LF only in {@code UNIX_LINES} mode, or all five Java terminators ({@code \n}, {@code \r},
+     * {@code U+0085} = {@code C2 85}, {@code U+2028} = {@code E2 80 A8}, {@code U+2029} = {@code E2
+     * 80 A9}) otherwise, never matching between {@code \r} and {@code \n} or after a trailing
+     * terminator at {@code scanner.length()}.
+     */
+    private static boolean isBeginLine(Utf8InputScanner scanner, int pos, boolean unixLines) {
+      int length = scanner.length();
+      if (pos <= 0) {
+        return pos == 0 && length > 0;
+      }
+      if (pos >= length) {
+        return false;
+      }
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record();
+      }
+      byte[] bytes = scanner.bytes();
+      int base = scanner.offset();
+      int prev = bytes[base + pos - 1] & 0xFF;
+      if (unixLines) {
+        return prev == '\n';
+      }
+      if (prev == '\n') {
+        return true;
+      }
+      if (prev == '\r') {
+        return (bytes[base + pos] & 0xFF) != '\n';
+      }
+      if (prev < 0x80) {
+        return false;
+      }
+      if (prev == 0x85) {
+        return pos >= 2 && (bytes[base + pos - 2] & 0xFF) == 0xC2;
+      }
+      return (prev == 0xA8 || prev == 0xA9)
+          && pos >= 3
+          && (bytes[base + pos - 2] & 0xFF) == 0x80
+          && (bytes[base + pos - 3] & 0xFF) == 0xE2;
+    }
+
+    private static int nextLineStartAfter(Utf8InputScanner scanner, int from, boolean unixLines) {
+      int length = scanner.length();
+      if (from >= length) {
+        return -1;
+      }
+      byte[] bytes = scanner.bytes();
+      int base = scanner.offset();
+      int first = bytes[base + from] & 0xFF;
+      if (first == '\n') {
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record();
+        }
+        return from + 1 < length ? from + 1 : -1;
+      }
+      if (unixLines) {
+        int nl = scanner.indexOfAscii('\n', from + 1, length);
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record();
+        }
+        return nl >= 0 && nl + 1 < length ? nl + 1 : -1;
+      }
+      int pos = from;
+      while (pos < length) {
+        int hit = scanner.indexOfAsciiPairOrNonAscii('\n', '\r', pos, length);
+        if (hit < 0) {
+          return -1;
+        }
+        int b = bytes[base + hit] & 0xFF;
+        if (b == '\n') {
+          return hit + 1 < length ? hit + 1 : -1;
+        }
+        if (b == '\r') {
+          int next = hit + 1;
+          if (next < length && (bytes[base + next] & 0xFF) == '\n') {
+            next++;
+          }
+          return next < length ? next : -1;
+        }
+        // Scan consecutive non-ASCII bytes inline so prose in non-Latin scripts does not restart
+        // the SWAR scanner on every character. Only U+0085 (C2 85), U+2028 (E2 80 A8), and U+2029
+        // (E2 80 A9) are non-ASCII Java line terminators; 0xC2 and 0xE2 are exclusively lead bytes.
+        int p = hit;
+        while (p < length) {
+          int v = bytes[base + p] & 0xFF;
+          if (v < 0x80) {
+            break;
+          }
+          if (WorkCounterConfig.ENABLED && p > hit) {
+            WorkCounter.record();
+          }
+          if (v == 0xC2 && p + 1 < length && (bytes[base + p + 1] & 0xFF) == 0x85) {
+            return p + 2 < length ? p + 2 : -1;
+          }
+          if (v == 0xE2
+              && p + 2 < length
+              && (bytes[base + p + 1] & 0xFF) == 0x80
+              && ((bytes[base + p + 2] & 0xFF) == 0xA8 || (bytes[base + p + 2] & 0xFF) == 0xA9)) {
+            return p + 3 < length ? p + 3 : -1;
+          }
+          p++;
+        }
+        pos = p;
       }
       return -1;
     }

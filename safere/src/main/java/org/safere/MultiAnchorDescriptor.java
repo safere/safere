@@ -220,7 +220,12 @@ final class MultiAnchorDescriptor {
       }
     }
 
-    record LineAnchor(Pattern.StartAcceleration acceleration) implements StartPlan {
+    /**
+     * A multiline line-start anchor, optionally paired with a selective leading {@link Literal} or
+     * {@link CharClass} plan immediately following {@code ^}.
+     */
+    record LineAnchor(Pattern.StartAcceleration acceleration, StartPlan innerPlan)
+        implements StartPlan {
       public LineAnchor {
         Objects.requireNonNull(acceleration, "acceleration");
       }

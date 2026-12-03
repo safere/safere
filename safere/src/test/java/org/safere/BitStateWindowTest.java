@@ -218,9 +218,13 @@ class BitStateWindowTest {
     }
   }
 
+  private static Pattern dfaHintedExactPattern(String regex) {
+    return Pattern.compile(regex, 0, EnginePathOptions.builder().reverseDfa(false).build());
+  }
+
   @Test
   void shortNullableLoopMatchInLargeInputUsesBitState() {
-    Pattern pattern = Pattern.compile("((a)?b?)*c");
+    Pattern pattern = dfaHintedExactPattern("((a)?b?)*c");
     String text = "abbc" + "x".repeat(100_000);
     SafeReMatchDiagnostics previous = Pattern.diagnostics();
     List<OperationDiagnostics> operations = new ArrayList<>();
@@ -292,7 +296,7 @@ class BitStateWindowTest {
 
   @Test
   void longMatchesThenShortMatchesRecoverSpeculationWithExactCaptures() {
-    Pattern pattern = Pattern.compile(PROTOCOL_LINK_REGEX);
+    Pattern pattern = unhintedPattern(PROTOCOL_LINK_REGEX);
     Pattern exact =
         Pattern.compile(
             PROTOCOL_LINK_REGEX, 0, EnginePathOptions.builder().bitState(false).build());
@@ -542,7 +546,7 @@ class BitStateWindowTest {
       for (String atom : List.of("a", "α", "😀")) {
         String regex = "(" + atom + "?)*b";
         String text = atom.repeat(400) + "b" + "q".repeat(40_000);
-        Pattern pattern = Pattern.compile(regex);
+        Pattern pattern = dfaHintedExactPattern(regex);
         Pattern exact =
             Pattern.compile(regex, 0, EnginePathOptions.builder().bitState(false).build());
         List<Matcher> actual = matchers(pattern, text);
@@ -589,7 +593,7 @@ class BitStateWindowTest {
 
   @Test
   void oversizedDfaHintsLeaveSpeculativeWorkBounded() {
-    Pattern pattern = Pattern.compile("(a?)*b");
+    Pattern pattern = dfaHintedExactPattern("(a?)*b");
     String text = "a".repeat(4_096) + "b" + "q".repeat(40_000);
     assertThat(BitState.maxTextSize(pattern.prog())).isGreaterThan(4_097);
     SafeReMatchDiagnostics previous = Pattern.diagnostics();
@@ -619,7 +623,7 @@ class BitStateWindowTest {
       for (int tailLength : List.of(20_000, 40_000)) {
         String text = prefix + "q".repeat(tailLength);
         for (InputScanner scanner : scanners(text)) {
-          Pattern pattern = Pattern.compile("(?:(b?)*?(c|)+)*c");
+          Pattern pattern = dfaHintedExactPattern("(?:(b?)*?(c|)+)*c");
           // The hint fits the bitmap, including when it exceeds the separate hint limit.
           assertThat(BitState.maxTextSize(pattern.prog()))
               .isBetween(prefix.length(), scanner.length() - 1);

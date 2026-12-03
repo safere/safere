@@ -631,7 +631,7 @@ class SearchScalingRegressionTest {
     String input = "a".repeat(1_024) + "y";
     for (EnginePathOptions options :
         new EnginePathOptions[] {
-          EnginePathOptions.allEnabled(),
+          EnginePathOptions.builder().dfa(false).onePass(false).build(),
           EnginePathOptions.builder().dfa(false).onePass(false).bitState(false).build()
         }) {
       for (boolean utf8 : new boolean[] {false, true}) {
@@ -663,6 +663,39 @@ class SearchScalingRegressionTest {
             .isZero();
       }
     }
+  }
+
+  @Test
+  void observedCaptureDemandOnNullableLoopDfaReplaysOnlyMatchedSlice() {
+    Pattern pattern = Pattern.compile("(a?)*y", 0, EnginePathOptions.allEnabled());
+    String small = "x".repeat(2_048) + "aaay";
+    String large = "x".repeat(8_192) + "aaay";
+    Matcher priming = pattern.matcher(small);
+    assertThat(priming.find()).isTrue();
+    assertThat(priming.group(1)).isEmpty();
+    assertThat(pattern.innerCapturesObserved()).isTrue();
+
+    for (boolean utf8 : new boolean[] {false, true}) {
+      long smallCapWork = measureDeferredCaptureWork(pattern, small, utf8);
+      long largeCapWork = measureDeferredCaptureWork(pattern, large, utf8);
+      assertThat(smallCapWork).isPositive();
+      assertThat(largeCapWork)
+          .as("Warm DFA capture replay should scale with matched slice, not prefix (utf8=%s)", utf8)
+          .isEqualTo(smallCapWork);
+    }
+  }
+
+  private static long measureDeferredCaptureWork(Pattern pattern, String input, boolean utf8) {
+    if (utf8) {
+      Utf8Matcher matcher = pattern.matcher(Utf8Input.trusted(input.getBytes(UTF_8)));
+      assertThat(matcher.find()).isTrue();
+      return WorkCounter.countForTesting(
+          () -> assertThat(matcher.start(1)).isEqualTo(matcher.end(1)));
+    }
+    Matcher matcher = pattern.matcher(input);
+    assertThat(matcher.find()).isTrue();
+    return WorkCounter.countForTesting(
+        () -> assertThat(matcher.start(1)).isEqualTo(matcher.end(1)));
   }
 
   @Test

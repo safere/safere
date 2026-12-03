@@ -891,6 +891,9 @@ public final class Matcher implements MatchResult {
    * the match start and bounded by the match end.
    */
   private int findWithStartRegister(InputScanner scanner, int effectiveStart, Prog prog) {
+    if (shouldDeferNullableFind(false, prog, enginePathOptions())) {
+      return effectiveStart;
+    }
     long result = searchWithStartRegister(scanner, effectiveStart);
     if (result == StartRegisterSearch.SKIPPED || result == StartRegisterSearch.FALLBACK) {
       return effectiveStart;
@@ -1668,7 +1671,7 @@ public final class Matcher implements MatchResult {
         diagnosticDecision(
             MatchStrategy.DFA, StrategyDisposition.FALLBACK, StrategyReason.DFA_BUDGET_EXCEEDED);
       }
-      if (dfaResult != null && dfaResult.matched() && prog.numLoopRegs() > 0) {
+      if (dfaResult != null && dfaResult.matched() && !parentPattern.dfaGroupZeroReliable()) {
         diagnosticDecision(
             MatchStrategy.DFA,
             StrategyDisposition.BYPASSED,
@@ -2304,6 +2307,29 @@ public final class Matcher implements MatchResult {
         && applyDeferredMatchResult(start, exact[1], prog.numCaptures(), true, false);
   }
 
+  private boolean shouldDeferNullableFind(
+      boolean regionActive, Prog prog, EnginePathOptions options) {
+    return prog.numLoopRegs() > 0
+        && !regionActive
+        && diagnosticOperation == null
+        && !findBoundsObserved
+        && !replacementNeedsCaptures
+        && !parentPattern.innerCapturesObserved()
+        && options.lazyCaptureExtraction();
+  }
+
+  private boolean deferNullableFind(int effectiveStart, int matchEnd) {
+    deferredFind = true;
+    deferredMatchStart = effectiveStart;
+    deferredMatchEnd = matchEnd;
+    groupZeroResolved = false;
+    capturesResolved = false;
+    hasMatch = true;
+    resultStatus = ResultStatus.MATCHED;
+    findExhaustedAfterTerminalEmptyMatch = false;
+    return true;
+  }
+
   private Dfa.SearchResult searchForwardEndAnchoredCandidate(InputScanner scanner, int start) {
     if (!parentPattern.shouldUseDfaEndVerification(scanner.length() - start)
         || !canUseForwardDfa()
@@ -2490,6 +2516,12 @@ public final class Matcher implements MatchResult {
       }
     }
 
+    if (fwdResult != null
+        && fwdResult.matched()
+        && shouldDeferNullableFind(regionActive, prog, options)) {
+      return deferNullableFind(effectiveStart, fwdResult.pos());
+    }
+
     // The DFA sandwich starts with a reliable nonempty match end. Start anchoring or an exact
     // prefix candidate can supply the start directly. Otherwise a reverse search looks for the
     // leftmost start at the reported end. Ambiguous starts fall through to BitState/NFA.
@@ -2565,27 +2597,11 @@ public final class Matcher implements MatchResult {
       }
     }
 
-    if (fwdResult != null && fwdResult.matched() && prog.numLoopRegs() > 0) {
+    if (fwdResult != null && fwdResult.matched() && !parentPattern.dfaGroupZeroReliable()) {
       diagnosticDecision(
           MatchStrategy.DFA,
           StrategyDisposition.BYPASSED,
           StrategyReason.EXACT_NULLABLE_LOOP_SEMANTICS_REQUIRED);
-      if (!regionActive
-          && diagnosticOperation == null
-          && !findBoundsObserved
-          && !replacementNeedsCaptures
-          && !parentPattern.innerCapturesObserved()
-          && options.lazyCaptureExtraction()) {
-        deferredFind = true;
-        deferredMatchStart = effectiveStart;
-        deferredMatchEnd = fwdResult.pos();
-        groupZeroResolved = false;
-        capturesResolved = false;
-        hasMatch = true;
-        resultStatus = ResultStatus.MATCHED;
-        findExhaustedAfterTerminalEmptyMatch = false;
-        return true;
-      }
     }
 
     return selectFindWithExactEngine(
@@ -5129,8 +5145,11 @@ public final class Matcher implements MatchResult {
     DiagnosticOperation nextOperation = diagnosticOperation;
     diagnosticOperation = null;
     try {
+      InputScanner scanner = activeScanner();
+      Prog prog = parentPattern.prog();
       boolean matched =
-          selectFindWithExactEngine(activeScanner(), deferredMatchStart, true, deferredMatchEnd);
+          resolveDeferredFindWithDfa(scanner, prog)
+              || selectFindWithExactEngine(scanner, deferredMatchStart, true, deferredMatchEnd);
       deferredFind = false;
       if (matched) {
         prepareFindTailMemo(groups[1]);
@@ -5138,6 +5157,39 @@ public final class Matcher implements MatchResult {
     } finally {
       diagnosticOperation = nextOperation;
     }
+  }
+
+  private boolean resolveDeferredFindWithDfa(InputScanner scanner, Prog prog) {
+    if (!enginePathOptions().dfa()
+        || !parentPattern.dfaGroupZeroReliable()
+        || deferredMatchEnd <= deferredMatchStart) {
+      return false;
+    }
+    if (prog.anchorStart()) {
+      return applyDeferredMatchResult(
+          deferredMatchStart, deferredMatchEnd, prog.numCaptures(), true, false);
+    }
+    if (!canUseReverseDfa()) {
+      return false;
+    }
+    Dfa revDfa = reverseDfa();
+    if (revDfa == null) {
+      return false;
+    }
+    Dfa.SearchResult revResult =
+        searchReverseDfa(revDfa, scanner, deferredMatchEnd, deferredMatchStart, true, true);
+    if (revResult == null || !revResult.matched() || revResult.ambiguous()) {
+      return false;
+    }
+    int matchStart = revResult.pos();
+    if (prog.hasTextAnchor()) {
+      Dfa.SearchResult exactEnd = searchForwardDfa(dfa(false), scanner, matchStart, true, false);
+      if (exactEnd == null || !exactEnd.matched()) {
+        return false;
+      }
+      return applyDeferredMatchResult(matchStart, exactEnd.pos(), prog.numCaptures(), true, false);
+    }
+    return applyDeferredMatchResult(matchStart, deferredMatchEnd, prog.numCaptures(), true, false);
   }
 
   /**
@@ -6727,7 +6779,9 @@ public final class Matcher implements MatchResult {
             "Runs once per find() that the reverse-inner search answers or hands over. Keep the"
                 + " search loop in ReverseInnerSearch.find.")
     private boolean search(Matcher matcher, String text, int from) {
-      if (!(matcher.activeScanner() instanceof StringInputScanner scanner)) {
+      if (matcher.shouldDeferNullableFind(
+              false, matcher.parentPattern.prog(), matcher.enginePathOptions())
+          || !(matcher.activeScanner() instanceof StringInputScanner scanner)) {
         return fallback.find(matcher, false);
       }
       if (reject != null && reject.canReject(text, scanner, from, matcher.enginePathOptions())) {

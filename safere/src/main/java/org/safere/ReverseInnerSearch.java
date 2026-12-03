@@ -1022,9 +1022,8 @@ final class ReverseInnerSearch {
     Regexp prefixAst =
         prefix.size() == 1 ? prefix.getFirst() : Regexp.concat(prefix, prefix.getFirst().flags);
     Compiler.Prepared prepared = Compiler.prepare(prefixAst);
-    // The pattern-level DFA gate requires a program without loop registers, so the prefix's
-    // program has none either.
-    Prog graph = Compiler.compile(prepared, true);
+    // Reverse prefix matching is existence-only (longest match), so compile without loop registers.
+    Prog graph = Compiler.compileForDfa(prepared, true);
     return graph == null ? null : graph.flattenedCopy();
   }
 
