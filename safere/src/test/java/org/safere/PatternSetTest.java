@@ -373,6 +373,187 @@ class PatternSetTest {
   }
 
   // ---------------------------------------------------------------------------
+  // Per-pattern flags
+  // ---------------------------------------------------------------------------
+
+  @Nested
+  @DisplayName("Per-pattern flags")
+  class PerPatternFlagsTests {
+    @Test
+    void caseInsensitiveAppliesOnlyToItsPattern() {
+      PatternSet.Builder b = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      b.add("error", Pattern.CASE_INSENSITIVE);
+      b.add("warning");
+      PatternSet set = b.compile();
+
+      assertThat(set.match("ERROR")).containsExactly(0);
+      assertThat(set.match("WARNING")).isEmpty();
+      assertThat(set.match("Error and warning")).containsExactly(0, 1);
+    }
+
+    @Test
+    void inlineFlagsOverrideAddedFlags() {
+      PatternSet.Builder b = new PatternSet.Builder(PatternSet.Anchor.ANCHOR_BOTH);
+      b.add("a(?-i)b", Pattern.CASE_INSENSITIVE);
+      PatternSet set = b.compile();
+
+      assertThat(set.match("Ab")).containsExactly(0);
+      assertThat(set.match("AB")).isEmpty();
+    }
+
+    @Test
+    void multilineAndDotallApplyPerPattern() {
+      PatternSet.Builder b = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      b.add("^two$", Pattern.MULTILINE);
+      b.add("^two$");
+      b.add("one.two", Pattern.DOTALL);
+      b.add("one.two");
+      PatternSet set = b.compile();
+
+      assertThat(set.match("one\ntwo")).containsExactly(0, 2);
+    }
+
+    @Test
+    void literalFlagTreatsPatternAsLiteralText() {
+      PatternSet.Builder b = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      b.add("a.b[", Pattern.LITERAL);
+      b.add("a.b");
+      PatternSet set = b.compile();
+
+      assertThat(set.match("a.b[")).containsExactly(0, 1);
+      assertThat(set.match("axb")).containsExactly(1);
+    }
+
+    @Test
+    void commentsFlagIgnoresWhitespaceAndComments() {
+      PatternSet.Builder b = new PatternSet.Builder(PatternSet.Anchor.ANCHOR_BOTH);
+      b.add("a b  # trailing comment", Pattern.COMMENTS);
+      b.add("a b");
+      PatternSet set = b.compile();
+
+      assertThat(set.match("ab")).containsExactly(0);
+      assertThat(set.match("a b")).containsExactly(1);
+    }
+
+    @Test
+    void unixLinesAppliesPerPattern() {
+      PatternSet.Builder b = new PatternSet.Builder(PatternSet.Anchor.ANCHOR_BOTH);
+      b.add("a.", Pattern.UNIX_LINES);
+      b.add("a.");
+      PatternSet set = b.compile();
+
+      assertThat(set.match("a\r")).containsExactly(0);
+      assertThat(set.match("a\n")).isEmpty();
+    }
+
+    @Test
+    void unicodeCaseAndCharacterClassApplyPerPattern() {
+      PatternSet.Builder b = new PatternSet.Builder(PatternSet.Anchor.ANCHOR_BOTH);
+      b.add("\u00e9", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+      b.add("\u00e9", Pattern.CASE_INSENSITIVE);
+      b.add("\\w", Pattern.UNICODE_CHARACTER_CLASS);
+      b.add("\\w");
+      PatternSet set = b.compile();
+
+      assertThat(set.match("\u00c9")).containsExactly(0, 2);
+    }
+
+    @Test
+    void flagsReportsEffectiveFlags() {
+      PatternSet.Builder b = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      b.add("a");
+      b.add("b", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+      b.add("c", Pattern.UNICODE_CHARACTER_CLASS);
+      PatternSet set = b.compile();
+
+      assertThat(set.flags(0)).isZero();
+      assertThat(set.flags(1)).isEqualTo(Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+      assertThat(set.flags(2)).isEqualTo(Pattern.UNICODE_CHARACTER_CLASS | Pattern.UNICODE_CASE);
+      assertThatThrownBy(() -> set.flags(3)).isInstanceOf(IndexOutOfBoundsException.class);
+    }
+
+    @Test
+    void addRejectsUnsupportedFlags() {
+      PatternSet.Builder b = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      assertThatThrownBy(() -> b.add("a", java.util.regex.Pattern.CANON_EQ))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("CANON_EQ");
+      assertThatThrownBy(() -> b.add("a", 0x200))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("Unsupported");
+      assertThat(b.add("a")).isZero();
+    }
+
+    @Test
+    void addValidatesPatternWithItsFlags() {
+      PatternSet.Builder b = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      assertThat(b.add("[", Pattern.LITERAL)).isZero();
+      assertThatThrownBy(() -> b.add("[")).isInstanceOf(PatternSyntaxException.class);
+      assertThatThrownBy(() -> b.add(null, 0)).isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
+    void matchesIndividuallyCompiledPatternsInEveryAnchorMode() {
+      String[] patterns = {
+        "abc", "^b", "c$", "a.c", "(?-i)Abc", "\\w+", "[a-c]+", "a b # x", "\u00e9+", "x?$"
+      };
+      int[] flagChoices = {
+        0,
+        Pattern.CASE_INSENSITIVE,
+        Pattern.MULTILINE,
+        Pattern.DOTALL,
+        Pattern.COMMENTS,
+        Pattern.LITERAL,
+        Pattern.UNIX_LINES | Pattern.MULTILINE,
+        Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE,
+        Pattern.UNICODE_CHARACTER_CLASS | Pattern.CASE_INSENSITIVE
+      };
+      String[] inputs = {
+        "", "abc", "ABC", "a\nc", "x\nb\r\nc\r\n", "ab", "\u00c9\u00e9", "a b # x", "Abc\n"
+      };
+      Random random = new Random(42);
+      for (PatternSet.Anchor anchor : PatternSet.Anchor.values()) {
+        for (int trial = 0; trial < 40; trial++) {
+          PatternSet.Builder builder = new PatternSet.Builder(anchor);
+          List<Pattern> expected = new ArrayList<>();
+          int count = 1 + random.nextInt(4);
+          for (int i = 0; i < count; i++) {
+            String pattern = patterns[random.nextInt(patterns.length)];
+            int flags = flagChoices[random.nextInt(flagChoices.length)];
+            builder.add(pattern, flags);
+            expected.add(Pattern.compile(pattern, flags));
+          }
+          // Build each set twice: once normally and once with the NFA fallback forced.
+          PatternSet.Builder fallbackBuilder = new PatternSet.Builder(anchor);
+          for (Pattern p : expected) {
+            fallbackBuilder.add(p.pattern(), p.flags());
+          }
+          PatternSet set = builder.compile();
+          PatternSet fallbackSet = fallbackBuilder.compile(1);
+          for (String input : inputs) {
+            List<Integer> want = new ArrayList<>();
+            for (int i = 0; i < expected.size(); i++) {
+              Matcher m = expected.get(i).matcher(input);
+              boolean matched =
+                  switch (anchor) {
+                    case UNANCHORED -> m.find();
+                    case ANCHOR_START -> m.lookingAt();
+                    case ANCHOR_BOTH -> m.matches();
+                  };
+              if (matched) {
+                want.add(i);
+              }
+            }
+            String description = anchor + " " + expected + " on " + input;
+            assertThat(set.match(input)).as(description).isEqualTo(want);
+            assertThat(fallbackSet.match(input)).as("fallback " + description).isEqualTo(want);
+          }
+        }
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
   // Edge cases
   // ---------------------------------------------------------------------------
 

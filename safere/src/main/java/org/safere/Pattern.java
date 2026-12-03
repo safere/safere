@@ -2768,7 +2768,7 @@ public final class Pattern implements Serializable {
           | UNICODE_CHARACTER_CLASS;
 
   /** Validates that no unsupported flag bits are set. */
-  private static void validateFlags(int flags) {
+  static void validateFlags(int flags) {
     int unsupported = flags & ~SUPPORTED_FLAGS;
     if (unsupported != 0) {
       throw new IllegalArgumentException(
@@ -2779,7 +2779,7 @@ public final class Pattern implements Serializable {
   }
 
   /** Returns JDK-compatible effective flags after applying implied flags. */
-  private static int effectiveFlags(int flags) {
+  static int effectiveFlags(int flags) {
     if ((flags & UNICODE_CHARACTER_CLASS) != 0) {
       flags |= UNICODE_CASE;
     }

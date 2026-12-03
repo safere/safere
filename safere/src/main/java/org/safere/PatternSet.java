@@ -34,6 +34,10 @@ import java.util.regex.PatternSyntaxException;
  * // matches contains id0, id1, id2
  * }</pre>
  *
+ * <p>Each pattern can be added with its own {@link Pattern} flags, such as {@link
+ * Pattern#CASE_INSENSITIVE}, through {@link Builder#add(String, int)}. A pattern's flags apply only
+ * to that pattern.
+ *
  * <p>This class is modeled on RE2's {@code RE2::Set}. The compiled automaton uses the DFA engine
  * for fast matching. If the DFA exhausts its state budget, the match falls back to running each
  * pattern individually through the NFA.
@@ -56,6 +60,7 @@ public final class PatternSet {
   private final Prog prog;
   private final int size;
   private final List<String> patterns;
+  private final int[] flags;
   private final List<Pattern> fallbackPatterns;
   private final int maxDfaStates;
 
@@ -93,12 +98,14 @@ public final class PatternSet {
       Prog prog,
       int size,
       List<String> patterns,
+      int[] flags,
       List<Pattern> fallbackPatterns,
       int maxDfaStates) {
     this.anchor = anchor;
     this.prog = prog;
     this.size = size;
     this.patterns = patterns;
+    this.flags = flags;
     this.fallbackPatterns = fallbackPatterns;
     this.maxDfaStates = maxDfaStates;
   }
@@ -121,6 +128,20 @@ public final class PatternSet {
    */
   public String pattern(int index) {
     return patterns.get(index);
+  }
+
+  /**
+   * Returns the match flags of the pattern at the given index.
+   *
+   * <p>Like {@link Pattern#flags()}, the result includes implied flags: {@link
+   * Pattern#UNICODE_CHARACTER_CLASS} implies {@link Pattern#UNICODE_CASE}.
+   *
+   * @param index the pattern index (as returned by {@link Builder#add})
+   * @return the match flags the pattern was added with
+   * @throws IndexOutOfBoundsException if index is out of range
+   */
+  public int flags(int index) {
+    return flags[index];
   }
 
   /**
@@ -275,6 +296,7 @@ public final class PatternSet {
   public static final class Builder {
     private final Anchor anchor;
     private final List<String> patterns = new ArrayList<>();
+    private final IntArrayList flags = new IntArrayList();
     private boolean compiled;
 
     /**
@@ -295,15 +317,41 @@ public final class PatternSet {
      * @throws IllegalStateException if {@link #compile()} has already been called
      */
     public int add(String pattern) {
+      return add(pattern, 0);
+    }
+
+    /**
+     * Adds a pattern to the set with the given match flags.
+     *
+     * <p>The flags have the same meaning as in {@link Pattern#compile(String, int)} and apply only
+     * to this pattern. For example, a pattern added with {@link Pattern#CASE_INSENSITIVE} matches
+     * case-insensitively while other patterns in the set remain case-sensitive. Inline flags in the
+     * pattern, such as {@code (?-i)}, can still override them.
+     *
+     * @param pattern the regular expression pattern
+     * @param flags match flags, a bit mask that may include {@link Pattern#CASE_INSENSITIVE},
+     *     {@link Pattern#MULTILINE}, {@link Pattern#DOTALL}, {@link Pattern#UNICODE_CASE}, {@link
+     *     Pattern#UNICODE_CHARACTER_CLASS}, {@link Pattern#LITERAL}, {@link Pattern#COMMENTS}, and
+     *     {@link Pattern#UNIX_LINES}
+     * @return the 0-based index assigned to this pattern
+     * @throws PatternSyntaxException if the pattern is invalid
+     * @throws IllegalArgumentException if the flags contain unsupported bits (e.g., {@code
+     *     CANON_EQ})
+     * @throws IllegalStateException if {@link #compile()} has already been called
+     */
+    public int add(String pattern, int flags) {
+      requireNonNull(pattern, "pattern");
       if (compiled) {
         throw new IllegalStateException("Cannot add patterns after compile()");
       }
+      Pattern.validateFlags(flags);
+      int effectiveFlags = Pattern.effectiveFlags(flags);
       // Validate the pattern by parsing it.
-      int parseFlags = SET_PARSE_FLAGS;
-      Parser.parse(pattern, parseFlags);
+      Parser.parse(pattern, setParseFlags(effectiveFlags));
 
       int index = patterns.size();
       patterns.add(pattern);
+      this.flags.add(effectiveFlags);
       return index;
     }
 
@@ -348,13 +396,16 @@ public final class PatternSet {
 
       int parseFlags = SET_PARSE_FLAGS;
       int size = patterns.size();
+      int[] patternFlags = flags.toArray();
 
       List<Regexp> tagged = new ArrayList<>(size);
       List<Pattern> fallbackPatterns = new ArrayList<>(size);
       for (int i = 0; i < size; i++) {
         String pattern = patterns.get(i);
-        Regexp re = Parser.parse(pattern, parseFlags);
-        fallbackPatterns.add(Pattern.compile(pattern));
+        // Each pattern's flags are recorded on its own AST nodes, so patterns with different flags
+        // can share one combined program.
+        Regexp re = Parser.parse(pattern, setParseFlags(patternFlags[i]));
+        fallbackPatterns.add(Pattern.compile(pattern, patternFlags[i]));
         Regexp haveMatch = Regexp.haveMatch(i, parseFlags);
         tagged.add(Regexp.concat(List.of(re, haveMatch), parseFlags));
       }
@@ -379,7 +430,18 @@ public final class PatternSet {
       }
 
       return new PatternSet(
-          anchor, prog, size, List.copyOf(patterns), List.copyOf(fallbackPatterns), maxDfaStates);
+          anchor,
+          prog,
+          size,
+          List.copyOf(patterns),
+          patternFlags,
+          List.copyOf(fallbackPatterns),
+          maxDfaStates);
     }
+  }
+
+  /** Returns the parse flags for a set member compiled with the given effective match flags. */
+  private static int setParseFlags(int effectiveFlags) {
+    return Pattern.toParseFlags(effectiveFlags) | ParseFlags.NEVER_CAPTURE;
   }
 }
