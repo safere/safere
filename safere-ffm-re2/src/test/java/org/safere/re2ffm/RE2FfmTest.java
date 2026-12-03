@@ -17,10 +17,9 @@ final class RE2FfmTest {
   @Test
   void compiledPatternKeepsItsNativeHandlePrivate() {
     assertThat(RE2FfmPattern.class.getDeclaredMethods())
-        .noneMatch(
-            method ->
-                method.getReturnType() == MemorySegment.class
-                    && !Modifier.isPrivate(method.getModifiers()));
+        .noneMatch(method ->
+            method.getReturnType() == MemorySegment.class
+                && !Modifier.isPrivate(method.getModifiers()));
   }
 
   @Test

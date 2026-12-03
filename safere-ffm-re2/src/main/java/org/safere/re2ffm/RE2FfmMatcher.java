@@ -157,7 +157,8 @@ public final class RE2FfmMatcher {
       return false;
     }
     matched =
-        pattern.match(inputUtf8, regionStartByte, regionEndByte, startByte, anchor, matchByteOffsets);
+        pattern.match(
+            inputUtf8, regionStartByte, regionEndByte, startByte, anchor, matchByteOffsets);
     if (matched) {
       searchBytePos =
           matchByteOffsets[0] == matchByteOffsets[1]
