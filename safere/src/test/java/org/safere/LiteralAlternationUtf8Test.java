@@ -161,7 +161,12 @@ class LiteralAlternationUtf8Test {
   @Test
   void continuationCanUseLongLiteralsWhenTheDfaFillsItsCache() {
     String regex = "banana|" + "a".repeat(4096) + "z|cherry";
-    Pattern pattern = Pattern.compile(regex);
+    // Keep start acceleration from skipping the gap that fills the DFA cache.
+    Pattern pattern =
+        Pattern.compile(regex, 0, EnginePathOptions.builder().startAcceleration(false).build());
+    StrategyDecision dfaFallback =
+        new StrategyDecision(
+            MatchStrategy.DFA, StrategyDisposition.FALLBACK, StrategyReason.DFA_BUDGET_EXCEEDED);
     String gap = "a".repeat(16_384);
     String text = "banana" + gap + "cherry";
     Pattern.setDiagnostics(recorder);
@@ -169,6 +174,7 @@ class LiteralAlternationUtf8Test {
     assertThat(matcher.find()).isTrue();
     assertThat(matcher.find()).isTrue();
     assertThat(matcher.start()).isEqualTo(6 + gap.length());
+    assertThat(operations.getLast().strategyDecisions()).contains(dfaFallback);
     assertThat(operations.getLast().boundaryStrategy())
         .isEqualTo(MatchStrategy.LITERAL_ALTERNATION);
     assertThat(matcher.find()).isFalse();
@@ -177,6 +183,7 @@ class LiteralAlternationUtf8Test {
     assertThat(utf8.find()).isTrue();
     assertThat(utf8.find()).isTrue();
     assertThat(utf8.start()).isEqualTo(6 + gap.length());
+    assertThat(operations.getLast().strategyDecisions()).contains(dfaFallback);
     assertThat(operations.getLast().boundaryStrategy())
         .isEqualTo(MatchStrategy.LITERAL_ALTERNATION);
     assertThat(utf8.find()).isFalse();
