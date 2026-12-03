@@ -5674,7 +5674,6 @@ public final class Matcher implements MatchResult {
     resetLiteralSetFallback();
 
     while (searchFrom <= textLen) {
-      startFindWork(searchFrom);
       long packed = findNextMatchPacked(searchFrom, firstEndAnchoredStart);
       firstEndAnchoredStart = END_ANCHORED_START_UNKNOWN;
       if (packed == -1L) {
@@ -5682,7 +5681,6 @@ public final class Matcher implements MatchResult {
       }
       int start = unpackStart(packed);
       int end = unpackEnd(packed);
-      prepareFindTailMemo(end);
 
       if (limit > 0 && (buffer.size / 2) >= limit - 1) {
         break;
@@ -5817,7 +5815,11 @@ public final class Matcher implements MatchResult {
         return find() ? packPositions(groups[0], groups[1]) : -1L;
       }
       int probe = searchPosition == 0 ? probeFirstSplitDelimiter(true) : END_ANCHORED_START_UNKNOWN;
-      return probe == -1 ? -1L : findNextMatchPacked(searchPosition, probe);
+      long packed = probe == -1 ? -1L : findNextMatchPacked(searchPosition, probe);
+      if (packed == -1L) {
+        clearFindTail();
+      }
+      return packed;
     }
 
     @Override
@@ -5965,6 +5967,21 @@ public final class Matcher implements MatchResult {
       return findKeywordAlternationPacked(keywordAlternation, fromIndex);
     }
 
+    // Direct delimiter scans consume their scanned prefix. Only engine searches can rescan a tail.
+    startFindWork(fromIndex);
+    long packed = searchSplitDelimiter(scanner, prog, options, fromIndex, endAnchoredStart);
+    if (packed != -1L) {
+      prepareFindTailMemo(unpackEnd(packed));
+    }
+    return packed;
+  }
+
+  private long searchSplitDelimiter(
+      InputScanner scanner,
+      Prog prog,
+      EnginePathOptions options,
+      int fromIndex,
+      int endAnchoredStart) {
     // As in doFindCore, an end-anchored pattern can locate its next match from the input end
     // instead of scanning forward from fromIndex. Do this before start acceleration.
     boolean endAnchoredDeferred = false;
