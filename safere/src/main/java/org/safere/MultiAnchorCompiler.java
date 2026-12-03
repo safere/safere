@@ -928,7 +928,7 @@ final class MultiAnchorCompiler {
       CharClassScanInfo anchoredCc =
           anchoredCandidate != null ? extractCharClassPrefix(anchoredCandidate) : null;
 
-      CharClassScanInfo ccPrefix = extractCharClassPrefix(node);
+      CharClassScanInfo ccPrefix = extractCharClassPrefix(node, anchoredCc);
       StartFacets start =
           new StartFacets(prefix, ccPrefix, fol, startAcc, anchoredPrefix, anchoredCc, null);
       RejectFacets reject =
@@ -1020,10 +1020,14 @@ final class MultiAnchorCompiler {
 
     private static NodeAnalysis withRootCharClassPrefix(Regexp node, NodeAnalysis analysis) {
       StartFacets start = analysis.start();
+      CharClassScanInfo known =
+          start.charClassPrefix() != null
+              ? start.charClassPrefix()
+              : start.anchoredCharClassPrefix();
       StartFacets completed =
           new StartFacets(
               start.prefix(),
-              extractCharClassPrefix(node),
+              extractCharClassPrefix(node, known),
               start.fixedOffsetLiteral(),
               start.startAcceleration(),
               start.anchoredPrefix(),
@@ -1980,7 +1984,52 @@ final class MultiAnchorCompiler {
   }
 
   static CharClassScanInfo extractCharClassPrefix(Regexp re) {
-    CharClassBuilder builder = new CharClassBuilder();
+    return extractCharClassPrefix(re, null);
+  }
+
+  /**
+   * Like {@link #extractCharClassPrefix(Regexp)}, but returns {@code known} when it already
+   * describes the same class, so that equal prefixes share one scan table.
+   */
+  static CharClassScanInfo extractCharClassPrefix(Regexp re, CharClassScanInfo known) {
+    CharClass cc = extractLeadingCharClass(re);
+    if (cc == null) {
+      return null;
+    }
+    if (known != null && hasRanges(known, cc)) {
+      return known;
+    }
+    return CharClassScanInfo.fromCharClass(cc);
+  }
+
+  /**
+   * Returns whether {@code scanInfo} has the same ranges as {@code cc}. Every scan table is built
+   * by {@link CharClassScanInfo#fromCharClass} from a normalized class, so equal ranges mean that
+   * {@code fromCharClass(cc)} would build an equal table.
+   */
+  static boolean hasRanges(CharClassScanInfo scanInfo, CharClass cc) {
+    int[] ranges = scanInfo.ranges();
+    int numRanges = cc.numRanges();
+    if (ranges.length != numRanges * 2) {
+      return false;
+    }
+    for (int i = 0; i < numRanges; i++) {
+      if (ranges[i * 2] != cc.lo(i) || ranges[i * 2 + 1] != cc.hi(i)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Returns the union of the classes that can match the first character of {@code re}, or {@code
+   * null} if there is none or it is too large to scan for.
+   */
+  private static CharClass extractLeadingCharClass(Regexp re) {
+    // Most patterns start with a single class: use it directly rather than copying it into a
+    // builder. Start a builder only when an alternation contributes a second class.
+    CharClass first = null;
+    CharClassBuilder builder = null;
     Deque<Regexp> work = new ArrayDeque<>();
     work.add(re);
 
@@ -2010,21 +2059,20 @@ final class MultiAnchorCompiler {
         break;
       }
 
+      CharClass leaf = null;
       switch (node.op) {
-        case LITERAL -> {
-          builder.addCharClass(literalCharClass(node.rune, node.flags));
-        }
+        case LITERAL -> leaf = literalCharClass(node.rune, node.flags);
         case LITERAL_STRING -> {
           if (node.runes == null || node.runes.length == 0) {
             return null;
           }
-          builder.addCharClass(literalCharClass(node.runes[0], node.flags));
+          leaf = literalCharClass(node.runes[0], node.flags);
         }
         case CHAR_CLASS -> {
           if (node.charClass == null || node.charClass.isEmpty()) {
             return null;
           }
-          builder.addCharClass(node.charClass);
+          leaf = node.charClass;
         }
         case ALTERNATE -> {
           if (node.nsub() == 0) {
@@ -2038,16 +2086,28 @@ final class MultiAnchorCompiler {
           return null;
         }
       }
+      if (leaf == null) {
+        continue;
+      }
+      if (first == null) {
+        first = leaf;
+      } else {
+        if (builder == null) {
+          builder = new CharClassBuilder();
+          builder.addCharClass(first);
+        }
+        builder.addCharClass(leaf);
+      }
     }
 
-    CharClass cc = builder.build();
-    if (cc.isEmpty()) {
+    CharClass cc = builder != null ? builder.build() : first;
+    if (cc == null || cc.isEmpty()) {
       return null;
     }
     if (cc.numRunes() > 0x80000) {
       return null;
     }
-    return CharClassScanInfo.fromCharClass(cc);
+    return cc;
   }
 
   static FixedOffsetLiteral extractFixedOffsetLiteral(Regexp re) {

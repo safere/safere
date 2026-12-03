@@ -515,15 +515,20 @@ public final class Pattern implements Serializable {
     return enginePathOptions.literalFastPaths() && literal != null && numCaptures == 1;
   }
 
+  /**
+   * Extracts the fast-path descriptor. {@code leadingClass} is the pattern's leading character
+   * class scan table, if any; a single-class fast path for the same class shares its tables.
+   */
   private static MatchDescriptor extractMatchDescriptor(
-      Regexp metadataAst, AstAnalysis astAnalysis, int flags) {
+      Regexp metadataAst, AstAnalysis astAnalysis, int flags, CharClassScanInfo leadingClass) {
     LiteralResult literalMatchResult = extractLiteralMatch(metadataAst);
     String literalMatch = literalMatchResult.literal();
     boolean literalFoldCase = literalMatchResult.foldCase();
     boolean hasUserCaptures = astAnalysis.hasUserCaptures();
-    CharClassScanInfo singleCharClass = extractSingleCharClass(metadataAst, hasUserCaptures);
+    CharClassScanInfo singleCharClass =
+        extractSingleCharClass(metadataAst, hasUserCaptures, leadingClass);
     KeywordAlternation keywordAlternation = extractKeywordAlternation(metadataAst, flags);
-    CharClassMatchInfo ccMatch = extractCharClassMatch(metadataAst, hasUserCaptures);
+    CharClassMatchInfo ccMatch = extractCharClassMatch(metadataAst, hasUserCaptures, leadingClass);
     int minMatchLength = astAnalysis.minMatchLength();
     if (literalMatch == null
         && singleCharClass == null
@@ -639,7 +644,12 @@ public final class Pattern implements Serializable {
     AstAnalysis astAnalysis = AstAnalysis.analyze(re);
     MultiAnchorDescriptor multiAnchor =
         MultiAnchorCompiler.compile(metadataAst, effectiveFlags, compiled.hasWordBoundary());
-    MatchDescriptor matchDescriptor = extractMatchDescriptor(metadataAst, astAnalysis, flags);
+    MatchDescriptor matchDescriptor =
+        extractMatchDescriptor(
+            metadataAst,
+            astAnalysis,
+            flags,
+            multiAnchor != null ? multiAnchor.charClassPrefix() : null);
     boolean startsWithGcb =
         compiled.hasGraphemeSemantics() && startsWithGraphemeClusterBoundary(metadataAst);
     if (compiled.hasGraphemeSemantics()) {
@@ -3214,7 +3224,10 @@ public final class Pattern implements Serializable {
     return node;
   }
 
-  /** Holds precomputed data for the character-class-match fast path. */
+  /**
+   * Holds precomputed data for the character-class-match fast path. {@code ranges} may be shared
+   * with the pattern's leading {@link CharClassScanInfo} and must not be modified.
+   */
   // TODO(#98): Replace int[] with Guava ImmutableIntArray to get proper value semantics.
   @SuppressWarnings("ArrayRecordComponent")
   record CharClassMatchInfo(int[] ranges, long bitmap0, long bitmap1, boolean allowEmpty) {}
@@ -3228,7 +3241,8 @@ public final class Pattern implements Serializable {
    * <p>Sees through the implicit group-0 CAPTURE wrapper. Returns {@code null} if the pattern has
    * any user capture groups (the fast path only produces group 0).
    */
-  private static CharClassMatchInfo extractCharClassMatch(Regexp re, boolean hasUserCaptures) {
+  private static CharClassMatchInfo extractCharClassMatch(
+      Regexp re, boolean hasUserCaptures, CharClassScanInfo leadingClass) {
     Regexp node = re;
 
     // Unwrap implicit group-0 capture.
@@ -3274,6 +3288,10 @@ public final class Pattern implements Serializable {
     if (cc.isEmpty()) {
       return null;
     }
+    if (leadingClass != null && MultiAnchorCompiler.hasRanges(leadingClass, cc)) {
+      return new CharClassMatchInfo(
+          leadingClass.ranges(), leadingClass.bitmap0(), leadingClass.bitmap1(), allowEmpty);
+    }
 
     // Build flat ranges array and precompute ASCII bitmaps.
     int numRanges = cc.numRanges();
@@ -3303,7 +3321,8 @@ public final class Pattern implements Serializable {
    * \p{javaLetter}}. The fast path only produces group 0, so patterns with user capture groups are
    * excluded.
    */
-  private static CharClassScanInfo extractSingleCharClass(Regexp re, boolean hasUserCaptures) {
+  private static CharClassScanInfo extractSingleCharClass(
+      Regexp re, boolean hasUserCaptures, CharClassScanInfo leadingClass) {
     Regexp node = re;
     if (node.op == RegexpOp.CAPTURE && node.cap == 0) {
       node = node.sub();
@@ -3314,6 +3333,9 @@ public final class Pattern implements Serializable {
     CharClass cc = node.charClass;
     if (cc.isEmpty()) {
       return null;
+    }
+    if (leadingClass != null && MultiAnchorCompiler.hasRanges(leadingClass, cc)) {
+      return leadingClass;
     }
     return CharClassScanInfo.fromCharClass(cc);
   }
