@@ -113,6 +113,28 @@ class CompilerPreparationTest {
   }
 
   @ParameterizedTest
+  @ValueSource(strings = {"\\Gfoo", "\\G\\w+,", "\\X", "a\\X+b", "\\b{g}a+"})
+  void programsTheForwardDfaCannotRunSkipItsSetup(String regex)
+      throws ReflectiveOperationException {
+    Pattern pattern = Pattern.compile(regex);
+    assertThat(pattern.forwardDfaSupported()).isFalse();
+    assertThat(field(pattern, "forwardDfaSetup")).isNull();
+    assertThat(field(pattern, "flatProg")).isNull();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"(?:[a&&b]\\X)|a+", "a+|(?:[a&&b]\\b{g})"})
+  void unreachableGraphemeInstructionsKeepTheEagerSetup(String regex)
+      throws ReflectiveOperationException {
+    // The source program has grapheme instructions, but flattening removes them.
+    Pattern pattern = Pattern.compile(regex);
+    assertThat(pattern.prog().hasGraphemeSemantics()).isTrue();
+    assertThat(pattern.forwardDfaSupported()).isTrue();
+    assertThat(field(pattern, "forwardDfaSetup")).isNotNull();
+    assertThat(((Prog) field(pattern, "flatProg")).hasGraphemeSemantics()).isFalse();
+  }
+
+  @ParameterizedTest
   @ValueSource(strings = {"(a?)*b", "(a?){0,2}b", "(a?){1,3}b"})
   void progressChecksPrepareDfaWithoutUnsupportedOnePassAnalysis(String regex)
       throws ReflectiveOperationException {
