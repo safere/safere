@@ -139,6 +139,28 @@ class TeddyVectorScanWorkTest {
     }
   }
 
+  @Test
+  void longOverlappingLiteralNearMissKeepsWorkBounded() {
+    assumeTrue(VectorScanProviders.vectorProviderAvailable(), "Vector provider is not enabled");
+    assumeTrue(TeddyVectorScan.isSupported(), "Teddy vector width is not supported");
+    String longLiteral = "a".repeat(4_096) + "z";
+    String[] alternations = {
+      longLiteral + "|banana|cherry|durian|elderberry|fig", longLiteral + "|banana|cherry"
+    };
+    String nearMisses = "a".repeat(32_768);
+    Utf8Input miss = Utf8Input.validated(nearMisses.getBytes(US_ASCII));
+    Utf8Input lateHit = Utf8Input.validated((nearMisses + "banana").getBytes(US_ASCII));
+    for (String alternation : alternations) {
+      Pattern pattern = Pattern.compile(alternation);
+      assertThat(utf8FindWork(pattern, miss, false)).isLessThanOrEqualTo(miss.length() * 8L);
+      assertThat(utf8FindWork(pattern, lateHit, true)).isLessThanOrEqualTo(lateHit.length() * 8L);
+      Utf8Matcher matcher = pattern.matcher(lateHit);
+      assertThat(matcher.find()).isTrue();
+      assertThat(matcher.start()).isEqualTo(nearMisses.length());
+      assertThat(matcher.end()).isEqualTo(lateHit.length());
+    }
+  }
+
   private static long utf8FindWork(Pattern pattern, Utf8Input input, boolean expected) {
     return WorkCounter.countWithForwardDfaStepsForTesting(
         () -> assertThat(pattern.find(input)).isEqualTo(expected));

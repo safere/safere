@@ -373,6 +373,34 @@ class TeddyVectorScanTest {
     }
   }
 
+  @Test
+  void leadingExpansionDoesNotRestartTeddyAfterDecline() {
+    assumeTrue(VectorScanProviders.vectorProviderAvailable(), "Vector provider is not enabled");
+    assumeTrue(TeddyVectorScan.isSupported(), "Teddy vector width is not supported");
+
+    String nearMissLiteral = "a".repeat(64) + "z";
+    String[] alternations = {
+      nearMissLiteral + "|banana|cherry|durian|elderberry|fig", nearMissLiteral + "|banana|cherry"
+    };
+    String prefix = "Qx" + "a".repeat(4_096);
+    Utf8Input input = Utf8Input.validated((prefix + "QQbanana").getBytes(US_ASCII));
+    for (int i = 0; i < alternations.length; i++) {
+      Pattern pattern = Pattern.compile("[QW]+(?:" + alternations[i] + ")");
+      assertThat(pattern.utf8StartAccelerator())
+          .isInstanceOf(Utf8StartAccelerator.LeadingExpansion.class);
+      ScanKind kind = i == 0 ? ScanKind.TEDDY : ScanKind.MULTI_LITERAL;
+      List<ScanEvent> events =
+          ScanAudit.captureForTesting(() -> assertThat(pattern.find(input)).isTrue());
+      assertThat(events)
+          .filteredOn(event -> event.kind() == kind && event.path() == ScanPath.DECLINED)
+          .hasSize(1);
+      Utf8Matcher matcher = pattern.matcher(input);
+      assertThat(matcher.find()).isTrue();
+      assertThat(matcher.start()).isEqualTo(prefix.length());
+      assertThat(matcher.end()).isEqualTo(input.length());
+    }
+  }
+
   private static TeddyModel[] models() {
     TeddyModel[] models = new TeddyModel[LITERALS.length];
     for (int i = 0; i < models.length; i++) {
