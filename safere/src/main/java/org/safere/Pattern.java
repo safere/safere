@@ -451,20 +451,15 @@ public final class Pattern implements Serializable {
     }
     this.defaultPreparedMatchRunner = createPreparedRunner(false);
     this.regionPreparedMatchRunner = createPreparedRunner(true);
+    this.forwardDfaSupported = computeForwardDfaSupport();
     // Literal runners answer String find() without the forward DFA, so its program and setup
-    // are built on first use by another operation.
-    if (!(defaultPreparedMatchRunner instanceof Matcher.LiteralPreparedRunner
-        || defaultPreparedMatchRunner instanceof Matcher.LiteralAlternationPreparedRunner)) {
+    // are built on first use by another operation. Programs the forward DFA cannot run never
+    // need its setup.
+    if (forwardDfaSupported
+        && !(defaultPreparedMatchRunner instanceof Matcher.LiteralPreparedRunner
+            || defaultPreparedMatchRunner instanceof Matcher.LiteralAlternationPreparedRunner)) {
       forwardDfaSetup();
     }
-    // Flattening removes unreachable instructions, so eager paths must inspect their actual
-    // prepared program. Only literal runners defer this work; their source has no grapheme or
-    // loop-register instructions, and therefore already establishes support.
-    Prog forwardProgram = flatDfaProg != null ? flatDfaProg : flatProg != null ? flatProg : prog;
-    this.forwardDfaSupported =
-        enginePathOptions.dfa()
-            && !prog.hasPreviousMatchEnd()
-            && supportsForwardDfa(forwardProgram);
     RejectPrefilter baseFindReject =
         this.innerLiteralSearch == null || !this.forwardDfaSupported ? this.rejectPrefilter : null;
     RejectPrefilter utf8FindReject =
@@ -508,6 +503,32 @@ public final class Pattern implements Serializable {
     if (SafeReMatchDiagnostics.isEnabled(listener)) {
       listener.onPatternCompiled(new PatternCompiledEvent(descriptor()));
     }
+  }
+
+  /**
+   * Returns whether the forward DFA implements every instruction of the program it would run. When
+   * the source program has instructions it does not implement, flattening may still remove them as
+   * unreachable; the flattened copy made to check is kept only if it is supported.
+   */
+  private boolean computeForwardDfaSupport() {
+    if (!enginePathOptions.dfa() || prog.hasPreviousMatchEnd()) {
+      return false;
+    }
+    // Flattening only removes unreachable instructions, so a source program that the forward DFA
+    // supports stays supported. Loop-register programs already have their flattened DFA program.
+    Prog sourceProgram = flatDfaProg != null ? flatDfaProg : prog;
+    if (supportsForwardDfa(sourceProgram)) {
+      return true;
+    }
+    if (flatDfaProg != null) {
+      return false;
+    }
+    Prog flattened = prog.flattenedCopy();
+    if (!supportsForwardDfa(flattened)) {
+      return false;
+    }
+    flatProg = flattened;
+    return true;
   }
 
   private static boolean canUseLiteralPreparedRunner(
