@@ -6084,6 +6084,15 @@ public final class Matcher implements MatchResult {
       if (result == LiteralAlternation.FALLBACK) {
         return fallback.find(matcher, regionActive);
       }
+      if (result < LiteralAlternation.FALLBACK) {
+        int from = matcher.searchFrom;
+        matcher.searchFrom = LiteralAlternation.fallbackStart(result);
+        try {
+          return fallback.find(matcher, regionActive);
+        } finally {
+          matcher.searchFrom = from;
+        }
+      }
       matcher.diagnosticBoundary(MatchStrategy.LITERAL_ALTERNATION);
       return result == LiteralAlternation.NO_MATCH
           ? matcher.applyFailedMatchResult()

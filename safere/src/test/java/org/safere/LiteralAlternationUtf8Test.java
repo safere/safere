@@ -112,14 +112,50 @@ class LiteralAlternationUtf8Test {
       assertThat(operations.getLast().forwardDfaSearchCount()).isPositive();
     }
 
-    // The initial scan can rule out most of the input before it reaches the dense tail.
-    String shortTail = "x".repeat(32_768) + "aabb".repeat(1_024);
+    // The DFA can start in the dense tail after the literal search rules out the padding.
+    String padding = "x".repeat(32_768);
+    String shortTail = padding + "aabb".repeat(1_024);
+    LiteralAlternation plan = LiteralAlternation.compile(pattern.ast(), false, true, null);
+    for (long result :
+        new long[] {
+          plan.find(shortTail, 0), plan.find(new Utf8InputScanner(shortTail.getBytes(UTF_8)), 0)
+        }) {
+      assertThat(result).isLessThan(LiteralAlternation.FALLBACK);
+      assertThat(LiteralAlternation.fallbackStart(result))
+          .isBetween(padding.length(), padding.length() + 1_024);
+    }
     assertThat(pattern.matcher(shortTail).find()).isFalse();
-    assertThat(operations.getLast().boundaryStrategy())
-        .isEqualTo(MatchStrategy.LITERAL_ALTERNATION);
+    assertThat(operations.getLast().forwardDfaSearchCount()).isPositive();
     assertThat(pattern.find(Utf8Input.validated(shortTail.getBytes(UTF_8)))).isFalse();
-    assertThat(operations.getLast().boundaryStrategy())
-        .isEqualTo(MatchStrategy.LITERAL_ALTERNATION);
+    assertThat(operations.getLast().forwardDfaSearchCount()).isPositive();
+  }
+
+  @Test
+  void denseTailHandoffPreservesBoundsAndAlternativePriority() {
+    String longer = "ababbbaaabbbbabb";
+    String shorter = longer.substring(0, longer.length() - 1);
+    for (String regex : List.of(longer + "|middle|" + shorter, shorter + "|middle|" + longer)) {
+      Pattern pattern = Pattern.compile(regex);
+      for (int denseLength : new int[] {1_020, 1_024, 1_028, 4_096}) {
+        String text = "é😀".repeat(8_192) + "aabb".repeat(denseLength / 4) + longer + "middle";
+        List<String> matches = jdkFinds(regex, text);
+        assertThat(stringFinds(pattern, text)).isEqualTo(matches);
+        assertThat(utf8Finds(pattern, text)).isEqualTo(matches);
+        String withPrefix = "middle" + text;
+        Matcher region = pattern.matcher(withPrefix).region(6, withPrefix.length());
+        java.util.regex.Matcher expected =
+            java.util.regex.Pattern.compile(regex)
+                .matcher(withPrefix)
+                .region(6, withPrefix.length());
+        while (expected.find()) {
+          assertThat(region.find()).isTrue();
+          assertThat(region.start()).isEqualTo(expected.start());
+          assertThat(region.end()).isEqualTo(expected.end());
+        }
+        assertThat(region.find()).isFalse();
+        assertThat(pattern.find(Utf8Input.validated(text.getBytes(UTF_8)))).isTrue();
+      }
+    }
   }
 
   @Test

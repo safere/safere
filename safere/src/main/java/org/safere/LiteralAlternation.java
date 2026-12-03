@@ -15,7 +15,7 @@ import java.util.Arrays;
  * <p>For long literals, both representations verify a bounded number of candidate starts. After
  * that they search disjoint windows once per alternative, in priority order. Each literal search
  * bounds verification work. When it exhausts the budget, plans with a modest DFA footprint can try
- * the DFA, and other searches switch to KMP.
+ * the DFA from the start of the unresolved window. Other searches switch to KMP.
  *
  * <p>Short-literal String searches with up to three distinct initial characters use per-literal
  * windows. With more initials, whole-String searches hop between candidates after the first window.
@@ -30,7 +30,17 @@ import java.util.Arrays;
  */
 final class LiteralAlternation {
   static final long NO_MATCH = -1;
+  // A lower result encodes a handoff at a nonzero offset.
   static final long FALLBACK = -2;
+
+  static int fallbackStart(long result) {
+    return (int) (FALLBACK - result);
+  }
+
+  private static long fallbackAt(int from) {
+    return FALLBACK - from;
+  }
+
   private static final int PROBE_LENGTH = 1_024;
   private static final int MAX_ALTERNATIVES = 8;
   private static final int WINDOW_LENGTH = 256;
@@ -130,8 +140,9 @@ final class LiteralAlternation {
   }
 
   /**
-   * Returns packed bounds, NO_MATCH, or FALLBACK. Try the literal plan before the regular engines
-   * on the initial search. Later searches only use it when an exact fallback is needed.
+   * Returns packed bounds, NO_MATCH, or a fallback result at or below FALLBACK. Try the literal
+   * plan before the regular engines on the initial search. Later searches only use it when an exact
+   * fallback is needed.
    */
   long find(String text, int from) {
     if (from != 0) {
@@ -178,6 +189,9 @@ final class LiteralAlternation {
   }
 
   private static long regionRelative(long match, int offset) {
+    if (match < FALLBACK) {
+      return fallbackAt(fallbackStart(match) - offset);
+    }
     if (match < 0) {
       return match;
     }
@@ -270,7 +284,7 @@ final class LiteralAlternation {
               end,
               longLiteralWindow,
               false,
-              tryDfaAfterProbe(tryDfa, start, position, end));
+              tryDfa && end - position > PROBE_LENGTH);
         }
         if (candidate - spanStart < DENSE_CANDIDATE_SPAN) {
           return searchGrowingWindows(text, position, end, PROBE_LENGTH, true, false);
@@ -328,7 +342,7 @@ final class LiteralAlternation {
       if (++candidates == DENSE_CANDIDATES) {
         if (longLiteralWindow != 0) {
           return searchGrowingWindows(
-              text, position, longLiteralWindow, tryDfaAfterProbe(tryDfa, from, position, length));
+              text, position, longLiteralWindow, tryDfa && length - position > PROBE_LENGTH);
         }
         if (candidate - spanStart < DENSE_CANDIDATE_SPAN) {
           // For a dense range near the start, retry with the DFA. The retried prefix is
@@ -344,14 +358,6 @@ final class LiteralAlternation {
       candidate = findUtf8Candidate(text, position);
     } while (candidate >= 0);
     return NO_MATCH;
-  }
-
-  private boolean tryDfaAfterProbe(boolean tryDfa, int start, int position, int end) {
-    // The DFA would restart at start. Keep the literal scan when replaying the skipped prefix
-    // would inspect more positions than one pass per alternative over the remaining input.
-    return tryDfa
-        && end - start > PROBE_LENGTH
-        && position - start <= (long) literals.length * (end - position);
   }
 
   /**
@@ -487,7 +493,8 @@ final class LiteralAlternation {
               ? text.indexOfWithin(literal, failures[i], from, bestStart - 1, literals.length)
               : text.indexOfWithin(literal, failures[i], from, bestStart - 1);
       if (idx == FALLBACK) {
-        return FALLBACK;
+        // Only the earlier windows have ruled out every alternative.
+        return fallbackAt(from);
       }
       if (idx >= 0) {
         bestStart = idx;
@@ -533,7 +540,8 @@ final class LiteralAlternation {
       if (literal.length() > SHORT_LITERAL_LENGTH) {
         idx = indexOfLongLiteral(text, literal, failures[i], from, searchEnd, tryDfa);
         if (idx == FALLBACK) {
-          return FALLBACK;
+          // Only the earlier windows have ruled out every alternative.
+          return fallbackAt(from);
         }
       } else {
         int literalFrom = from;

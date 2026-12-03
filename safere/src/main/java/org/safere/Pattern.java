@@ -740,9 +740,35 @@ public final class Pattern implements Serializable {
         enginePathOptions.literalFastPaths()
             ? literalAlternation.find(scanner, 0)
             : LiteralAlternation.FALLBACK;
+    if (match < LiteralAlternation.FALLBACK) {
+      return findAfterLiteralAlternation(scanner, LiteralAlternation.fallbackStart(match), null);
+    }
     return match == LiteralAlternation.FALLBACK
         ? findWithoutDiagnostics(scanner)
         : match != LiteralAlternation.NO_MATCH;
+  }
+
+  /** Continues an existence search for complete literals from the first unresolved start. */
+  private boolean findAfterLiteralAlternation(
+      Utf8InputScanner scanner, int from, DiagnosticAccumulator diagnostics) {
+    if (diagnostics != null) {
+      diagnostics.participate(MatchStrategy.DFA, StrategyRole.REJECT_PREFILTER);
+      diagnostics.incrementForwardDfaSearchCount();
+    }
+    Dfa.SearchResult result =
+        forwardExistenceDfa().searchExists(scanner, from, false, false, AdaptiveBackoff.NEUTRAL);
+    if (result != null) {
+      if (diagnostics != null) {
+        diagnostics.boundary(MatchStrategy.DFA);
+      }
+      return result.matched();
+    }
+    if (diagnostics != null) {
+      diagnostics.decision(
+          MatchStrategy.DFA, StrategyDisposition.FALLBACK, StrategyReason.DFA_BUDGET_EXCEEDED);
+      diagnostics.boundary(MatchStrategy.LITERAL_ALTERNATION);
+    }
+    return literalAlternation.findAfterDfa(scanner, from) != LiteralAlternation.NO_MATCH;
   }
 
   /**
@@ -897,6 +923,10 @@ public final class Pattern implements Serializable {
     }
     if (literalAlternation != null && enginePathOptions.literalFastPaths()) {
       long match = literalAlternation.find(scanner, 0);
+      if (match < LiteralAlternation.FALLBACK) {
+        return findAfterLiteralAlternation(
+            scanner, LiteralAlternation.fallbackStart(match), diagnostics);
+      }
       if (match != LiteralAlternation.FALLBACK) {
         diagnostics.boundary(MatchStrategy.LITERAL_ALTERNATION);
         return match != LiteralAlternation.NO_MATCH;
