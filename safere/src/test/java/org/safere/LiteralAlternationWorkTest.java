@@ -46,6 +46,39 @@ class LiteralAlternationWorkTest {
   }
 
   @Test
+  void earlyShortMatchSkipsUnrelatedLongAlternatives() {
+    String text = "hit" + "x".repeat(65_536);
+    for (int length : new int[] {64, 1_024, 8_192}) {
+      Pattern pattern = Pattern.compile("a".repeat(length) + "|be|cat|dog|egg|hit");
+      assertThat(work(pattern, text)).isPositive().isLessThan(32);
+      assertThat(utf8Work(pattern, text, true)).isPositive().isLessThan(32);
+    }
+  }
+
+  @Test
+  void longLiteralVerificationStaysBoundedAsNeedlesAndInputGrow() {
+    for (int length : new int[] {64, 512, 2_048, 16_384}) {
+      String literal = "a".repeat(length - 2) + "ba";
+      Pattern pattern = Pattern.compile(literal + "|middle|end");
+      // At twice the literal length, later windows cannot dilute the cost of repeated
+      // lookahead if the search starts with a window smaller than the longest literal.
+      for (int inputLength : new int[] {2 * length, 16 * length}) {
+        String text = "a".repeat(inputLength);
+        long stringWork =
+            WorkCounter.countForTesting(() -> assertThat(pattern.matcher(text).find()).isFalse());
+        assertThat(stringWork)
+            .as("String with literal length %d and input length %d", length, inputLength)
+            .isPositive()
+            .isLessThan(16L * inputLength);
+        assertThat(utf8Work(pattern, text, false))
+            .as("UTF-8 with literal length %d and input length %d", length, inputLength)
+            .isPositive()
+            .isLessThan(16L * inputLength);
+      }
+    }
+  }
+
+  @Test
   void repeatedSparseMatchesDoNotRescanTheRemainingTail() {
     Pattern pattern = Pattern.compile("apple|banana|cherry");
     for (int gap : new int[] {1, 1_024, 4_096}) {
