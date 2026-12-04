@@ -366,7 +366,10 @@ public final class PatternSet {
         combined = Regexp.alternate(tagged, parseFlags);
       }
 
-      Prog prog = Compiler.compile(Compiler.prepare(combined), false, false, maxInst);
+      // Compile for DFA execution so nullable repetitions do not emit LOOP_ENTER/PROGRESS_CHECK
+      // instructions, which the DFA cannot track and would treat as skippable. PatternSet only
+      // reports match existence without captures, so empty-stop splitting is unnecessary.
+      Prog prog = Compiler.compileForDfa(Compiler.prepare(combined), false, false, maxInst);
       if (prog == null) {
         throw new IllegalArgumentException("compiled pattern set too large");
       }

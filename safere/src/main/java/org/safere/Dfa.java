@@ -510,6 +510,10 @@ final class Dfa {
   }
 
   static Dfa forPatternSet(Prog prog, int maxStates, Setup setup) {
+    if (prog.numLoopRegs() != 0) {
+      throw new IllegalArgumentException(
+          "PatternSet DFA requires a program compiled without loop registers");
+    }
     return new Dfa(prog, maxStates, setup, true, null, null, null, false, true);
   }
 

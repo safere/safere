@@ -1130,6 +1130,179 @@ class PatternSetTest {
     private record ThreadResult(long threadId, Dfa dfa, Dfa.Setup setup) {}
   }
 
+  @Nested
+  @DisplayName("Quantified zero-width assertions")
+  class QuantifiedZeroWidthAssertionTests {
+    @Test
+    void quantifiedAssertionsDoNotSkipMandatoryIterations() {
+      assertThat(compileSingle(PatternSet.Anchor.UNANCHORED, "\\z+a").match("a")).isEmpty();
+      assertThat(compileSingle(PatternSet.Anchor.ANCHOR_START, "\\z+a").match("a")).isEmpty();
+      assertThat(compileSingle(PatternSet.Anchor.ANCHOR_START, "\\b+").match("\r\n")).isEmpty();
+      assertThat(compileSingle(PatternSet.Anchor.UNANCHORED, ".{2}\\z+").match("_Ka\n")).isEmpty();
+      assertThat(compileSingle(PatternSet.Anchor.UNANCHORED, "(?x)\\z +a").match("a")).isEmpty();
+      assertThat(compileSingle(PatternSet.Anchor.UNANCHORED, "(?x)\\b +").match("\r\n")).isEmpty();
+
+      // Positive cases still match when the assertion actually holds.
+      assertThat(compileSingle(PatternSet.Anchor.UNANCHORED, "\\z+").match("abc"))
+          .containsExactly(0);
+      assertThat(compileSingle(PatternSet.Anchor.ANCHOR_BOTH, "a\\z+").match("a"))
+          .containsExactly(0);
+      assertThat(compileSingle(PatternSet.Anchor.UNANCHORED, ".{2}\\z+").match("ab"))
+          .containsExactly(0);
+      assertThat(compileSingle(PatternSet.Anchor.ANCHOR_START, "\\b+").match("a"))
+          .containsExactly(0);
+      assertThat(compileSingle(PatternSet.Anchor.UNANCHORED, "(?m)^+a").match("b\na"))
+          .containsExactly(0);
+      assertThat(compileSingle(PatternSet.Anchor.UNANCHORED, "(?m)^+a").match("ba")).isEmpty();
+    }
+
+    @Test
+    void quantifiedZeroWidthPatternsMatchStandalonePatternAndFallbackAcrossAnchors() {
+      List<String> patterns =
+          List.of(
+              "\\z+a",
+              "\\z+?a",
+              "\\z++a",
+              "\\z{1,3}a",
+              "\\z{1,3}?a",
+              "\\z{2,3}a",
+              "\\z{2}a",
+              "\\z{0,3}a",
+              "\\z*a",
+              "(?:\\z+)+a",
+              "\\Z+a",
+              "\\A+a",
+              "^+a",
+              "$+a",
+              "(?m)^+a",
+              "(?m)$+a",
+              "(?d)$+a",
+              "\\b+",
+              "\\b++",
+              "\\b{1,3}",
+              "\\b{1,3}?",
+              "\\b{2,3}",
+              "\\b{2}",
+              "(?:\\b{1,2}){2,3}",
+              "\\B+",
+              "(?U)\\b+",
+              "(?<g>\\z)+a",
+              ".{2}\\z+",
+              "(?x)\\z +a",
+              "(?x)\\b +",
+              "(?:\\z|x)+",
+              "(?:\\z|x){2,3}",
+              "(?:\\z|x){0,2}y",
+              "(?:\\b|x)+",
+              "(?:\\b|x)*",
+              "(?:\\b|x){1,3}",
+              "(?:\\b|x){0,2}y",
+              "(?:\\A|x){2,3}",
+              "(?:^|x)+y",
+              "(?:\\z|x){2,3}y",
+              "(?:\\z|x){2,3}?y",
+              "(?:(?:\\z|x){1,2})+y");
+      List<String> graphemePatterns = List.of("\\b{g}+", "\\b{g}+a", "\\b{g}+\\u0301");
+      List<String> inputs =
+          List.of(
+              "", "a", "ba", "x", "xa", "xy", "xxy", "y", "\n", "\r\n", "a\n", "b\na", "_Ka\n",
+              "ab", "a b", "---", "\u00e9", "\u03b1", "e\u0301");
+
+      for (PatternSet.Anchor anchor : PatternSet.Anchor.values()) {
+        assertParityWithStandaloneAndFallback(anchor, patterns, inputs, false);
+        assertParityWithStandaloneAndFallback(anchor, graphemePatterns, inputs, true);
+      }
+    }
+
+    private static void assertParityWithStandaloneAndFallback(
+        PatternSet.Anchor anchor,
+        List<String> patterns,
+        List<String> inputs,
+        boolean expectGraphemeSemantics) {
+      PatternSet.Builder multiBuilder = new PatternSet.Builder(anchor);
+      PatternSet.Builder fallbackBuilder = new PatternSet.Builder(anchor);
+      List<Pattern> standalone = new ArrayList<>(patterns.size());
+      for (String p : patterns) {
+        multiBuilder.add(p);
+        fallbackBuilder.add(p);
+        standalone.add(Pattern.compile(p));
+      }
+      PatternSet multi = multiBuilder.compile();
+      PatternSet fallback = fallbackBuilder.compile(1);
+      assertThat(multi.prog().numLoopRegs()).as("anchor=%s", anchor).isZero();
+      assertThat(multi.prog().hasPreviousMatchEnd()).isFalse();
+      assertThat(multi.prog().hasGraphemeClusterInstruction()).isFalse();
+      assertThat(multi.prog().hasGraphemeSemantics())
+          .as("anchor=%s", anchor)
+          .isEqualTo(expectGraphemeSemantics);
+
+      for (String input : inputs) {
+        List<Integer> expected = new ArrayList<>();
+        for (int i = 0; i < standalone.size(); i++) {
+          Matcher m = standalone.get(i).matcher(input);
+          boolean matched =
+              switch (anchor) {
+                case UNANCHORED -> m.find();
+                case ANCHOR_START -> m.lookingAt();
+                case ANCHOR_BOTH -> m.matches();
+              };
+          if (matched) {
+            expected.add(i);
+          }
+        }
+        assertThat(multi.match(input))
+            .as("multi PatternSet anchor=%s input=%s", anchor, input)
+            .isEqualTo(expected);
+        assertThat(multi.cachedDfa()).isNotNull();
+        assertThat(multi.cachedDfa().lastSearchBailed())
+            .as("multi PatternSet DFA bailed anchor=%s input=%s", anchor, input)
+            .isFalse();
+        assertThat(fallback.match(input))
+            .as("fallback PatternSet anchor=%s input=%s", anchor, input)
+            .isEqualTo(expected);
+      }
+
+      // Also check single-pattern sets (different AST shape without top-level ALTERNATE).
+      for (int i = 0; i < patterns.size(); i++) {
+        String p = patterns.get(i);
+        PatternSet single = compileSingle(anchor, p);
+        assertThat(single.prog().numLoopRegs()).as("single /%s/ anchor=%s", p, anchor).isZero();
+        for (String input : inputs) {
+          Matcher m = standalone.get(i).matcher(input);
+          boolean matched =
+              switch (anchor) {
+                case UNANCHORED -> m.find();
+                case ANCHOR_START -> m.lookingAt();
+                case ANCHOR_BOTH -> m.matches();
+              };
+          assertThat(single.matches(input))
+              .as("single /%s/ anchor=%s input=%s", p, anchor, input)
+              .isEqualTo(matched);
+          assertThat(single.cachedDfa()).isNotNull();
+          assertThat(single.cachedDfa().lastSearchBailed())
+              .as("single /%s/ DFA bailed anchor=%s input=%s", p, anchor, input)
+              .isFalse();
+        }
+      }
+    }
+
+    @Test
+    void forPatternSetRejectsProgramWithLoopRegisters() {
+      Prog prog = Compiler.compile(Parser.parse("\\z+a", ParseFlags.LIKE_PERL));
+      assertThat(prog.numLoopRegs()).isPositive();
+      Dfa.Setup setup = Dfa.buildSetup(prog);
+      assertThatThrownBy(() -> Dfa.forPatternSet(prog, PatternSet.DEFAULT_MAX_DFA_STATES, setup))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("loop registers");
+    }
+
+    private static PatternSet compileSingle(PatternSet.Anchor anchor, String pattern) {
+      PatternSet.Builder builder = new PatternSet.Builder(anchor);
+      builder.add(pattern);
+      return builder.compile();
+    }
+  }
+
   private static List<Integer> freshDfaMatch(PatternSet set, String text, boolean anchored) {
     Prog prog = set.prog();
     Dfa fresh = Dfa.forPatternSet(prog, PatternSet.DEFAULT_MAX_DFA_STATES, Dfa.buildSetup(prog));
