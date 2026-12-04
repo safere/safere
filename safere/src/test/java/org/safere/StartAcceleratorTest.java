@@ -1140,6 +1140,59 @@ class StartAcceleratorTest {
         .containsExactly("alpha    # nope beta", " gamma");
   }
 
+  @Test
+  void charClassRegionCandidateFindsLowSurrogatesAndClipsAtRegionBounds() {
+    String intactPair = "\uD800\uDC00";
+    // Backing string: "pp\uD800\uDC00qq\uD800\uDC00rr"
+    // Region [4, 9) = "qq\uD800\uDC00r": '\uD800' at 2, '\uDC00' at 3, 'r' at 4.
+    String backing = "pp" + intactPair + "qq" + intactPair + "rr";
+    StringRegionInputScanner hitRegion = new StringRegionInputScanner(backing, 4, 9);
+    // Region [4, 7) = "qq\uD800": clips just before '\uDC00'.
+    StringRegionInputScanner clippedRegion = new StringRegionInputScanner(backing, 4, 7);
+
+    // 1. Single low surrogate (singleUtf16 >= 0, utf16CodeUnitScan == true).
+    CharClassScanInfo singleLowInfo =
+        CharClassScanInfo.fromCharClass(new CharClassBuilder().addRune('\uDC00').build());
+    StringStartAccelerator.CharClass singleLow =
+        StringStartAccelerator.CharClass.create(singleLowInfo, /* searchesEveryUtf16Unit= */ true);
+    assertThat(singleLow.utf16CodeUnitScan()).isTrue();
+    assertThat(singleLow.singleUtf16()).isEqualTo('\uDC00');
+    assertThat(StringStartAccelerator.findNextCandidate(singleLow, hitRegion, 0, false))
+        .isEqualTo(3);
+    assertThat(StringStartAccelerator.findNextCandidate(singleLow, hitRegion, 3, false))
+        .isEqualTo(3);
+    assertThat(StringStartAccelerator.findNextCandidate(singleLow, hitRegion, 4, false))
+        .isEqualTo(-1);
+    assertThat(StringStartAccelerator.findNextCandidate(singleLow, clippedRegion, 0, false))
+        .isEqualTo(-1);
+
+    // 2. Multi-member low-surrogate class (singleUtf16 == -1, utf16CodeUnitScan == true).
+    CharClassScanInfo multiLowInfo =
+        CharClassScanInfo.fromCharClass(
+            new CharClassBuilder().addRune('r').addRune('\uDC00').build());
+    StringStartAccelerator.CharClass multiLow =
+        StringStartAccelerator.CharClass.create(multiLowInfo, /* searchesEveryUtf16Unit= */ true);
+    assertThat(multiLow.utf16CodeUnitScan()).isTrue();
+    assertThat(multiLow.singleUtf16()).isEqualTo(-1);
+    assertThat(StringStartAccelerator.findNextCandidate(multiLow, hitRegion, 0, false))
+        .isEqualTo(3);
+    assertThat(StringStartAccelerator.findNextCandidate(multiLow, hitRegion, 4, false))
+        .isEqualTo(4);
+    assertThat(StringStartAccelerator.findNextCandidate(multiLow, clippedRegion, 0, false))
+        .isEqualTo(-1);
+
+    // 3. Same class with code-point scanning (utf16CodeUnitScan == false) skips the low surrogate
+    // inside the intact surrogate pair and finds 'r' at region offset 4 instead.
+    StringStartAccelerator.CharClass codePointScan =
+        StringStartAccelerator.CharClass.create(multiLowInfo, /* searchesEveryUtf16Unit= */ false);
+    assertThat(codePointScan.utf16CodeUnitScan()).isFalse();
+    assertThat(codePointScan.singleUtf16()).isEqualTo(-1);
+    assertThat(StringStartAccelerator.findNextCandidate(codePointScan, hitRegion, 0, false))
+        .isEqualTo(4);
+    assertThat(StringStartAccelerator.findNextCandidate(codePointScan, clippedRegion, 0, false))
+        .isEqualTo(-1);
+  }
+
   private static boolean isVectorApiAvailable() {
     try {
       Class.forName("jdk.incubator.vector.ByteVector");
