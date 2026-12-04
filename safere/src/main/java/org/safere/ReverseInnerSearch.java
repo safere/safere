@@ -1021,11 +1021,10 @@ final class ReverseInnerSearch {
         prefix.size() == 1 ? prefix.getFirst() : Regexp.concat(prefix, prefix.getFirst().flags);
     // pivot.prefix is sliced from prepared.simplifiedSource() and already checked for unsupported
     // assertions and ops, so skip re-running Simplifier.simplify. Reverse prefix matching is
-    // existence-only (longest match), so compile without loop registers and cap compilation at
-    // MAX_PREFIX_PROGRAM_SIZE so oversized prefixes stop before flattening; the caller also checks
-    // the flattened size because flattening can expand instruction count.
-    Prog graph =
-        Compiler.compileSimplifiedUnanchoredForDfa(prefixAst, true, MAX_PREFIX_PROGRAM_SIZE);
+    // existence-only (longest match), so compile without loop registers. Apply the prefix budget
+    // before flattening. The caller also checks the flattened size because flattening can expand
+    // the instruction count.
+    Prog graph = Compiler.compileSimplifiedReversePrefix(prefixAst, MAX_PREFIX_PROGRAM_SIZE);
     return graph == null ? null : graph.flattenedCopy();
   }
 

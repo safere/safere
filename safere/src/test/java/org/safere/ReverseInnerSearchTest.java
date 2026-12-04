@@ -402,34 +402,45 @@ class ReverseInnerSearchTest {
         .isLessThanOrEqualTo(ReverseInnerSearch.MAX_PREFIX_PROGRAM_SIZE);
     assertPrefixProgMatchesUnconstrained(smallNullable, "(?:(a?)*){20}");
 
-    // Just under the raw compile cap (graph=510, flat=508): accepted identically to uncapped.
+    // Just under the raw compile cap: accepted identically to uncapped.
     Pattern nearCap = Pattern.compile("\\p{L}{1,126}\\s*\\p{N}{1,126}\\s*=");
     assertThat(nearCap.reverseInnerSearch()).isNotNull();
     assertThat(nearCap.reverseInnerSearch().reversePrefixProg().size())
         .isLessThanOrEqualTo(ReverseInnerSearch.MAX_PREFIX_PROGRAM_SIZE);
     assertPrefixProgMatchesUnconstrained(nearCap, "\\p{L}{1,126}\\s*\\p{N}{1,126}\\s*");
 
-    // Raw compiled graph exceeds MAX_PREFIX_PROGRAM_SIZE (graph=514) even though flattening would
-    // shrink to 512: proves the compile-time cap stops compilation before flattening.
-    Prog uncappedNearOver =
-        Compiler.compileForDfa(
-            Compiler.prepare(
-                Parser.parse("\\p{L}{1,127}\\s*\\p{N}{1,127}\\s*", ParseFlags.LIKE_PERL)),
-            true,
-            false);
-    assertThat(uncappedNearOver.size()).isGreaterThan(ReverseInnerSearch.MAX_PREFIX_PROGRAM_SIZE);
-    assertThat(uncappedNearOver.flattenedCopy().size())
-        .isLessThanOrEqualTo(ReverseInnerSearch.MAX_PREFIX_PROGRAM_SIZE);
-    assertRejection("\\p{L}{1,127}\\s*\\p{N}{1,127}\\s*=", Rejection.PREFIX_SIZE);
+    // The prefix fits exactly once the two unused unanchored scan instructions are accounted for.
+    String atCapPrefix = "\\p{L}{1,127}\\s*\\p{N}{1,127}\\s*";
+    Pattern atCap = Pattern.compile(atCapPrefix + "=");
+    assertThat(atCap.reverseInnerSearch()).isNotNull();
+    assertThat(atCap.reverseInnerSearch().mode()).isEqualTo(Mode.DFA);
+    assertPrefixProgMatchesUnconstrained(atCap, atCapPrefix);
+    Prog atCapGraph =
+        Compiler.compileSimplifiedReversePrefix(
+            simplified(atCapPrefix), ReverseInnerSearch.MAX_PREFIX_PROGRAM_SIZE);
+    assertThat(atCapGraph.size()).isEqualTo(ReverseInnerSearch.MAX_PREFIX_PROGRAM_SIZE + 2);
+    assertThat(atCapGraph.hasTextAnchor()).isFalse();
+    String text = "a".repeat(1024) + "1=";
+    Matcher atCapMatcher = atCap.matcher(text);
+    assertThat(atCapMatcher.find()).isTrue();
+    assertThat(atCapMatcher.start()).isEqualTo(1024 - 127);
+    assertThat(atCapMatcher.end()).isEqualTo(text.length());
+    assertThat(atCap.matcher("a".repeat(1024) + "1a=").find()).isFalse();
+
+    String graphOverPrefix = "\\p{L}{1,127}\\s*\\p{N}{1,128}\\s*";
+    assertThat(
+            Compiler.compileSimplifiedReversePrefix(
+                simplified(graphOverPrefix), ReverseInnerSearch.MAX_PREFIX_PROGRAM_SIZE))
+        .isNull();
+    assertRejection(graphOverPrefix + "=", Rejection.PREFIX_SIZE);
 
     // Raw compiled graph fits under the cap, but flattening expands past MAX_PREFIX_PROGRAM_SIZE:
     // proves the post-flatten size check remains enforced.
-    Prog uncappedFlattenOver =
-        Compiler.compileForDfa(
-            Compiler.prepare(Parser.parse("(?:(a?)*){70}", ParseFlags.LIKE_PERL)), true, false);
-    assertThat(uncappedFlattenOver.size())
-        .isLessThanOrEqualTo(ReverseInnerSearch.MAX_PREFIX_PROGRAM_SIZE);
-    assertThat(uncappedFlattenOver.flattenedCopy().size())
+    Prog flattenOver =
+        Compiler.compileSimplifiedReversePrefix(
+            simplified("(?:(a?)*){70}"), ReverseInnerSearch.MAX_PREFIX_PROGRAM_SIZE);
+    assertThat(flattenOver).isNotNull();
+    assertThat(flattenOver.flattenedCopy().size())
         .isGreaterThan(ReverseInnerSearch.MAX_PREFIX_PROGRAM_SIZE);
     assertRejection("(?:(a?)*){70}y", Rejection.PREFIX_SIZE);
 

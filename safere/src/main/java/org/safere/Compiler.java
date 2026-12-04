@@ -32,6 +32,9 @@ final class Compiler extends Walker<Compiler.Frag> {
   /** Maximum number of instructions allowed by default. */
   static final int DEFAULT_MAX_INST = 1_000_000;
 
+  /** An unanchored scan loop has one consuming instruction and one split. */
+  private static final int UNANCHORED_LOOP_INST_COUNT = 2;
+
   private final Prog prog;
   private boolean failed;
   private boolean reversed;
@@ -145,19 +148,15 @@ final class Compiler extends Walker<Compiler.Frag> {
   }
 
   /**
-   * Compiles an already-simplified, unanchored AST for DFA execution without re-running {@link
-   * Simplifier#simplify}.
+   * Compiles an already-simplified prefix for reverse DFA search from the pivot.
    *
-   * <p>For internal callers slicing an unanchored prefix out of {@link Prepared#simplifiedSource()}
-   * to compile an existence/longest-match DFA program (which ignores capture slots and omits loop
-   * registers). Kept DFA-only because {@code numCaptures} is fixed to {@code 1}.
+   * <p>The search always starts at the pivot. Allow the two instructions for the unused unanchored
+   * entry outside the prefix budget. This preserves the existing DFA fast paths for an AST with no
+   * text anchor. The DFA ignores capture slots and omits loop registers.
    */
-  static Prog compileSimplifiedUnanchoredForDfa(Regexp simplified, boolean reversed, int maxInst) {
-    if (simplified == null) {
-      return null;
-    }
+  static Prog compileSimplifiedReversePrefix(Regexp simplified, int maxPrefixInst) {
     Prepared prepared = new Prepared(simplified, simplified, 1, false, false, false, false);
-    return compile(prepared, reversed, true, false, maxInst);
+    return compile(prepared, true, true, false, maxPrefixInst + UNANCHORED_LOOP_INST_COUNT);
   }
 
   static Prog compile(Prepared prepared, boolean reversed) {
