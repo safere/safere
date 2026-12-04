@@ -144,6 +144,22 @@ final class Compiler extends Walker<Compiler.Frag> {
         stripped, sre, numCaptures, isAnchorStart, isAnchorEnd, isDollarEnd, dollarUnixLines);
   }
 
+  /**
+   * Compiles an already-simplified, unanchored AST for DFA execution without re-running {@link
+   * Simplifier#simplify}.
+   *
+   * <p>For internal callers slicing an unanchored prefix out of {@link Prepared#simplifiedSource()}
+   * to compile an existence/longest-match DFA program (which ignores capture slots and omits loop
+   * registers). Kept DFA-only because {@code numCaptures} is fixed to {@code 1}.
+   */
+  static Prog compileSimplifiedUnanchoredForDfa(Regexp simplified, boolean reversed, int maxInst) {
+    if (simplified == null) {
+      return null;
+    }
+    Prepared prepared = new Prepared(simplified, simplified, 1, false, false, false, false);
+    return compile(prepared, reversed, true, false, maxInst);
+  }
+
   static Prog compile(Prepared prepared, boolean reversed) {
     return compile(prepared, reversed, false);
   }
