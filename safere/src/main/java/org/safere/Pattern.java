@@ -118,12 +118,15 @@ public final class Pattern implements Serializable {
   private final transient Prog prog;
 
   /**
-   * Flattened copies of {@link #prog} for the DFA. Built in the constructor unless the default
-   * {@code find()} runner never uses the forward DFA; then built on first use. Patterns with loop
-   * registers always build them eagerly, since that requires a separate compilation.
+   * Flattened copy of {@link #prog}. Built in the constructor unless deferred (literal runners and
+   * loop-register patterns), and built lazily on first access via {@link #flatProg()}.
    */
   private transient volatile Prog flatProg;
 
+  /**
+   * Flattened forward DFA program. Built eagerly for loop-register patterns when DFA execution is
+   * enabled (since it requires a separate compilation), and otherwise aliases {@link #flatProg()}.
+   */
   private transient volatile Prog flatDfaProg;
 
   /** Whether the forward DFA supports {@link #flatDfaProg()}, known without building it. */
@@ -347,7 +350,6 @@ public final class Pattern implements Serializable {
     this.flags = flags;
     this.prog = prog;
     if (enginePathOptions.dfa() && prog.numLoopRegs() > 0) {
-      this.flatProg = prog.flattenedCopy();
       int emptyStopBudget =
           (int)
               Math.min(
@@ -360,8 +362,9 @@ public final class Pattern implements Serializable {
         this.dfaGroupZeroReliable = true;
       } else {
         Prog existenceDfaProg = Compiler.compileForDfa(prepared, false, false);
-        this.flatDfaProg =
-            existenceDfaProg != null ? existenceDfaProg.flattenedCopy() : this.flatProg;
+        if (existenceDfaProg != null) {
+          this.flatDfaProg = existenceDfaProg.flattenedCopy();
+        }
         this.dfaGroupZeroReliable = false;
       }
     } else {
@@ -1904,14 +1907,15 @@ public final class Pattern implements Serializable {
 
   /**
    * Returns the flattened program executed by forward DFAs and {@link StartRegisterSearch},
-   * building it lazily when the pattern has no loop registers. Returns {@code null} when DFA
-   * execution is disabled.
+   * building it lazily when no separate DFA program was prepared at construction time. Returns
+   * {@code null} when DFA execution is disabled.
    */
   Prog flatDfaProg() {
     Prog p = flatDfaProg;
     if (p == null && enginePathOptions.dfa()) {
-      // Only reached without loop registers, where the DFA program is the flattened program.
-      // Unsynchronized publication is benign because flatProg() returns one shared instance.
+      // Reached when no separate DFA program was built at construction time, so the flattened
+      // program is shared. Unsynchronized publication is benign because flatProg() returns one
+      // shared instance.
       p = flatProg();
       flatDfaProg = p;
     }
