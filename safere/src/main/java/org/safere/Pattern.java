@@ -451,20 +451,11 @@ public final class Pattern implements Serializable {
     }
     this.defaultPreparedMatchRunner = createPreparedRunner(false);
     this.regionPreparedMatchRunner = createPreparedRunner(true);
-    // Literal runners answer String find() without the forward DFA, so its program and setup
-    // are built on first use by another operation.
-    if (!(defaultPreparedMatchRunner instanceof Matcher.LiteralPreparedRunner
-        || defaultPreparedMatchRunner instanceof Matcher.LiteralAlternationPreparedRunner)) {
+    this.forwardDfaSupported = computeForwardDfaSupport();
+    // Programs the forward DFA cannot run never need its setup.
+    if (forwardDfaSupported && defaultFindUsuallyRunsForwardDfa()) {
       forwardDfaSetup();
     }
-    // Flattening removes unreachable instructions, so eager paths must inspect their actual
-    // prepared program. Only literal runners defer this work; their source has no grapheme or
-    // loop-register instructions, and therefore already establishes support.
-    Prog forwardProgram = flatDfaProg != null ? flatDfaProg : flatProg != null ? flatProg : prog;
-    this.forwardDfaSupported =
-        enginePathOptions.dfa()
-            && !prog.hasPreviousMatchEnd()
-            && supportsForwardDfa(forwardProgram);
     RejectPrefilter baseFindReject =
         this.innerLiteralSearch == null || !this.forwardDfaSupported ? this.rejectPrefilter : null;
     RejectPrefilter utf8FindReject =
@@ -508,6 +499,73 @@ public final class Pattern implements Serializable {
     if (SafeReMatchDiagnostics.isEnabled(listener)) {
       listener.onPatternCompiled(new PatternCompiledEvent(descriptor()));
     }
+  }
+
+  /**
+   * Returns whether the forward DFA implements every instruction of the program it would run. When
+   * the source program has instructions it does not implement, flattening may still remove them as
+   * unreachable; the flattened copy made to check is kept only if it is supported.
+   */
+  private boolean computeForwardDfaSupport() {
+    if (!enginePathOptions.dfa() || prog.hasPreviousMatchEnd()) {
+      return false;
+    }
+    // Flattening only removes unreachable instructions, so a source program that the forward DFA
+    // supports stays supported. Loop-register programs already have their flattened DFA program.
+    Prog sourceProgram = flatDfaProg != null ? flatDfaProg : prog;
+    if (supportsForwardDfa(sourceProgram)) {
+      return true;
+    }
+    if (flatDfaProg != null) {
+      return false;
+    }
+    Prog flattened = prog.flattenedCopy();
+    if (!supportsForwardDfa(flattened)) {
+      return false;
+    }
+    flatProg = flattened;
+    return true;
+  }
+
+  /**
+   * Returns whether the default runner's String {@code find()} usually runs the forward DFA. When
+   * it does not, the forward DFA program and setup are built on first use by an operation that
+   * needs them.
+   *
+   * <ul>
+   *   <li>Literal, literal-alternation and keyword runners search without it.
+   *   <li>The single-class runner searches without it when the pattern is a single character class.
+   *   <li>The start-anchored OnePass runner runs OnePass on inputs up to {@link
+   *       Matcher#ONEPASS_TEXT_LIMIT_WITH_CAPTURES} when the pattern has capturing groups. Without
+   *       groups, its limit is short enough that the forward DFA is the usual engine.
+   * </ul>
+   *
+   * <p>Operations that build the forward DFA on first use for these patterns include region
+   * searches, {@code matches()} and {@code lookingAt()} on keyword patterns, {@code asPredicate()}
+   * and {@code find(Utf8Input)} on single-class and OnePass patterns, {@code replaceAll()} and
+   * {@code split()} on OnePass patterns, and OnePass searches over longer inputs.
+   *
+   * <p>This runs before the default runner is wrapped for the reverse-inner search, which uses the
+   * forward DFA. That search never applies to these runners: it requires an unaccelerated start
+   * plan and no leading text anchor.
+   */
+  private boolean defaultFindUsuallyRunsForwardDfa() {
+    Matcher.PreparedMatchRunner runner = defaultPreparedMatchRunner;
+    if (runner instanceof Matcher.LiteralPreparedRunner
+        || runner instanceof Matcher.LiteralAlternationPreparedRunner
+        || runner instanceof Matcher.KeywordAlternationPreparedRunner) {
+      return false;
+    }
+    if (runner instanceof Matcher.SingleCharClassPreparedRunner) {
+      return matchDescriptor.singleCharClass() == null;
+    }
+    if (runner instanceof Matcher.OnePassAnchoredPreparedRunner) {
+      // Inspect the field: the accessor would build OnePass.
+      OnePassAnalysis analysis = onePassAnalysis;
+      // canFind() implies a start-anchored program.
+      return analysis == null || !analysis.canFind() || numGroups() == 0;
+    }
+    return true;
   }
 
   private static boolean canUseLiteralPreparedRunner(
