@@ -227,6 +227,44 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  crosscheck-nfa-oracle:
+    needs: [changes, prepare-maven-cache]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Set up JDK
+        uses: actions/setup-java@v6.2.0
+        with:
+          java-version-file: .sdkmanrc
+          cache: maven
+          cache-dependency-path: *maven-cache-inputs
+
+      # Reruns the generated public API crosscheck tests against SafeRE's own NFA-only engine
+      # instead of java.util.regex; see safere-crosscheck/README.md.
+      - name: Run public API crosscheck against the SafeRE NFA oracle
+        run: >
+          mvn test -pl safere,safere-crosscheck
+          -Pcrosscheck-public-api-tests
+          -Dorg.safere.crosscheck.oracle=safere-nfa
+          -Dtest='org/safere/crosscheck/generated/**/*'
+          -Dsurefire.failIfNoSpecifiedTests=false
+          --batch-mode --no-transfer-progress
+
+      - name: Upload failed test diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: test-diagnostics-${{ github.job }}
+          path: |
+            **/target/surefire-reports/**
+            **/hs_err_pid*.log
+            **/replay_pid*.log
+          if-no-files-found: warn
+          retention-days: 7
+
   build-vector-runtime-artifacts:
     needs: [changes, prepare-maven-cache]
     if: needs.changes.outputs.code == 'true'
@@ -715,6 +753,7 @@ jobs:
       - oss-fuzz-build
       - prepare-maven-cache
       - build
+      - crosscheck-nfa-oracle
       - build-vector-runtime-artifacts
       - build-vector
       - fuzz-regression
