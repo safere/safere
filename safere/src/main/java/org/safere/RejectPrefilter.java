@@ -347,6 +347,18 @@ sealed interface RejectPrefilter
     }
 
     @Override
+    @MaxBytecodeSize(
+        value = 240,
+        reason =
+            "HotSpot C2 inlines hot callees up to FreqInlineSize (325) bytes."
+                + " Matcher.rejectFindFrom and Pattern.findWithoutDiagnostics call this on every"
+                + " CharClass-prefiltered find(); crossing 325 bytes prevented inlining and"
+                + " regressed short and long CharClass-reject benchmarks"
+                + " (CaptureDemandBenchmark.nullable.*.reject.128,"
+                + " MatcherApiBenchmark.fixedRegion.requiredLiteralAbsent.32768,"
+                + " UnicodePrefixBenchmark.cjk,"
+                + " RealWorldRegexBenchmark.runBenchmark.mapFieldPath.noMatch). Keep cold UTF-16"
+                + " code-unit scan branches in helpers.")
     public boolean canReject(
         String text, InputScanner scanner, int searchFrom, EnginePathOptions options) {
       if (!options.charClassMatchFastPaths()) {
@@ -358,11 +370,7 @@ sealed interface RejectPrefilter
         }
         int length = text.length();
         if (utf16CodeUnitScan) {
-          return (singleUtf16 >= 0
-                  ? StringInputScanner.indexOfCodeUnit(text, (char) singleUtf16, searchFrom, length)
-                  : StringInputScanner.indexOfCodeUnitClass(
-                      text, ranges, bitmap0, bitmap1, searchFrom, length))
-              < 0;
+          return canRejectUtf16CodeUnit(text, searchFrom, length);
         }
         return (singleAscii >= 0
                 ? StringInputScanner.indexOfAscii(text, singleAscii, searchFrom, length)
@@ -376,25 +384,35 @@ sealed interface RejectPrefilter
       if (scanner != null) {
         int limit = scanner.length();
         if (utf16CodeUnitScan) {
-          if (scanner instanceof StringRegionInputScanner regionScanner) {
-            return (singleUtf16 >= 0
-                    ? regionScanner.indexOfCodeUnit((char) singleUtf16, searchFrom, limit)
-                    : regionScanner.indexOfCodeUnitClass(
-                        ranges, bitmap0, bitmap1, searchFrom, limit))
-                < 0;
-          }
-          if (scanner instanceof StringInputScanner stringScanner) {
-            return (singleUtf16 >= 0
-                    ? stringScanner.indexOfCodeUnit((char) singleUtf16, searchFrom, limit)
-                    : stringScanner.indexOfCodeUnitClass(
-                        ranges, bitmap0, bitmap1, searchFrom, limit))
-                < 0;
-          }
-          return false;
+          return canRejectUtf16CodeUnit(scanner, searchFrom, limit);
         }
         return (singleAscii >= 0
                 ? scanner.indexOfAscii(singleAscii, searchFrom, limit)
                 : scanner.indexOfCodePointClass(ranges, bitmap0, bitmap1, searchFrom, limit))
+            < 0;
+      }
+      return false;
+    }
+
+    private boolean canRejectUtf16CodeUnit(String text, int searchFrom, int length) {
+      return (singleUtf16 >= 0
+              ? StringInputScanner.indexOfCodeUnit(text, (char) singleUtf16, searchFrom, length)
+              : StringInputScanner.indexOfCodeUnitClass(
+                  text, ranges, bitmap0, bitmap1, searchFrom, length))
+          < 0;
+    }
+
+    private boolean canRejectUtf16CodeUnit(InputScanner scanner, int searchFrom, int limit) {
+      if (scanner instanceof StringRegionInputScanner regionScanner) {
+        return (singleUtf16 >= 0
+                ? regionScanner.indexOfCodeUnit((char) singleUtf16, searchFrom, limit)
+                : regionScanner.indexOfCodeUnitClass(ranges, bitmap0, bitmap1, searchFrom, limit))
+            < 0;
+      }
+      if (scanner instanceof StringInputScanner stringScanner) {
+        return (singleUtf16 >= 0
+                ? stringScanner.indexOfCodeUnit((char) singleUtf16, searchFrom, limit)
+                : stringScanner.indexOfCodeUnitClass(ranges, bitmap0, bitmap1, searchFrom, limit))
             < 0;
       }
       return false;
