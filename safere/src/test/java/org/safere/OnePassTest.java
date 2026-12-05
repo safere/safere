@@ -569,6 +569,81 @@ class OnePassTest {
     }
 
     @Test
+    void strippedDollarMatchesBeforeTrailingCrlf() {
+      List<String> patterns =
+          List.of(
+              "^[^\\n]+$",
+              "^[^\\n]*$",
+              "^a\\r?$",
+              "^a\\s?$",
+              "\\A[^\\n]+\\Z",
+              "^([^\\r\\n]+)(\\r)?$",
+              "^[^\\n]+\\B$",
+              "(?s)^.+$",
+              "(?d)^[^\\n]+$");
+      List<String> inputs =
+          List.of(
+              "",
+              "\r\n",
+              "a\r\n",
+              "abc\r\n",
+              "abc \r\n",
+              "é\r\n",
+              "abc\n",
+              "abc\r",
+              "abc\u0085",
+              "abc\u2028",
+              "abc\r\nx",
+              "abc\r\n\r\n");
+
+      for (String pattern : patterns) {
+        Regexp re = Parser.parse(pattern, ParseFlags.LIKE_PERL);
+        Prog prog = Compiler.compile(re);
+        assertThat(prog.anchorEnd() && prog.dollarAnchorEnd())
+            .as("/%s/ should have a stripped $ end anchor", pattern)
+            .isTrue();
+        OnePass onePass = OnePass.build(prog);
+        assertThat(onePass).as("/%s/ should be one-pass", pattern).isNotNull();
+
+        for (String text : inputs) {
+          for (InputScanner scanner :
+              List.of(
+                  new StringInputScanner(text),
+                  new StringRegionInputScanner("\r" + text + "\n", 1, 1 + text.length()),
+                  new Utf8InputScanner(text.getBytes(UTF_8)))) {
+            for (boolean endMatch : new boolean[] {false, true}) {
+              int[] expected =
+                  Nfa.search(
+                      prog,
+                      scanner,
+                      0,
+                      scanner.length(),
+                      scanner.length(),
+                      0,
+                      Nfa.Anchor.ANCHORED,
+                      endMatch ? Nfa.MatchKind.FULL_MATCH : Nfa.MatchKind.FIRST_MATCH,
+                      prog.numCaptures(),
+                      null);
+              assertThat(onePass.search(scanner, endMatch, prog.numCaptures()))
+                  .as(
+                      "/%s/ on \"%s\" (%s, endMatch=%s)",
+                      pattern, text, scanner.getClass().getSimpleName(), endMatch)
+                  .isEqualTo(expected);
+            }
+          }
+        }
+      }
+
+      // Bounded endPos < text.length(): $ is checked against text.length(), not endPos.
+      Prog prog = Compiler.compile(Parser.parse("^a$", ParseFlags.LIKE_PERL));
+      OnePass onePass = OnePass.build(prog);
+      assertThat(onePass).isNotNull();
+      assertThat(onePass.search("a\n\r\n", 0, 2, false, prog.numCaptures())).isNull();
+      assertThat(onePass.search("a\r\n", 0, 1, false, prog.numCaptures())).containsExactly(0, 1);
+      assertThat(onePass.search("a\r\n", 0, 2, false, prog.numCaptures())).containsExactly(0, 1);
+    }
+
+    @Test
     void complex() {
       assertConsistentWithNfa("(\\w+)@(\\w+)", "user@host", false);
       assertConsistentWithNfa("[a-z]+-[0-9]+", "abc-123", false);

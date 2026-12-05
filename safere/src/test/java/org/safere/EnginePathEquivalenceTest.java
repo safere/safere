@@ -835,6 +835,103 @@ class EnginePathEquivalenceTest {
     }
   }
 
+  @Test
+  @DisplayName("OnePass stripped-$ patterns match JDK and non-OnePass paths on trailing CRLF")
+  void onePassStrippedDollarTrailingCrlfEquivalence() {
+    EnginePathOptions noOnePass = EnginePathOptions.builder().onePass(false).build();
+    List<String> patterns =
+        List.of(
+            "^[^\\n]+$",
+            "^a\\r?$",
+            "^a\\s?$",
+            "\\A[^\\n]+\\Z",
+            "^([^\\n]+)$",
+            "^([^\\r\\n]+)(\\r)?$",
+            "^([a-z]+)(\\s)?$",
+            "^[^\\n]+\\b$",
+            "^[^\\n]+\\B$",
+            "(?s)^.+$",
+            "^a\\r?\\n?$",
+            "(?d)^[^\\n]+$",
+            "(?d)^a\\r?$");
+    List<String> inputs =
+        List.of(
+            "",
+            "\n",
+            "\r",
+            "\r\n",
+            "a",
+            "a\n",
+            "a\r",
+            "a\r\n",
+            "a\r\n\n",
+            "a\r\nx",
+            "abc",
+            "abc\n",
+            "abc\r",
+            "abc\r\n",
+            "abc \r\n",
+            "abc\r\n\r\n",
+            "abc\r\nx",
+            "abc\u0085",
+            "abc\u2028",
+            "abc\u2029",
+            "x\r\n");
+
+    for (String regex : patterns) {
+      Pattern defaultPattern = Pattern.compile(regex);
+      assertThat(defaultPattern.canOnePassFind())
+          .as("/%s/ should exercise the OnePass find path", regex)
+          .isTrue();
+      java.util.regex.Pattern jdk = java.util.regex.Pattern.compile(regex);
+
+      for (String input : inputs) {
+        assertEquivalent(regex, input, noOnePass);
+
+        Matcher safeFind = defaultPattern.matcher(input);
+        java.util.regex.Matcher jdkFind = jdk.matcher(input);
+        assertThat(safeFind.find())
+            .as("JDK find parity for /%s/ on %s", regex, printable(input))
+            .isEqualTo(jdkFind.find());
+        if (jdkFind.hasMatch()) {
+          assertThat(safeFind.start()).isEqualTo(jdkFind.start());
+          assertThat(safeFind.end()).isEqualTo(jdkFind.end());
+          for (int g = 0; g <= jdkFind.groupCount(); g++) {
+            assertThat(safeFind.group(g))
+                .as("group %d for /%s/ on %s", g, regex, printable(input))
+                .isEqualTo(jdkFind.group(g));
+          }
+        }
+        assertThat(defaultPattern.matcher(input).matches())
+            .as("JDK matches parity for /%s/ on %s", regex, printable(input))
+            .isEqualTo(jdk.matcher(input).matches());
+        assertThat(defaultPattern.matcher(input).replaceAll("X"))
+            .as("JDK replaceAll parity for /%s/ on %s", regex, printable(input))
+            .isEqualTo(jdk.matcher(input).replaceAll("X"));
+        assertThat(defaultPattern.matcher(input).replaceFirst("X"))
+            .as("JDK replaceFirst parity for /%s/ on %s", regex, printable(input))
+            .isEqualTo(jdk.matcher(input).replaceFirst("X"));
+      }
+    }
+
+    // Nullable anchored stripped-$ patterns hit replaceDfaOptimized's OnePass submatch path
+    // (endMatch=false, endPos < text.length()), while unanchored stripped-$ patterns hit
+    // resolveCapturesOnInput (endMatch=true, endPos < text.length()).
+    for (String regex :
+        List.of(
+            "^([a\\n]*)(b?)$", "^([^\\r\\n]*)(\\r)?$", "([a\\n]+)(b?)$", "([^\\r\\n]+)(\\r)?$")) {
+      Pattern canonical = Pattern.compile(regex);
+      assertThat(canonical.canOnePassSubmatch()).as("/%s/ OnePass submatch", regex).isTrue();
+      java.util.regex.Pattern jdk = java.util.regex.Pattern.compile(regex);
+      for (String input : List.of("a\n\r\n", "a\r\n", "abc\r\n", "a\nb\r\n", "a\n\n", "\r\n")) {
+        assertEquivalent(regex, input, noOnePass);
+        assertThat(canonical.matcher(input).replaceAll("[$1|$2]"))
+            .as("JDK replaceAll captures for /%s/ on %s", regex, printable(input))
+            .isEqualTo(jdk.matcher(input).replaceAll("[$1|$2]"));
+      }
+    }
+  }
+
   private static List<MatchTrace> regionTrace(
       Pattern pattern, String input, int start, int end, boolean transparent, boolean anchoring) {
     Matcher matcher =

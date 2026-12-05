@@ -128,7 +128,7 @@ final class OnePass {
     this.boundaries = boundaries;
     this.asciiClassMap = buildAsciiClassMap(boundaries);
     this.anchorEnd = anchorEnd;
-    this.dollarAnchorEnd = dollarAnchorEnd;
+    this.dollarAnchorEnd = anchorEnd && dollarAnchorEnd;
     this.dollarAnchorUnixLines = dollarAnchorUnixLines;
     this.hasGraphemeSemantics = hasGraphemeSemantics;
   }
@@ -584,12 +584,14 @@ final class OnePass {
         text instanceof StringInputScanner stringScanner ? stringScanner.text() : null;
 
     int pos = startPos;
+    // A stripped trailing $ only allows an early match right before a trailing line terminator.
+    int dollarPos = dollarPos(text, endMatch);
     // Main loop: process characters from startPos to endPos-1.  The match check at endPos is
     // handled after the loop to avoid a redundant pos >= endPos comparison on every iteration.
     while (pos < endPos) {
       // Check match condition at current state BEFORE consuming next character.
       boolean shouldCopy = false;
-      if (!endMatch && !(anchorEnd && !dollarAnchorEnd)) {
+      if (!endMatch && (!anchorEnd || pos == dollarPos)) {
         long matchAct = fa[stateOffset + matchColumn];
         if (matchAct != NO_ACTION) {
           int reqEmpty = (int) (matchAct & EMPTY_MASK);
@@ -651,7 +653,7 @@ final class OnePass {
 
       if (shouldCopy) {
         boolean skipCopy = false;
-        if ((action & MATCH_WINS_MASK) == 0) {
+        if (!anchorEnd && (action & MATCH_WINS_MASK) == 0) {
           int nextStateOffset = (int) (action >>> INDEX_SHIFT);
           long nextMatchAct = fa[nextStateOffset + matchColumn];
           if (nextMatchAct != NO_ACTION && (nextMatchAct & EMPTY_MASK) == 0) {
@@ -710,14 +712,16 @@ final class OnePass {
     if (endMatch && bestCap[1] != endPos) {
       return null;
     }
-    if (anchorEnd && bestCap[1] != endPos) {
-      // $ (dollarAnchorEnd) allows the match to end before a trailing line terminator.
-      if (!dollarAnchorEnd
-          || !Nfa.isAtTrailingLineTerminator(text, bestCap[1], dollarAnchorUnixLines)) {
-        return null;
-      }
+    if (anchorEnd && bestCap[1] != endPos && bestCap[1] != dollarPos) {
+      return null;
     }
     return bestCap;
+  }
+
+  private int dollarPos(InputScanner text, boolean endMatch) {
+    return !endMatch && dollarAnchorEnd
+        ? text.trailingLineTerminatorStart(dollarAnchorUnixLines, text.length())
+        : -1;
   }
 
   /**
