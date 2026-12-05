@@ -368,6 +368,64 @@ class Utf8EnginePathEquivalenceTest {
     }
   }
 
+  @Test
+  @DisplayName("UTF-8 OnePass stripped-$ patterns match before trailing CRLF and line terminators")
+  void utf8OnePassStrippedDollarTrailingLineTerminators() {
+    EnginePathOptions noOnePass = EnginePathOptions.builder().onePass(false).build();
+    List<String> patterns =
+        List.of(
+            "^[^\\n]+$",
+            "^a\\r?$",
+            "^a\\s?$",
+            "\\A[^\\n]+\\Z",
+            "^([^\\r\\n]+)(\\r)?$",
+            "(?d)^[^\\n]+$");
+    List<String> inputs =
+        List.of(
+            "abc\r\n",
+            "a\r\n",
+            "x\r\n",
+            "é😀\r\n",
+            "abc\n",
+            "abc\u0085",
+            "abc\u2028",
+            "abc\u2029",
+            "\r\n",
+            "abc\r\nx",
+            "abc\r\n\r\n");
+
+    for (String regex : patterns) {
+      Pattern canonical = Pattern.compile(regex);
+      assertThat(canonical.canOnePassFind())
+          .as("/%s/ should exercise OnePass find", regex)
+          .isTrue();
+      Pattern withoutOnePass = Pattern.compile(regex, 0, noOnePass);
+
+      for (String text : inputs) {
+        for (String padding : List.of("", "é😀pad")) {
+          byte[] bytes = (padding + text + "tail").getBytes(UTF_8);
+          Utf8Input input =
+              Utf8Input.validated(
+                  bytes, padding.getBytes(UTF_8).length, text.getBytes(UTF_8).length);
+
+          assertThat(trace(canonical, input))
+              .as("UTF-8 trace /%s/ on %s (pad=%s)", regex, text, padding)
+              .isEqualTo(trace(withoutOnePass, input))
+              .isEqualTo(stringOracleTrace(withoutOnePass, text));
+          assertThat(groupZeroTrace(canonical, input))
+              .as("UTF-8 group-0 trace /%s/ on %s (pad=%s)", regex, text, padding)
+              .isEqualTo(groupZeroTrace(withoutOnePass, input));
+          assertThat(replacement(canonical, input, "X", true))
+              .as("UTF-8 replaceAll /%s/ on %s (pad=%s)", regex, text, padding)
+              .isEqualTo(replacement(withoutOnePass, input, "X", true));
+          assertThat(replacement(canonical, input, "X", false))
+              .as("UTF-8 replaceFirst /%s/ on %s (pad=%s)", regex, text, padding)
+              .isEqualTo(replacement(withoutOnePass, input, "X", false));
+        }
+      }
+    }
+  }
+
   private static Stream<Arguments> booleanFindStartBoundaryCases() {
     List<Arguments> cases = new ArrayList<>();
     for (String start : List.of("^", "\\A", "(?m)^", "")) {

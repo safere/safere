@@ -594,6 +594,37 @@ class PatternSetTest {
       PatternSet set = b.compile(1);
       assertThat(set.match("abc")).isEmpty();
     }
+
+    @Test
+    void fallbackAgreesWithDfaOnStrippedDollarTrailingCrlf() {
+      PatternSet.Builder dfaBuilder = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      dfaBuilder.add("^[^\\n]+$");
+      PatternSet dfaSet = dfaBuilder.compile();
+
+      PatternSet.Builder graphemeBuilder = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      graphemeBuilder.add("^[^\\n]+$");
+      graphemeBuilder.add("\\X");
+      PatternSet graphemeFallbackSet = graphemeBuilder.compile();
+
+      PatternSet.Builder fullBuilder = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      PatternSet.Builder tinyBuilder = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      for (String regex : List.of("^[^\\n]+$", "^a\\r?$", "^a\\s?$", "\\A[^\\n]+\\Z")) {
+        fullBuilder.add(regex);
+        tinyBuilder.add(regex);
+      }
+      PatternSet fullBudgetSet = fullBuilder.compile();
+      PatternSet tinyBudgetFallbackSet = tinyBuilder.compile(1);
+
+      assertThat(dfaSet.match("abc\r\n")).containsExactly(0);
+      assertThat(graphemeFallbackSet.match("abc\r\n")).containsExactly(0, 1);
+
+      for (String input :
+          List.of("abc\r\n", "a\r\n", "x\r\n", "abc\n", "\r\n", "abc\r\nx", "abc\r\n\r\n")) {
+        assertThat(tinyBudgetFallbackSet.match(input))
+            .as("tiny-budget fallback vs DFA on %s", input)
+            .isEqualTo(fullBudgetSet.match(input));
+      }
+    }
   }
 
   // ---------------------------------------------------------------------------
