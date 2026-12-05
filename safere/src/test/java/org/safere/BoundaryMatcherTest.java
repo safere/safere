@@ -768,4 +768,102 @@ class BoundaryMatcherTest {
       return starts;
     }
   }
+
+  // ---------------------------------------------------------------------------
+  // Anchored $ and \Z before trailing CRLF and other line terminators
+  // ---------------------------------------------------------------------------
+
+  @Nested
+  @DisplayName("Anchored $ and \\Z before trailing line terminators")
+  class AnchoredDollarTrailingTerminators {
+
+    @Test
+    @DisplayName("anchored patterns whose trailing class matches \\r match before trailing CRLF")
+    void anchoredDollarMatchesBeforeTrailingCrlf() {
+      assertAnchoredFindAndReplace("^[^\\n]+$", "abc\r\n", 0, 3, "abc", "X\r\n");
+      assertAnchoredFindAndReplace("^a\\r?$", "a\r\n", 0, 1, "a", "X\r\n");
+      assertAnchoredFindAndReplace("^a\\s?$", "a\r\n", 0, 1, "a", "X\r\n");
+      assertAnchoredFindAndReplace("\\A[^\\n]+\\Z", "x\r\n", 0, 1, "x", "X\r\n");
+    }
+
+    @Test
+    @DisplayName("captures before trailing CRLF do not retain speculatively consumed \\r")
+    void anchoredDollarCapturesBeforeTrailingCrlf() {
+      Pattern p = Pattern.compile("^([^\\r\\n]+)(\\r)?$");
+      Matcher m = p.matcher("abc\r\n");
+      assertThat(m.find()).isTrue();
+      assertThat(m.start()).isEqualTo(0);
+      assertThat(m.end()).isEqualTo(3);
+      assertThat(m.group(0)).isEqualTo("abc");
+      assertThat(m.group(1)).isEqualTo("abc");
+      assertThat(m.group(2)).isNull();
+      assertThat(p.matcher("abc\r\n").replaceAll("[$1]")).isEqualTo("[abc]\r\n");
+      assertThat(p.matcher("abc\r\n").replaceFirst("[$1]")).isEqualTo("[abc]\r\n");
+    }
+
+    @Test
+    @DisplayName("UNIX_LINES treats only trailing \\n as a line terminator for $")
+    void unixLinesTreatsCrAsContentBeforeLf() {
+      Pattern p = Pattern.compile("^[^\\n]+$", Pattern.UNIX_LINES);
+      Matcher m = p.matcher("abc\r\n");
+      assertThat(m.find()).isTrue();
+      assertThat(m.start()).isEqualTo(0);
+      assertThat(m.end()).isEqualTo(4);
+      assertThat(m.group()).isEqualTo("abc\r");
+      assertThat(p.matcher("abc\r\n").replaceAll("X")).isEqualTo("X\n");
+      assertThat(p.matcher("abc\r\n").replaceFirst("X")).isEqualTo("X\n");
+      assertThat(p.matcher("abc\r\n").matches()).isFalse();
+    }
+
+    @Test
+    @DisplayName("single-character terminators, greedy full matches, and non-matches")
+    void controlsForSingleTerminatorsFullMatchesAndNonMatches() {
+      assertAnchoredFindAndReplace("^[^\\n]+$", "abc\n", 0, 3, "abc", "X\n");
+      assertAnchoredFindAndReplace("^[^\\r]+$", "abc\r", 0, 3, "abc", "X\r");
+      assertAnchoredFindAndReplace("^[^\\u0085]+$", "abc\u0085", 0, 3, "abc", "X\u0085");
+      assertAnchoredFindAndReplace("^[^\\u2028]+$", "abc\u2028", 0, 3, "abc", "X\u2028");
+      assertAnchoredFindAndReplace("^[^\\u2029]+$", "abc\u2029", 0, 3, "abc", "X\u2029");
+
+      // Pattern that also consumes the trailing CRLF still takes the full greedy match.
+      Pattern dotAll = Pattern.compile("(?s)^.+$");
+      Matcher dotAllMatcher = dotAll.matcher("abc\r\n");
+      assertThat(dotAllMatcher.find()).isTrue();
+      assertThat(dotAllMatcher.start()).isEqualTo(0);
+      assertThat(dotAllMatcher.end()).isEqualTo(5);
+      assertThat(dotAll.matcher("abc\r\n").matches()).isTrue();
+
+      // Non-matching controls.
+      assertThat(Pattern.compile("^[^\\n]+$").matcher("\r\n").find()).isFalse();
+      assertThat(Pattern.compile("^[^\\n]+$").matcher("abc\r\n\r\n").find()).isFalse();
+      assertThat(Pattern.compile("^[^\\n]+$").matcher("abc\r\nx").find()).isFalse();
+      assertThat(Pattern.compile("^a\\r?$").matcher("b\r\n").find()).isFalse();
+      assertThat(Pattern.compile("^a\\r?$").matcher("a\r\nx").find()).isFalse();
+      assertThat(Pattern.compile("^a\\r?$").matcher("a\r\n\n").find()).isFalse();
+      assertThat(Pattern.compile("^[^\\n]+\\B$").matcher("abc\r\n").find()).isFalse();
+      assertAnchoredFindAndReplace("^[^\\n]+\\B$", "abc \r\n", 0, 4, "abc ", "X\r\n");
+    }
+
+    private static void assertAnchoredFindAndReplace(
+        String regex,
+        String input,
+        int expectedStart,
+        int expectedEnd,
+        String expectedGroup,
+        String expectedReplaced) {
+      Pattern p = Pattern.compile(regex);
+      Matcher m = p.matcher(input);
+      assertThat(m.find()).as("/%s/ find on %s", regex, input).isTrue();
+      assertThat(m.start()).as("/%s/ start", regex).isEqualTo(expectedStart);
+      assertThat(m.end()).as("/%s/ end", regex).isEqualTo(expectedEnd);
+      assertThat(m.group()).as("/%s/ group", regex).isEqualTo(expectedGroup);
+      assertThat(m.find()).as("/%s/ second find", regex).isFalse();
+      assertThat(p.matcher(input).matches()).as("/%s/ matches", regex).isFalse();
+      assertThat(p.matcher(input).replaceAll("X"))
+          .as("/%s/ replaceAll", regex)
+          .isEqualTo(expectedReplaced);
+      assertThat(p.matcher(input).replaceFirst("X"))
+          .as("/%s/ replaceFirst", regex)
+          .isEqualTo(expectedReplaced);
+    }
+  }
 }
