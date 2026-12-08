@@ -125,7 +125,7 @@ public final class Pattern implements Serializable {
 
   private transient volatile Prog flatDfaProg;
 
-  /** Whether the forward DFA supports {@link #flatDfaProg()}, known without building it. */
+  /** Whether the forward DFA can run a flattened program for this pattern. */
   private final transient boolean forwardDfaSupported;
 
   /**
@@ -210,8 +210,8 @@ public final class Pattern implements Serializable {
 
   /**
    * DFA equivalence-class setup for the forward DFA program ({@link #flatDfaProg()}), shared across
-   * all Matcher instances. Built during construction unless the default {@code find()} runner is a
-   * literal runner; then built on first request.
+   * all Matcher instances. Built only for supported programs, either during construction or on
+   * first use when the default {@code find()} runner usually bypasses it.
    */
   private transient volatile Dfa.Setup forwardDfaSetup;
 
@@ -346,8 +346,7 @@ public final class Pattern implements Serializable {
     this.pattern = pattern;
     this.flags = flags;
     this.prog = prog;
-    if (enginePathOptions.dfa() && prog.numLoopRegs() > 0) {
-      this.flatProg = prog.flattenedCopy();
+    if (enginePathOptions.dfa() && !prog.hasPreviousMatchEnd() && prog.numLoopRegs() > 0) {
       int emptyStopBudget =
           (int)
               Math.min(
@@ -355,14 +354,16 @@ public final class Pattern implements Serializable {
                   (long) prog.size() * EMPTY_STOP_DFA_MAX_INST_FACTOR
                       + EMPTY_STOP_DFA_MAX_INST_SLACK);
       Prog dfaProg = Compiler.compileForDfa(prepared, false, true, emptyStopBudget);
+      this.dfaGroupZeroReliable = dfaProg != null;
+      if (dfaProg == null) {
+        dfaProg = Compiler.compileForDfa(prepared, false, false);
+      }
       if (dfaProg != null) {
-        this.flatDfaProg = dfaProg.flattenedCopy();
-        this.dfaGroupZeroReliable = true;
-      } else {
-        Prog existenceDfaProg = Compiler.compileForDfa(prepared, false, false);
-        this.flatDfaProg =
-            existenceDfaProg != null ? existenceDfaProg.flattenedCopy() : this.flatProg;
-        this.dfaGroupZeroReliable = false;
+        Prog flattened = dfaProg.flattenedCopy();
+        if (supportsDfa(flattened)) {
+          this.flatDfaProg = flattened;
+          this.flatProg = prog.flattenedCopy();
+        }
       }
     } else {
       this.dfaGroupZeroReliable = prog.numLoopRegs() == 0;
@@ -531,17 +532,16 @@ public final class Pattern implements Serializable {
     if (!enginePathOptions.dfa() || prog.hasPreviousMatchEnd()) {
       return false;
     }
-    // Flattening only removes unreachable instructions, so a source program that the forward DFA
-    // supports stays supported. Loop-register programs already have their flattened DFA program.
-    Prog sourceProgram = flatDfaProg != null ? flatDfaProg : prog;
-    if (supportsForwardDfa(sourceProgram)) {
+    // A loop-register program needs a separate variant, prepared above if supported.
+    if (prog.numLoopRegs() > 0) {
+      return flatDfaProg != null;
+    }
+    // Flattening only removes unreachable instructions, so a supported program stays supported.
+    if (supportsDfa(prog)) {
       return true;
     }
-    if (flatDfaProg != null) {
-      return false;
-    }
     Prog flattened = prog.flattenedCopy();
-    if (!supportsForwardDfa(flattened)) {
+    if (!supportsDfa(flattened)) {
       return false;
     }
     flatProg = flattened;
@@ -1996,12 +1996,12 @@ public final class Pattern implements Serializable {
 
   /**
    * Returns the flattened program executed by forward DFAs and {@link StartRegisterSearch},
-   * building it lazily when the pattern has no loop registers. Returns {@code null} when DFA
-   * execution is disabled.
+   * building it lazily when the pattern has no loop registers. Returns {@code null} when the
+   * forward DFA is disabled or cannot run this pattern.
    */
   Prog flatDfaProg() {
     Prog p = flatDfaProg;
-    if (p == null && enginePathOptions.dfa()) {
+    if (p == null && forwardDfaSupported) {
       // Only reached without loop registers, where the DFA program is the flattened program.
       // Unsynchronized publication is benign because flatProg() returns one shared instance.
       p = flatProg();
@@ -2019,7 +2019,7 @@ public final class Pattern implements Serializable {
     return forwardDfaSupported;
   }
 
-  private static boolean supportsForwardDfa(Prog p) {
+  private static boolean supportsDfa(Prog p) {
     return p != null
         && !p.hasGraphemeSemantics()
         && !p.hasPreviousMatchEnd()
@@ -2557,12 +2557,14 @@ public final class Pattern implements Serializable {
               }
             }
             // The reverse DFA executes only the flattened program.
-            frp = graph.flattenedCopy();
-            // Share the forward program's class table when the classes are the same.
-            reverseDfaSetup = Dfa.buildSetup(frp, forwardDfaSetup());
-            contextFreeReverseLanguage =
-                hasContextFreeLanguage(prog) && hasContextFreeLanguage(frp);
-            flatReverseDfaProg = frp;
+            Prog flattened = graph.flattenedCopy();
+            if (supportsDfa(flattened)) {
+              // Share the class table if the forward program supports the same classes.
+              reverseDfaSetup = Dfa.buildSetup(flattened, forwardDfaSetup());
+              contextFreeReverseLanguage =
+                  hasContextFreeLanguage(prog) && hasContextFreeLanguage(flattened);
+              flatReverseDfaProg = flattened;
+            }
           }
           reverseDfaPrepared = true;
         }
@@ -2573,12 +2575,11 @@ public final class Pattern implements Serializable {
 
   Dfa.Setup forwardDfaSetup() {
     Dfa.Setup setup = forwardDfaSetup;
-    if (setup == null) {
+    if (setup == null && forwardDfaSupported) {
       synchronized (this) {
         setup = forwardDfaSetup;
         if (setup == null) {
-          Prog dfaProg = flatDfaProg();
-          setup = Dfa.buildSetup(dfaProg != null ? dfaProg : prog);
+          setup = Dfa.buildSetup(flatDfaProg());
           forwardDfaSetup = setup;
         }
       }

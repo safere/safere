@@ -113,13 +113,28 @@ class CompilerPreparationTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"\\Gfoo", "\\G\\w+,", "\\X", "a\\X+b", "\\b{g}a+"})
+  @ValueSource(
+      strings = {"\\Gfoo", "\\G\\w+,", "\\G(a?)*b", "\\X", "a\\X+b", "(a?)*\\X", "\\b{g}a+"})
   void programsTheForwardDfaCannotRunSkipItsSetup(String regex)
       throws ReflectiveOperationException {
     Pattern pattern = Pattern.compile(regex);
     assertThat(pattern.forwardDfaSupported()).isFalse();
     assertThat(field(pattern, "forwardDfaSetup")).isNull();
     assertThat(field(pattern, "flatProg")).isNull();
+    assertThat(field(pattern, "flatDfaProg")).isNull();
+  }
+
+  @Test
+  void unsupportedReverseProbeDoesNotPrepareTheForwardDfa() throws ReflectiveOperationException {
+    Pattern pattern = Pattern.compile("\\X\\z");
+    String text = "a".repeat(2048);
+    Matcher matcher = pattern.matcher(text);
+    assertThat(matcher.find()).isTrue();
+    assertThat(matcher.start()).isEqualTo(text.length() - 1);
+    assertThat(matcher.end()).isEqualTo(text.length());
+    assertThat(field(pattern, "forwardDfaSetup")).isNull();
+    assertThat(field(pattern, "flatProg")).isNull();
+    assertThat(field(pattern, "reverseDfaSetup")).isNull();
   }
 
   @ParameterizedTest
