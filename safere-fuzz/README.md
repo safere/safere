@@ -224,6 +224,8 @@ mvn -pl safere-fuzz -am -Pwork-counters \
 The exploratory workflow schedules weekly broad differential runs. Dispatch it
 before each release, or run `scripts/run-fuzz-test.sh --suite broad` locally.
 Unrestricted acceptance discovery is opt-in and writes its own run report.
-Review the archived findings manually; no automated issue filing is configured.
+Each failed scheduled run opens a triage issue with links to the run and any
+archived evidence. Review the findings, post the analysis on the triage issue,
+and file separate issues for confirmed bugs.
 Execution signals in finding JSON help identify exercised intentional paths but
 never classify or suppress a failure on their own.
