@@ -988,6 +988,41 @@ class PatternInternalTest {
   }
 
   @ParameterizedTest
+  @ValueSource(strings = {"hello", "abab", "\u00e9t\u00e9", "a\\.b", "\\Qx+y\\E"})
+  void literalPatternsShareUtf8TablesWithTheirStartAccelerator(String regex) {
+    Pattern pattern = Pattern.compile(regex);
+    assertThat(pattern.preparedMatchRunner(false))
+        .isInstanceOf(Matcher.LiteralPreparedRunner.class);
+    assertThat(pattern.utf8StartAccelerator()).isInstanceOf(Utf8StartAccelerator.Literal.class);
+    Utf8StartAccelerator.Literal start =
+        (Utf8StartAccelerator.Literal) pattern.utf8StartAccelerator();
+    assertThat(pattern.literalMatchUtf8()).isSameAs(start.prefixUtf8());
+    assertThat(pattern.literalMatchFailure()).isSameAs(start.prefixUtf8Failure());
+    assertThat(pattern.literalMatchShifts()).isSameAs(start.prefixUtf8Shifts());
+
+    String literal = pattern.literalMatch();
+    String text = "xx" + literal.substring(0, literal.length() - 1) + "#" + literal + literal;
+    Utf8Matcher matcher = pattern.matcher(Utf8Input.trusted(text.getBytes(UTF_8)));
+    for (int at = text.indexOf(literal);
+        at >= 0;
+        at = text.indexOf(literal, at + literal.length())) {
+      assertThat(matcher.find()).isTrue();
+      assertThat(matcher.start()).isEqualTo(text.substring(0, at).getBytes(UTF_8).length);
+    }
+    assertThat(matcher.find()).isFalse();
+  }
+
+  @Test
+  void caseInsensitiveLiteralsDoNotUseTheCaseSensitiveStartLiteral() {
+    Pattern pattern = Pattern.compile("(?i)hello");
+    assertThat(pattern.utf8StartAccelerator()).isNotInstanceOf(Utf8StartAccelerator.Literal.class);
+    assertThat(pattern.literalMatchUtf8()).isNull();
+    assertThat(pattern.literalMatchFailure()).isNull();
+    assertThat(pattern.literalMatchShifts()).isNull();
+    assertThat(pattern.matcher(Utf8Input.trusted("say HeLLo".getBytes(UTF_8))).find()).isTrue();
+  }
+
+  @ParameterizedTest
   @ValueSource(strings = {"\\X|a+", "\\b{g}a+", "a+\\X"})
   void forwardDfaRejectsLiveGraphemeInstructions(String regex) {
     assertThat(Pattern.compile(regex).forwardDfaSupported()).isFalse();

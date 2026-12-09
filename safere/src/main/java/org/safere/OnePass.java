@@ -36,8 +36,9 @@ final class OnePass {
 
   private static final int MAX_CAP_REGS = 2 * MAX_CAPTURE_GROUPS;
 
-  // OnePass is an optional accelerator. Keep its dense action tables within a fixed raw payload
-  // budget and fall back to the other engines when a pattern would exceed it.
+  // OnePass is an optional accelerator. Keep its dense action table within a fixed raw payload
+  // budget and fall back to the other engines when a pattern would exceed it. In practice the
+  // packed row offset (see exceedsActionBudget) limits the table to well under this budget.
   private static final int MAX_STATES = 65_000;
   private static final long MAX_ACTION_BYTES = 16L * 1024L * 1024L;
   static final long MAX_ACTION_CELLS = MAX_ACTION_BYTES / Long.BYTES;
@@ -89,16 +90,12 @@ final class OnePass {
   // -------------------------------------------------------------------------
 
   /**
-   * Flattened transition table: {@code flatActions[stateOffset + eqClass]} = encoded action with
-   * pre-scaled nextStateOffset.
+   * Flattened action table with one row of {@code boundaries.length + 1} cells per state.
+   * Transitions are indexed by equivalence class and carry the pre-scaled offset of the next
+   * state's row. The last cell holds the state's match action ({@link #NO_ACTION} if it is not a
+   * match state).
    */
   private final long[] flatActions;
-
-  /**
-   * Match actions: {@code matchAction[stateOffset]} = encoded action when at a match state ({@link
-   * #NO_ACTION} otherwise).
-   */
-  private final long[] matchAction;
 
   /** Sorted code point boundaries defining equivalence classes. */
   private final int[] boundaries;
@@ -122,14 +119,12 @@ final class OnePass {
 
   private OnePass(
       long[] flatActions,
-      long[] matchAction,
       int[] boundaries,
       boolean anchorEnd,
       boolean dollarAnchorEnd,
       boolean dollarAnchorUnixLines,
       boolean hasGraphemeSemantics) {
     this.flatActions = flatActions;
-    this.matchAction = matchAction;
     this.boundaries = boundaries;
     this.asciiClassMap = buildAsciiClassMap(boundaries);
     this.anchorEnd = anchorEnd;
@@ -353,7 +348,7 @@ final class OnePass {
         if (nextStates[cls] != -1) {
           long action =
               encodeAction(
-                  nextStates[cls] * numClasses, capMasks[cls], emptyFlagsList[cls], matched);
+                  nextStates[cls] * tables.stride(), capMasks[cls], emptyFlagsList[cls], matched);
           long existing = tables.action(stateIndex, cls);
           if (existing != NO_ACTION && existing != action) {
             return null;
@@ -365,7 +360,6 @@ final class OnePass {
 
     return new OnePass(
         tables.actions(),
-        tables.matchActions(),
         boundaries,
         prog.anchorEnd(),
         prog.dollarAnchorEnd(),
@@ -373,11 +367,15 @@ final class OnePass {
         prog.hasGraphemeSemantics());
   }
 
-  private static boolean exceedsActionBudget(int maxStates, int numClasses) {
-    // Both dense tables count toward the memory budget. Every offset must also fit in the
-    // action word after the assertion flags, capture mask, and priority bit.
-    long maxCells = Math.min(MAX_ACTION_CELLS / 2, 1L << (Long.SIZE - INDEX_SHIFT));
-    return maxStates > maxCells / numClasses;
+  /**
+   * Returns whether a table for {@code maxStates} states would exceed the memory budget, or whether
+   * the offset of its last row would not fit in the action word after the assertion flags, capture
+   * mask, and priority bit. Each state's row holds its match action and one transition per class.
+   */
+  static boolean exceedsActionBudget(int maxStates, int numClasses) {
+    long stride = numClasses + 1L;
+    return maxStates * stride > MAX_ACTION_CELLS
+        || (maxStates - 1) * stride >= 1L << (Long.SIZE - INDEX_SHIFT);
   }
 
   private static int maxOnePassStates(Prog prog) {
@@ -391,17 +389,24 @@ final class OnePass {
     return maxStates;
   }
 
+  /**
+   * Grows the action table while the automaton is built. Each state's row holds its match action in
+   * the last cell, after one transition per equivalence class.
+   */
   private static final class BuildTables {
-    private final int numClasses;
+    private final int stride;
     private final int maxStates;
     private long[] actions = new long[0];
-    private long[] matchActions = new long[0];
     private int allocatedStates;
     private int stateCount;
 
     BuildTables(int numClasses, int maxStates) {
-      this.numClasses = numClasses;
+      this.stride = numClasses + 1;
       this.maxStates = maxStates;
+    }
+
+    int stride() {
+      return stride;
     }
 
     int stateCount() {
@@ -411,34 +416,31 @@ final class OnePass {
     int addState() {
       ensureStateCapacity(stateCount + 1);
       int state = stateCount++;
-      int stateOffset = state * numClasses;
-      Arrays.fill(actions, stateOffset, stateOffset + numClasses, NO_ACTION);
-      Arrays.fill(matchActions, stateOffset, stateOffset + numClasses, NO_ACTION);
+      int stateOffset = state * stride;
+      Arrays.fill(actions, stateOffset, stateOffset + stride, NO_ACTION);
       return state;
     }
 
     long action(int state, int cls) {
-      return actions[state * numClasses + cls];
+      return actions[state * stride + cls];
     }
 
     void setAction(int state, int cls, long action) {
-      actions[state * numClasses + cls] = action;
+      actions[state * stride + cls] = action;
     }
 
     long matchAction(int state) {
-      return matchActions[state * numClasses];
+      return actions[(state + 1) * stride - 1];
     }
 
     void setMatchAction(int state, long action) {
-      matchActions[state * numClasses] = action;
+      actions[(state + 1) * stride - 1] = action;
     }
 
+    /** Returns the table trimmed to the states that were allocated. */
     long[] actions() {
-      return actions;
-    }
-
-    long[] matchActions() {
-      return Arrays.copyOf(matchActions, stateCount * numClasses);
+      int length = stateCount * stride;
+      return actions.length == length ? actions : Arrays.copyOf(actions, length);
     }
 
     private void ensureStateCapacity(int minStates) {
@@ -447,17 +449,19 @@ final class OnePass {
       }
       int newStates = Math.max(minStates, Math.max(4, allocatedStates * 2));
       newStates = Math.min(newStates, maxStates);
-      actions = Arrays.copyOf(actions, Math.toIntExact((long) newStates * numClasses));
-      matchActions = Arrays.copyOf(matchActions, Math.toIntExact((long) newStates * numClasses));
+      actions = Arrays.copyOf(actions, Math.toIntExact((long) newStates * stride));
       allocatedStates = newStates;
     }
   }
 
-  /** Builds sorted code point boundaries from all CHAR_RANGE and CHAR_CLASS instructions. */
+  /**
+   * Builds sorted code point boundaries from all CHAR_RANGE and CHAR_CLASS instructions. The last
+   * class extends to {@link Utils#MAX_RUNE}: a class starting above it could never be matched, so
+   * it would only widen every row.
+   */
   private static int[] buildBoundaries(Prog prog) {
     IntArrayList bounds = new IntArrayList();
     bounds.add(0);
-    bounds.add(Utils.MAX_RUNE + 1);
     for (int i = 0; i < prog.size(); i++) {
       Inst inst = prog.inst(i);
       if (inst.op == InstOp.CHAR_RANGE) {
@@ -574,7 +578,7 @@ final class OnePass {
     int[] bestCap = reuseGroups != null && reuseGroups.length >= ncap ? reuseGroups : new int[ncap];
 
     long[] fa = flatActions;
-    long[] ma = matchAction;
+    int matchColumn = boundaries.length;
     int[] ascMap = asciiClassMap;
     String stringText =
         text instanceof StringInputScanner stringScanner ? stringScanner.text() : null;
@@ -586,7 +590,7 @@ final class OnePass {
       // Check match condition at current state BEFORE consuming next character.
       boolean shouldCopy = false;
       if (!endMatch && !(anchorEnd && !dollarAnchorEnd)) {
-        long matchAct = ma[stateOffset];
+        long matchAct = fa[stateOffset + matchColumn];
         if (matchAct != NO_ACTION) {
           int reqEmpty = (int) (matchAct & EMPTY_MASK);
           if (reqEmpty == 0
@@ -635,8 +639,8 @@ final class OnePass {
         }
       }
 
-      // Equivalence classes and state indices are always valid for a well-formed OnePass
-      // automaton, so no bounds check is needed on the flat actions array.
+      // Class columns and state offsets are always valid for a well-formed OnePass automaton,
+      // so no bounds check is needed on the flat actions array.
       long action = fa[stateOffset + cls];
       if (action == NO_ACTION) {
         if (shouldCopy) {
@@ -649,7 +653,7 @@ final class OnePass {
         boolean skipCopy = false;
         if ((action & MATCH_WINS_MASK) == 0) {
           int nextStateOffset = (int) (action >>> INDEX_SHIFT);
-          long nextMatchAct = ma[nextStateOffset];
+          long nextMatchAct = fa[nextStateOffset + matchColumn];
           if (nextMatchAct != NO_ACTION && (nextMatchAct & EMPTY_MASK) == 0) {
             skipCopy = true;
           }
@@ -681,7 +685,7 @@ final class OnePass {
 
     // Final match check at endPos (the position after the last character).
     if (pos == endPos) {
-      long matchAct = ma[stateOffset];
+      long matchAct = fa[stateOffset + matchColumn];
       if (matchAct != NO_ACTION) {
         int reqEmpty = (int) (matchAct & EMPTY_MASK);
         if (reqEmpty == 0
@@ -754,8 +758,12 @@ final class OnePass {
     if (cp < 128 && cp >= 0) {
       return asciiClassMap[cp];
     }
+    return classIndex(boundaries, cp);
+  }
+
+  private static int classIndex(int[] boundaries, int cp) {
     int idx = Arrays.binarySearch(boundaries, cp);
-    return (idx >= 0) ? idx : (-idx - 1) - 1;
+    return idx >= 0 ? idx : -idx - 2;
   }
 
   /**
@@ -765,8 +773,7 @@ final class OnePass {
   private static int[] buildAsciiClassMap(int[] boundaries) {
     int[] map = new int[128];
     for (int cp = 0; cp < 128; cp++) {
-      int idx = Arrays.binarySearch(boundaries, cp);
-      map[cp] = (idx >= 0) ? idx : (-idx - 1) - 1;
+      map[cp] = classIndex(boundaries, cp);
     }
     return map;
   }

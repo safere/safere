@@ -539,6 +539,50 @@ class SearchScalingRegressionTest {
     }
   }
 
+  @Test
+  void spacedUnicodeFoldedMatchesDoNotRescanTheTailForTheOtherCase() {
+    String gap = "_".repeat(64);
+    for (String literal : new String[] {"sh", "SH", "sherlock", "SHERLOCK", "hello", "HELLO"}) {
+      Pattern pattern = Pattern.compile("(?iu)" + literal);
+      String unit = gap + literal;
+      assertThat(pattern.matcher(unit.repeat(200)).results().count()).isEqualTo(200);
+      assertThat(pattern.matcher(unit.repeat(200)).replaceAll("R"))
+          .isEqualTo((gap + "R").repeat(200));
+      assertFindAllWorkIsLinear(
+          size -> pattern.matcher(unit.repeat(size))::find, literal + " with a one-case anchor");
+      long smallerWork =
+          WorkCounter.countForTesting(() -> pattern.matcher(unit.repeat(200)).replaceAll("R"));
+      long largerWork =
+          WorkCounter.countForTesting(() -> pattern.matcher(unit.repeat(1_000)).replaceAll("R"));
+      assertThat(smallerWork).isPositive();
+      assertThat(largerWork)
+          .as("replaceAll must not rescan the tail for the other anchor case: %s", literal)
+          .isLessThan(smallerWork * 6);
+    }
+  }
+
+  @Test
+  void utf8FixedOffsetDecoyAvoidsPerCandidateClassWakeups() {
+    Pattern pattern = Pattern.compile("[sS\u017f][kK\u212a]ab");
+    // 64 KB of repeated "sKxy " with "ab" at the end: the class filter [sSſ] wakes up on every
+    // 5-byte unit and falls back into the DFA, whereas the exact fixed-offset filter "ab" scans
+    // once and checks only the single position before "ab" with zero forward DFA steps.
+    byte[] decoyBytes = ("sKxy ".repeat(13_106) + "ab").getBytes(UTF_8);
+    Utf8Input decoy = Utf8Input.trusted(decoyBytes);
+    long dfaSteps =
+        WorkCounter.countForwardDfaStepsForTesting(
+            () -> assertThat(pattern.matcher(decoy).find()).isFalse());
+    long totalWork =
+        WorkCounter.countWithForwardDfaStepsForTesting(
+            () -> assertThat(pattern.matcher(decoy).find()).isFalse());
+    assertThat(dfaSteps)
+        .as("UTF-8 fixed-offset filter should reject the decoy without entering the forward DFA")
+        .isZero();
+    assertThat(totalWork)
+        .as("UTF-8 fixed-offset filter should scan once for 'ab' without a duplicate reject pass")
+        .isBetween((long) decoyBytes.length, decoyBytes.length + 64L);
+  }
+
   private static void assertFindAllWorkIsLinear(
       IntFunction<FindIterator> matcher, String inputKind) {
     long smallerWork = WorkCounter.countForTesting(() -> consumeMatches(matcher.apply(200)));

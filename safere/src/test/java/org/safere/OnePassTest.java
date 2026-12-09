@@ -216,13 +216,43 @@ class OnePassTest {
     }
 
     @Test
-    @DisplayName("the memory budget includes both dense action tables")
-    void memoryBudgetIncludesBothDenseActionTables() {
-      // A distinct literal run has roughly N states and 2N equivalence classes. At this size each
-      // dense table fits the budget independently, but the two tables exceed it together.
-      int literalCount = (int) Math.ceil(Math.sqrt(OnePass.MAX_ACTION_CELLS / 4.0)) + 4;
+    @DisplayName("the offset of the last row must fit in the packed offset field")
+    void actionBudgetBoundsTheLastRowOffset() {
+      // With 255 classes a row has 256 cells, so 512 rows end exactly at the 2^17-cell offset
+      // limit: the last row starts at offset 511 * 256 = 130816, and a 513th row would start at
+      // 131072, which no longer fits.
+      assertThat(OnePass.exceedsActionBudget(512, 255)).isFalse();
+      assertThat(OnePass.exceedsActionBudget(513, 255)).isTrue();
+      // With 256 classes a row has 257 cells: the 512th row would start at 511 * 257 = 131327.
+      assertThat(OnePass.exceedsActionBudget(511, 256)).isFalse();
+      assertThat(OnePass.exceedsActionBudget(512, 256)).isTrue();
+    }
 
-      assertThat(build(distinctLiteralRun(literalCount))).isNull();
+    @Test
+    @DisplayName("the largest accepted table still reaches its last state")
+    void largestAcceptedTableReachesItsLastState() {
+      // A run of 20 distinct literals has about 40 equivalence classes, and each repeated
+      // character adds one state, so a table near the offset limit has thousands of short rows.
+      // Search for the longest accepted run: the offset of its last row must still decode, so
+      // the whole text matches.
+      String run = distinctLiteralRun(20);
+      int lo = 0; // accepted
+      int hi = 8192; // rejected
+      assertThat(build(run + "x".repeat(hi))).isNull();
+      while (hi - lo > 1) {
+        int mid = (lo + hi) >>> 1;
+        if (build(run + "x".repeat(mid)) != null) {
+          lo = mid;
+        } else {
+          hi = mid;
+        }
+      }
+      assertThat(lo).isGreaterThan(1000);
+      String longest = run + "x".repeat(lo);
+      int[] r = fullMatch(longest, longest);
+      assertThat(r).isNotNull();
+      assertThat(r[1]).isEqualTo(longest.length());
+      assertThat(fullMatch(longest, longest.substring(0, longest.length() - 1))).isNull();
     }
   }
 

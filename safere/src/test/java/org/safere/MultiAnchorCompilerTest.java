@@ -1127,4 +1127,46 @@ class MultiAnchorCompilerTest {
   private static String deepHomogeneousGap(String atom, int depth) {
     return "foo" + "(?:".repeat(depth) + atom + (")?" + atom).repeat(depth) + "bar";
   }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"\\p{L}+", "\\p{IsGreek}+", "[\\p{L}\\p{Nd}]+"})
+  void equalLeadingClassesShareOneScanTable(String regex) {
+    Pattern pattern = Pattern.compile(regex);
+    assertThat(pattern.charClassPrefix()).isNotNull();
+    assertThat(pattern.charClassPrefix()).isSameAs(pattern.anchoredCharClassPrefix());
+  }
+
+  @Test
+  void singleClassFastPathsShareTheLeadingScanTable() {
+    Pattern single = Pattern.compile("\\p{L}");
+    assertThat(single.matchDescriptor().singleCharClass()).isSameAs(single.charClassPrefix());
+
+    Pattern repeated = Pattern.compile("\\p{L}+");
+    Pattern.CharClassMatchInfo match = repeated.matchDescriptor().charClassMatch();
+    assertThat(match).isNotNull();
+    assertThat(match.ranges()).isSameAs(repeated.charClassPrefix().ranges());
+    assertThat(match.bitmap0()).isEqualTo(repeated.charClassPrefix().bitmap0());
+    assertThat(match.bitmap1()).isEqualTo(repeated.charClassPrefix().bitmap1());
+    assertThat(repeated.matcher("\u00e9t\u00e9").matches()).isTrue();
+    assertThat(repeated.matcher("\u00e9t\u00e91").matches()).isFalse();
+  }
+
+  @Test
+  void alternatingLeadingClassesAreUnited() {
+    // Two leading classes take the builder path: the prefix covers both and no other class.
+    CharClassScanInfo prefix =
+        MultiAnchorCompiler.extractCharClassPrefix(
+            Parser.parse("[a-c]x|\\dy", ParseFlags.LIKE_PERL));
+    assertThat(prefix).isNotNull();
+    assertThat(prefix.ranges()).containsExactly('0', '9', 'a', 'c');
+    // A shared class as the first leaf must still be united with the next one.
+    CharClassScanInfo united = Pattern.compile("\\p{L}x|\\p{Nd}y").charClassPrefix();
+    assertThat(united).isNotNull();
+    assertThat(united.contains('a')).isTrue();
+    assertThat(united.contains('7')).isTrue();
+    assertThat(united.contains('-')).isFalse();
+    CharClassScanInfo literal =
+        MultiAnchorCompiler.extractCharClassPrefix(Parser.parse("q+r", ParseFlags.LIKE_PERL));
+    assertThat(literal.ranges()).containsExactly('q', 'q');
+  }
 }

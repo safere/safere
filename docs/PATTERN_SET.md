@@ -18,9 +18,26 @@ List<Integer> matches = set.match("error: connection timeout");
 ```
 
 `add` returns the pattern ID used in the result list. `match` returns matching
-IDs; `matches` answers whether any pattern matches. `size` and `pattern(id)`
-let callers inspect the compiled set. The set reports pattern membership,
+IDs; `matches` answers whether any pattern matches. `size`, `pattern(id)`, and
+`flags(id)` let callers inspect the compiled set. The set reports pattern membership,
 not capture groups or individual match positions.
+
+Each pattern can carry its own `Pattern` flags. They have the same meaning as in
+`Pattern.compile(regex, flags)` and apply only to that pattern, so a set can mix
+case-sensitive and case-insensitive rules:
+
+```java
+PatternSet.Builder builder = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+int id0 = builder.add("error.*timeout", Pattern.CASE_INSENSITIVE);
+int id1 = builder.add("^WARN", Pattern.MULTILINE);
+PatternSet set = builder.compile();
+
+set.match("ERROR: connection Timeout"); // contains id0, not id1
+```
+
+`add(pattern)` is equivalent to `add(pattern, 0)`. Inline flags such as `(?-i)`
+still override the flags passed to `add`. As with `Pattern.compile`, `CANON_EQ`
+and unknown flag bits are rejected with `IllegalArgumentException`.
 
 Choose an anchor mode when creating the builder:
 

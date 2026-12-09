@@ -26,17 +26,20 @@ import org.safere.Pattern.KeywordAlternation;
 record MatchDescriptor(
     String literalMatch,
     boolean literalFoldCase,
+    boolean literalUnicodeFold,
     CharClassScanInfo singleCharClass,
     KeywordAlternation keywordAlternation,
     CharClassMatchInfo charClassMatch,
     int minMatchLength,
     ClassHashChain classHashChain) {
 
-  static final MatchDescriptor NONE = new MatchDescriptor(null, false, null, null, null, 0, null);
+  static final MatchDescriptor NONE =
+      new MatchDescriptor(null, false, false, null, null, null, 0, null);
 
   MatchDescriptor(
       String literalMatch,
       boolean literalFoldCase,
+      boolean literalUnicodeFold,
       CharClassScanInfo singleCharClass,
       KeywordAlternation keywordAlternation,
       CharClassMatchInfo charClassMatch,
@@ -44,6 +47,7 @@ record MatchDescriptor(
     this(
         literalMatch,
         literalFoldCase,
+        literalUnicodeFold,
         singleCharClass,
         keywordAlternation,
         charClassMatch,
@@ -65,5 +69,15 @@ record MatchDescriptor(
 
   boolean hasFindFastPath() {
     return literalMatch != null || singleCharClass != null || keywordAlternation != null;
+  }
+
+  /**
+   * Returns whether UTF-8 {@code find()} has a dedicated fast path. Case-folded literal matches
+   * delegate UTF-8 searches to the fallback engine, which still needs the reverse DFA sandwich.
+   */
+  boolean hasUtf8FindFastPath() {
+    return (literalMatch != null && !literalFoldCase)
+        || singleCharClass != null
+        || keywordAlternation != null;
   }
 }

@@ -5511,6 +5511,69 @@
         "length": 8192
       },
       "shared": true
+    },
+    {
+      "id": "unicodeCaseFolding.skProse.noMatch.{size}",
+      "axes": {
+        "size": [
+          1024,
+          65536
+        ]
+      },
+      "recipe": {
+        "kind": "repeatToLength",
+        "unit": "The quick brown fox jumps over the lazy sleeping dog near the rocky creek bank. ",
+        "length": "{size}"
+      },
+      "shared": true
+    },
+    {
+      "id": "unicodeCaseFolding.skProse.match.{size}",
+      "axes": {
+        "size": [
+          1024,
+          65536
+        ]
+      },
+      "recipe": {
+        "kind": "suffixToLength",
+        "prefixUnit": "The quick brown fox jumps over the lazy sleeping dog near the rocky creek bank. ",
+        "suffix": "Sherlock",
+        "length": "{size}"
+      },
+      "shared": true
+    },
+    {
+      "id": "unicodeCaseFolding.skProse.sparse.{size}",
+      "axes": {
+        "size": [
+          65536
+        ]
+      },
+      "recipe": {
+        "kind": "periodicAlternationToLength",
+        "hitUnit": "The quick brown fox spotted Sherlock near the rocky creek bank in Baker Street. ",
+        "missUnit": "The quick brown fox jumps over the lazy sleeping dog near the rocky creek bank. ",
+        "hitInterval": 32,
+        "length": "{size}"
+      },
+      "shared": true
+    },
+    {
+      "id": "unicodeCaseFolding.skPrefix.match.{size}",
+      "axes": {
+        "size": [
+          1024,
+          65536
+        ]
+      },
+      "recipe": {
+        "kind": "suffixToLength",
+        "prefixUnit": "The quick brown fox jumps over the lazy sleeping dog near the rocky creek bank. ",
+        "suffix": "Kernel42",
+        "length": "{size}"
+      },
+      "shared": true
     }
   ],
   "workloads": [
@@ -26835,6 +26898,205 @@
       "expected": {
         "type": "boolean",
         "value": false
+      }
+    },
+    {
+      "id": "UnicodeCaseFoldingBenchmark.skLiteralFind.noMatch.{size}",
+      "operation": "find",
+      "patterns": [
+        {
+          "java": "(?iu)sherlock",
+          "alternates": {
+            "re2": {
+              "pattern": "(?i)sherlock",
+              "reason": "RE2 uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
+            },
+            "pcre2": {
+              "pattern": "(?i)sherlock",
+              "reason": "PCRE2 in UTF mode uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
+            }
+          }
+        }
+      ],
+      "inputs": [
+        "unicodeCaseFolding.skProse.noMatch.{size}"
+      ],
+      "axes": {
+        "size": [
+          1024,
+          65536
+        ]
+      },
+      "resultConsumption": "boolean",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "UnicodeCaseFoldingBenchmark.skLiteralFind.match.{size}",
+      "operation": "find",
+      "patterns": [
+        {
+          "java": "(?iu)sherlock",
+          "alternates": {
+            "re2": {
+              "pattern": "(?i)sherlock",
+              "reason": "RE2 uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
+            },
+            "pcre2": {
+              "pattern": "(?i)sherlock",
+              "reason": "PCRE2 in UTF mode uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
+            }
+          }
+        }
+      ],
+      "inputs": [
+        "unicodeCaseFolding.skProse.match.{size}"
+      ],
+      "axes": {
+        "size": [
+          1024,
+          65536
+        ]
+      },
+      "resultConsumption": "boolean",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "UnicodeCaseFoldingBenchmark.skLiteralFindAll.{size}",
+      "operation": "findAllCount",
+      "patterns": [
+        {
+          "java": "(?iu)sherlock",
+          "alternates": {
+            "re2": {
+              "pattern": "(?i)sherlock",
+              "reason": "RE2 uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
+            },
+            "pcre2": {
+              "pattern": "(?i)sherlock",
+              "reason": "PCRE2 in UTF mode uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
+            }
+          }
+        }
+      ],
+      "inputs": [
+        "unicodeCaseFolding.skProse.sparse.{size}"
+      ],
+      "axes": {
+        "size": [
+          65536
+        ]
+      },
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 26
+      }
+    },
+    {
+      "id": "UnicodeCaseFoldingBenchmark.skPrefixFind.noMatch.{size}",
+      "operation": "find",
+      "patterns": [
+        {
+          "java": "(?iu)https://\\S+",
+          "alternates": {
+            "re2": {
+              "pattern": "(?i)https://\\S+",
+              "reason": "RE2 uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
+            },
+            "pcre2": {
+              "pattern": "(?i)https://\\S+",
+              "reason": "PCRE2 in UTF mode uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
+            }
+          }
+        }
+      ],
+      "inputs": [
+        "unicodeCaseFolding.skProse.noMatch.{size}"
+      ],
+      "axes": {
+        "size": [
+          1024,
+          65536
+        ]
+      },
+      "resultConsumption": "boolean",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "UnicodeCaseFoldingBenchmark.skPrefixFind.match.{size}",
+      "operation": "find",
+      "patterns": [
+        {
+          "java": "(?iu)kernel\\d+",
+          "alternates": {
+            "re2": {
+              "pattern": "(?i)kernel\\d+",
+              "reason": "RE2 uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
+            },
+            "pcre2": {
+              "pattern": "(?i)kernel\\d+",
+              "reason": "PCRE2 in UTF mode uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
+            }
+          }
+        }
+      ],
+      "inputs": [
+        "unicodeCaseFolding.skPrefix.match.{size}"
+      ],
+      "axes": {
+        "size": [
+          1024,
+          65536
+        ]
+      },
+      "resultConsumption": "boolean",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "boolean",
+        "value": true
       }
     }
   ]
