@@ -160,7 +160,9 @@ final class StartRegisterSearch {
 
   private final Prog prog;
   private final StringStartAccelerator stringAccelerator;
+  private final AcceleratorPolicy stringPolicy;
   private final Utf8StartAccelerator utf8Accelerator;
+  private final AcceleratorPolicy utf8Policy;
   private final LeadingExpansionCursor leadingExpansionCursor;
   private final boolean flat;
   private final int unanchoredStart;
@@ -231,7 +233,9 @@ final class StartRegisterSearch {
       Prog prog, StringStartAccelerator stringAccelerator, Utf8StartAccelerator utf8Accelerator) {
     this.prog = prog;
     this.stringAccelerator = stringAccelerator;
+    this.stringPolicy = stringAccelerator != null ? stringAccelerator.policy() : null;
     this.utf8Accelerator = utf8Accelerator;
+    this.utf8Policy = utf8Accelerator != null ? utf8Accelerator.policy() : null;
     this.leadingExpansionCursor =
         stringAccelerator instanceof StringStartAccelerator.LeadingExpansion
                 || utf8Accelerator instanceof Utf8StartAccelerator.LeadingExpansion
@@ -601,14 +605,19 @@ final class StartRegisterSearch {
     return end;
   }
 
-  private AcceleratorPolicy startPolicy(InputScanner text) {
-    return switch (text) {
-      case Utf8InputScanner unusedUtf8 -> utf8Accelerator != null ? utf8Accelerator.policy() : null;
-      case StringInputScanner unusedString ->
-          stringAccelerator != null ? stringAccelerator.policy() : null;
-      case StringRegionInputScanner unusedRegion ->
-          stringAccelerator != null ? stringAccelerator.policy() : null;
-    };
+  /** Visible for testing. */
+  AcceleratorPolicy stringPolicy() {
+    return stringPolicy;
+  }
+
+  /** Visible for testing. */
+  AcceleratorPolicy utf8Policy() {
+    return utf8Policy;
+  }
+
+  /** Visible for testing. */
+  AcceleratorPolicy startPolicy(InputScanner text) {
+    return text instanceof Utf8InputScanner ? utf8Policy : stringPolicy;
   }
 
   /**

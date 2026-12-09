@@ -399,7 +399,9 @@ final class Dfa {
   private int nextStateId;
 
   private final Utf8StartAccelerator utf8StartAccelerator;
+  private final AcceleratorPolicy utf8StartPolicy;
   private final StringStartAccelerator stringStartAccelerator;
+  private final AcceleratorPolicy stringStartPolicy;
   private final LeadingExpansionCursor leadingExpansionCursor;
   private final InnerLiteralSearch innerLiteralSearch;
   private final boolean hasStartAcceleration;
@@ -538,7 +540,10 @@ final class Dfa {
     this.maxStates = maxStates;
     this.longest = longest;
     this.utf8StartAccelerator = utf8StartAccelerator;
+    this.utf8StartPolicy = utf8StartAccelerator != null ? utf8StartAccelerator.policy() : null;
     this.stringStartAccelerator = stringStartAccelerator;
+    this.stringStartPolicy =
+        stringStartAccelerator != null ? stringStartAccelerator.policy() : null;
     this.leadingExpansionCursor =
         utf8StartAccelerator instanceof Utf8StartAccelerator.LeadingExpansion
                 || stringStartAccelerator instanceof StringStartAccelerator.LeadingExpansion
@@ -1559,16 +1564,19 @@ final class Dfa {
     return startAccelerationPolicy(text, null) != null;
   }
 
+  /** Visible for testing. */
+  AcceleratorPolicy utf8StartPolicy() {
+    return utf8StartPolicy;
+  }
+
+  /** Visible for testing. */
+  AcceleratorPolicy stringStartPolicy() {
+    return stringStartPolicy;
+  }
+
   private AcceleratorPolicy startAccelerationPolicy(InputScanner text, State startState) {
     AcceleratorPolicy policy =
-        switch (text) {
-          case Utf8InputScanner unusedUtf8 ->
-              utf8StartAccelerator != null ? utf8StartAccelerator.policy() : null;
-          case StringInputScanner unusedString ->
-              stringStartAccelerator != null ? stringStartAccelerator.policy() : null;
-          case StringRegionInputScanner unusedRegion ->
-              stringStartAccelerator != null ? stringStartAccelerator.policy() : null;
-        };
+        text instanceof Utf8InputScanner ? utf8StartPolicy : stringStartPolicy;
     if (policy != null) {
       return policy;
     }

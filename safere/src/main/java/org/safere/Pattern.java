@@ -160,7 +160,9 @@ public final class Pattern implements Serializable {
   private final transient CharClassScanInfo charClassPrefix;
   private final transient CharClassScanInfo anchoredCharClassPrefix;
   private final transient Utf8StartAccelerator utf8StartAccelerator;
+  private final transient AcceleratorPolicy utf8StartPolicy;
   private final transient StringStartAccelerator stringStartAccelerator;
+  private final transient AcceleratorPolicy stringStartPolicy;
   private final transient EnginePathOptions enginePathOptions;
   private final transient LiteralAlternation literalAlternation;
   private final transient InnerLiteralSearch innerLiteralSearch;
@@ -387,6 +389,8 @@ public final class Pattern implements Serializable {
     this.utf8StartAccelerator =
         Utf8StartAccelerator.create(
             this.multiAnchor, prog.hasWordBoundary(), prog.lineStartUnixLines());
+    this.utf8StartPolicy =
+        this.utf8StartAccelerator != null ? this.utf8StartAccelerator.policy() : null;
     // Fold the option into prepared literal data so the search methods need no extra guard.
     // An extra guard there can perturb C2 compilation of their inlined byte-scanning loops.
     String literalMatch =
@@ -433,6 +437,8 @@ public final class Pattern implements Serializable {
                 prog.hasWordBoundary(),
                 prog.searchesEveryUtf16Unit(),
                 this.matchDescriptor);
+    this.stringStartPolicy =
+        this.stringStartAccelerator != null ? this.stringStartAccelerator.policy() : null;
     this.enginePathOptions = enginePathOptions;
     this.rejectPrefilter = RejectPrefilter.create(this.multiAnchor, prog.searchesEveryUtf16Unit());
     this.innerLiteralSearch =
@@ -1052,7 +1058,7 @@ public final class Pattern implements Serializable {
   /** Shares candidate selection between the diagnostic and non-diagnostic matcher-free paths. */
   private int findNextUtf8StartCandidate(
       Utf8InputScanner scanner, DiagnosticAccumulator diagnostics) {
-    MatchStrategy strategy = utf8StartAccelerator.policy().strategy();
+    MatchStrategy strategy = utf8StartPolicy.strategy();
     if (diagnostics != null && strategy != null) {
       diagnostics.participate(strategy, StrategyRole.START_ACCELERATION);
     }
@@ -2284,9 +2290,19 @@ public final class Pattern implements Serializable {
     return utf8StartAccelerator;
   }
 
+  /** Returns the cached policy for {@link #utf8StartAccelerator()}, or {@code null}. */
+  AcceleratorPolicy utf8StartPolicy() {
+    return utf8StartPolicy;
+  }
+
   /** Returns the compiled String start-position accelerator strategy, or {@code null}. */
   StringStartAccelerator stringStartAccelerator() {
     return stringStartAccelerator;
+  }
+
+  /** Returns the cached policy for {@link #stringStartAccelerator()}, or {@code null}. */
+  AcceleratorPolicy stringStartPolicy() {
+    return stringStartPolicy;
   }
 
   MatchDescriptor matchDescriptor() {
