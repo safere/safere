@@ -33,6 +33,10 @@ final class StringInputScanner implements InputScanner {
 
   @Override
   public int lowAt(int pos) {
+    return lowAt(text, pos);
+  }
+
+  static int lowAt(String text, int pos) {
     char c = text.charAt(pos);
     return c < Dfa.LOW_LIMIT ? c : -1;
   }
@@ -134,6 +138,10 @@ final class StringInputScanner implements InputScanner {
 
   @Override
   public int singleUnitCodePointAt(int pos) {
+    return singleUnitCodePointAt(text, pos);
+  }
+
+  static int singleUnitCodePointAt(String text, int pos) {
     char c = text.charAt(pos);
     return Character.isHighSurrogate(c)
             && pos + 1 < text.length()
@@ -144,6 +152,10 @@ final class StringInputScanner implements InputScanner {
 
   @Override
   public int singleUnitCodePointBefore(int pos) {
+    return singleUnitCodePointBefore(text, pos);
+  }
+
+  static int singleUnitCodePointBefore(String text, int pos) {
     char c = text.charAt(pos - 1);
     return Character.isLowSurrogate(c)
             && pos >= 2
@@ -340,6 +352,15 @@ final class StringInputScanner implements InputScanner {
 
   @Override
   public long decodeForward(int pos) {
+    return decodeForward(text, pos);
+  }
+
+  @MaxBytecodeSize(
+      value = 35,
+      reason =
+          "called on Dfa's cold surrogate branch; must stay within -XX:MaxInlineSize so C2 inlines"
+              + " it without requiring a hot call-site profile")
+  static long decodeForward(String text, int pos) {
     if (pos >= text.length()) {
       return InputScanner.decoded(END_OF_INPUT, text.length());
     }
@@ -364,6 +385,10 @@ final class StringInputScanner implements InputScanner {
 
   @Override
   public long decodeBackward(int pos) {
+    return decodeBackward(text, pos);
+  }
+
+  static long decodeBackward(String text, int pos) {
     if (pos <= 0) {
       return InputScanner.decoded(END_OF_INPUT, 0);
     }
