@@ -188,27 +188,34 @@ public final class Matcher implements MatchResult {
     operation.listener().onOperationCompleted(event);
   }
 
+  /**
+   * Returns the active diagnostic accumulator, or {@code null} when diagnostics are disabled. Hot
+   * inlinable {@code diagnostic*} helpers check {@link #diagnosticOperation} directly instead of
+   * calling this method so that an unloaded {@link DiagnosticAccumulator} return type cannot block
+   * C2 from inlining them when diagnostics are disabled.
+   */
   private DiagnosticAccumulator diagnosticsAccumulator() {
     return diagnosticOperation == null ? null : diagnosticOperation.accumulator();
   }
 
   private void diagnosticIntentionalDivergence(IntentionalDivergence divergence) {
-    DiagnosticAccumulator accumulator = diagnosticsAccumulator();
-    if (accumulator != null) {
-      accumulator.intentionalDivergence(divergence);
+    DiagnosticOperation activeDiagnostics = diagnosticOperation;
+    if (activeDiagnostics != null) {
+      activeDiagnostics.accumulator().intentionalDivergence(divergence);
     }
   }
 
   private void diagnosticBoundary(MatchStrategy strategy) {
-    DiagnosticAccumulator accumulator = diagnosticsAccumulator();
-    if (accumulator != null) {
-      accumulator.boundary(strategy);
+    DiagnosticOperation activeDiagnostics = diagnosticOperation;
+    if (activeDiagnostics != null) {
+      activeDiagnostics.accumulator().boundary(strategy);
     }
   }
 
   private void diagnosticExact(MatchStrategy strategy, boolean resolvedCaptures) {
-    DiagnosticAccumulator accumulator = diagnosticsAccumulator();
-    if (accumulator != null) {
+    DiagnosticOperation activeDiagnostics = diagnosticOperation;
+    if (activeDiagnostics != null) {
+      DiagnosticAccumulator accumulator = activeDiagnostics.accumulator();
       if (diagnosticCaptureSearch) {
         accumulator.capture(strategy);
       } else {
@@ -221,24 +228,24 @@ public final class Matcher implements MatchResult {
   }
 
   private void diagnosticCapture(MatchStrategy strategy) {
-    DiagnosticAccumulator accumulator = diagnosticsAccumulator();
-    if (accumulator != null) {
-      accumulator.capture(strategy);
+    DiagnosticOperation activeDiagnostics = diagnosticOperation;
+    if (activeDiagnostics != null) {
+      activeDiagnostics.accumulator().capture(strategy);
     }
   }
 
   private void diagnosticParticipation(MatchStrategy strategy, StrategyRole role) {
-    DiagnosticAccumulator accumulator = diagnosticsAccumulator();
-    if (accumulator != null) {
-      accumulator.participate(strategy, role);
+    DiagnosticOperation activeDiagnostics = diagnosticOperation;
+    if (activeDiagnostics != null) {
+      activeDiagnostics.accumulator().participate(strategy, role);
     }
   }
 
   private void diagnosticDecision(
       MatchStrategy strategy, StrategyDisposition disposition, StrategyReason reason) {
-    DiagnosticAccumulator accumulator = diagnosticsAccumulator();
-    if (accumulator != null) {
-      accumulator.decision(strategy, disposition, reason);
+    DiagnosticOperation activeDiagnostics = diagnosticOperation;
+    if (activeDiagnostics != null) {
+      activeDiagnostics.accumulator().decision(strategy, disposition, reason);
     }
   }
 
@@ -417,15 +424,15 @@ public final class Matcher implements MatchResult {
   }
 
   private void diagnosticIncrementMatchCount() {
-    DiagnosticAccumulator accumulator = diagnosticsAccumulator();
-    if (accumulator != null) {
-      accumulator.incrementMatchCount();
+    DiagnosticOperation activeDiagnostics = diagnosticOperation;
+    if (activeDiagnostics != null) {
+      activeDiagnostics.accumulator().incrementMatchCount();
     }
   }
 
   private int diagnosticMatchCount() {
-    DiagnosticAccumulator accumulator = diagnosticsAccumulator();
-    return accumulator == null ? 0 : accumulator.matchCount();
+    DiagnosticOperation activeDiagnostics = diagnosticOperation;
+    return activeDiagnostics == null ? 0 : activeDiagnostics.accumulator().matchCount();
   }
 
   /**
@@ -571,14 +578,16 @@ public final class Matcher implements MatchResult {
     this.text = charSequenceToString(input);
     this.textScanner = null;
     this.regionEnd = text.length();
-    this.groups = new int[2 * pattern.prog().numCaptures()];
+    int ncap = pattern.prog().numCaptures();
+    this.groups = ncap == 1 ? new int[2] : new int[2 * ncap];
   }
 
   Matcher(Pattern pattern, Utf8InputScanner input) {
     this.parentPattern = pattern;
     this.textScanner = input;
     this.regionEnd = input.length();
-    this.groups = new int[2 * pattern.prog().numCaptures()];
+    int ncap = pattern.prog().numCaptures();
+    this.groups = ncap == 1 ? new int[2] : new int[2 * ncap];
   }
 
   /**
@@ -971,6 +980,12 @@ public final class Matcher implements MatchResult {
    * (e.g., {@code [a-zA-Z]+}, {@code \d*}). Uses precomputed ASCII bitmaps for O(1) per-character
    * checks and falls back to binary search for non-ASCII code points.
    */
+  @MaxBytecodeSize(
+      value = 220,
+      reason =
+          "Hot quantified-class matches() loop inlined into Matcher.matches() for Escape Analysis"
+              + " and kept compact under polluted profiles. A/B clean and polluted"
+              + " quantified-class matches() (including -prof gc) before raising this.")
   private boolean charClassMatchFastPath(Pattern.CharClassMatchInfo matchInfo) {
     long b0 = matchInfo.bitmap0();
     long b1 = matchInfo.bitmap1();
@@ -979,7 +994,7 @@ public final class Matcher implements MatchResult {
     int len = text.length();
     if (len == 0) {
       if (allowEmpty) {
-        return applyFullMatchResult(new int[] {0, 0});
+        return applyGroupZeroMatchResult(0, 0);
       }
       return applyFailedMatchResult();
     }
@@ -991,24 +1006,27 @@ public final class Matcher implements MatchResult {
       if (WorkCounterConfig.ENABLED) {
         WorkCounter.record();
       }
-      int cp = text.codePointAt(i);
-      if (cp < 64) {
-        if ((b0 & (1L << cp)) == 0) {
+      char ch = text.charAt(i);
+      if (ch < 64) {
+        if ((b0 & (1L << ch)) == 0) {
           return applyFailedMatchResult();
         }
-      } else if (cp < 128) {
-        if ((b1 & (1L << (cp - 64))) == 0) {
+        i++;
+      } else if (ch < 128) {
+        if ((b1 & (1L << (ch - 64))) == 0) {
           return applyFailedMatchResult();
         }
+        i++;
       } else {
+        int cp = text.codePointAt(i);
         if (!binarySearchRanges(ranges, cp)) {
           return applyFailedMatchResult();
         }
+        i += Character.charCount(cp);
       }
-      i += Character.charCount(cp);
     }
 
-    return applyFullMatchResult(new int[] {0, len});
+    return applyGroupZeroMatchResult(0, len);
   }
 
   /**
@@ -1019,9 +1037,7 @@ public final class Matcher implements MatchResult {
       Utf8InputScanner utf8, Pattern.CharClassMatchInfo matchInfo) {
     int len = utf8.length();
     if (len == 0) {
-      return matchInfo.allowEmpty()
-          ? applyFullMatchResult(new int[] {0, 0})
-          : applyFailedMatchResult();
+      return matchInfo.allowEmpty() ? applyGroupZeroMatchResult(0, 0) : applyFailedMatchResult();
     }
 
     long b0 = matchInfo.bitmap0();
@@ -1059,7 +1075,7 @@ public final class Matcher implements MatchResult {
       }
     }
 
-    return applyFullMatchResult(new int[] {0, len});
+    return applyGroupZeroMatchResult(0, len);
   }
 
   /**
@@ -1364,6 +1380,13 @@ public final class Matcher implements MatchResult {
     }
   }
 
+  @MaxBytecodeSize(
+      value = 90,
+      reason =
+          "Every matches() call passes through here. Keeping the non-region fast path well below"
+              + " C2's FreqInlineSize lets HotSpot inline matchesImpl and scalar-replace Matcher;"
+              + " keep region handling outlined in matchesRegion(). A/B fresh and reused matches()"
+              + " (including -prof gc) before raising this.")
   private boolean matchesImpl() {
     modCount++;
     prepareAnchoredAttempt();
@@ -1372,24 +1395,27 @@ public final class Matcher implements MatchResult {
       return applyFailedMatchResult();
     }
 
-    // --- Region setup ---
-    boolean regionActive = (regionStart != 0 || regionEnd != getTextLength());
+    if (regionStart != 0 || regionEnd != getTextLength()) {
+      return matchesRegion();
+    }
+    return parentPattern.preparedMatchRunner(false).matches(this);
+  }
+
+  private boolean matchesRegion() {
     String savedText = text;
     InputScanner savedTextScanner = textScanner;
     boolean regionSubstituted = false;
 
     try {
-      if (regionActive && !anchoringBounds && regionTextAnchorCannotMatch()) {
+      if (!anchoringBounds && regionTextAnchorCannotMatch()) {
         return applyFailedMatchResult();
       }
-      if (needsFullTextRegionContext(regionActive)) {
+      if (needsFullTextRegionContext(true)) {
         return matchesFullTextRegion();
       }
-      if (regionActive) {
-        useRegionInput(savedTextScanner);
-        regionSubstituted = true;
-      }
-      return parentPattern.preparedMatchRunner(regionActive).matches(this);
+      useRegionInput(savedTextScanner);
+      regionSubstituted = true;
+      return parentPattern.preparedMatchRunner(true).matches(this);
     } finally {
       if (regionSubstituted) {
         resolveCapturesBeforeRestoringRegion();
@@ -1583,6 +1609,9 @@ public final class Matcher implements MatchResult {
    */
   public boolean lookingAt() {
     DiagnosticOperation operation = beginDiagnostics(MatchOperation.LOOKING_AT);
+    if (operation == null) {
+      return lookingAtImpl();
+    }
     try {
       boolean matched = lookingAtImpl();
       completeDiagnostics(operation, matched ? 1 : 0);
@@ -1593,6 +1622,13 @@ public final class Matcher implements MatchResult {
     }
   }
 
+  @MaxBytecodeSize(
+      value = 90,
+      reason =
+          "Every lookingAt() call passes through here. Keeping the non-region fast path well below"
+              + " C2's FreqInlineSize lets HotSpot inline lookingAtImpl and scalar-replace"
+              + " Matcher; keep region handling outlined in lookingAtRegion(). A/B fresh and"
+              + " reused lookingAt() (including -prof gc) before raising this.")
   private boolean lookingAtImpl() {
     modCount++;
     prepareAnchoredAttempt();
@@ -1601,24 +1637,27 @@ public final class Matcher implements MatchResult {
       return applyFailedMatchResult();
     }
 
-    // --- Region setup ---
-    boolean regionActive = (regionStart != 0 || regionEnd != getTextLength());
+    if (regionStart != 0 || regionEnd != getTextLength()) {
+      return lookingAtRegion();
+    }
+    return parentPattern.preparedMatchRunner(false).lookingAt(this);
+  }
+
+  private boolean lookingAtRegion() {
     String savedText = text;
     InputScanner savedTextScanner = textScanner;
     boolean regionSubstituted = false;
 
     try {
-      if (regionActive && !anchoringBounds && regionTextAnchorCannotMatch()) {
+      if (!anchoringBounds && regionTextAnchorCannotMatch()) {
         return applyFailedMatchResult();
       }
-      if (needsFullTextRegionContext(regionActive)) {
+      if (needsFullTextRegionContext(true)) {
         return lookingAtFullTextRegion();
       }
-      if (regionActive) {
-        useRegionInput(savedTextScanner);
-        regionSubstituted = true;
-      }
-      return parentPattern.preparedMatchRunner(regionActive).lookingAt(this);
+      useRegionInput(savedTextScanner);
+      regionSubstituted = true;
+      return parentPattern.preparedMatchRunner(true).lookingAt(this);
     } finally {
       if (regionSubstituted) {
         resolveCapturesBeforeRestoringRegion();
@@ -6415,6 +6454,9 @@ public final class Matcher implements MatchResult {
         return matcher.applyFailedMatchResult();
       }
       if (isStartAnchored) {
+        // Preserves the clearing formerly done by applyFullMatchResult; deferred state is not
+        // expected here.
+        matcher.clearDeferredCaptureState();
         return matchLiteral(matcher, false);
       }
       if (foldCase
@@ -6494,84 +6536,109 @@ public final class Matcher implements MatchResult {
       return matchLiteral(matcher, false);
     }
 
+    @MaxBytecodeSize(
+        value = 70,
+        reason =
+            "Hot matches()/lookingAt() dispatcher for literal patterns. Staying well below C2's"
+                + " FreqInlineSize lets HotSpot inline into Matcher.matches()/lookingAt() for"
+                + " Escape Analysis; keep per-input-kind paths in separate helpers. A/B literal"
+                + " matches()/lookingAt() (including -prof gc) before raising this.")
     private boolean matchLiteral(Matcher matcher, boolean fullMatch) {
-      if (foldCase
-          && matcher.text == null
-          && !(matcher.textScanner instanceof StringRegionInputScanner)) {
+      if (matcher.text != null) {
+        if (delegateUnicodeMatches) {
+          return matchLiteralUnicodeFallback(matcher, fullMatch);
+        }
+        matcher.capturesResolved = true;
+        return matchLiteralString(matcher, fullMatch);
+      }
+      return matchLiteralScanner(matcher, fullMatch);
+    }
+
+    private boolean matchLiteralScanner(Matcher matcher, boolean fullMatch) {
+      if (foldCase && !(matcher.textScanner instanceof StringRegionInputScanner)) {
         return fullMatch ? fallback.matches(matcher) : fallback.lookingAt(matcher);
       }
       if (delegateUnicodeMatches) {
-        int inputLength =
-            matcher.text != null ? matcher.text.length() : matcher.textScanner.length();
-        boolean lengthOk =
-            fullMatch ? inputLength == matchLengthChars : inputLength >= matchLengthChars;
-        if (!lengthOk) {
-          matcher.diagnosticBoundary(MatchStrategy.LITERAL);
-          return matcher.applyFailedMatchResult();
-        }
-        return fullMatch ? fallback.matches(matcher) : fallback.lookingAt(matcher);
+        return matchLiteralUnicodeFallback(matcher, fullMatch);
       }
       matcher.capturesResolved = true;
       if (matcher.textScanner instanceof StringRegionInputScanner regionScanner) {
-        matcher.diagnosticBoundary(MatchStrategy.LITERAL);
-        boolean lengthOk =
-            fullMatch
-                ? regionScanner.length() == matchLengthChars
-                : regionScanner.length() >= matchLengthChars;
-        boolean matched =
-            lengthOk
-                && (unicodeFold
-                    ? Utf16.regionMatchesUnicodeIgnoreCase(regionScanner, 0, literal)
-                    : regionScanner.startsWith(literal, 0, foldCase));
-        return matched
-            ? matcher.applyGroupZeroMatchResult(0, matchLengthChars)
-            : matcher.applyFailedMatchResult();
-      } else if (matcher.text != null) {
-        matcher.diagnosticBoundary(MatchStrategy.LITERAL);
-        boolean matched;
-        if (unicodeFold) {
-          matched =
-              (fullMatch
-                      ? matcher.text.length() == matchLengthChars
-                      : matcher.text.length() >= matchLengthChars)
-                  && Utf16.regionMatchesUnicodeIgnoreCase(matcher.text, 0, literal);
-        } else if (foldCase) {
-          matched =
-              (fullMatch
-                      ? matcher.text.length() == matchLengthChars
-                      : matcher.text.length() >= matchLengthChars)
-                  && matcher.literalRegionMatches(literal, 0, matchLengthChars);
-        } else {
-          matched = fullMatch ? matcher.text.equals(literal) : matcher.text.startsWith(literal);
-        }
-        if (matched) {
-          matcher.applyFullMatchResult(
-              new int[] {0, fullMatch ? matcher.text.length() : matchLengthChars});
-        } else {
-          matcher.applyFailedMatchResult();
-        }
-        return matcher.hasMatch;
-      } else if (matcher.activeScanner() instanceof Utf8InputScanner utf8Scanner) {
-        matcher.diagnosticBoundary(MatchStrategy.LITERAL);
-        boolean matched;
-        if (literalUtf8 != null) {
-          matched =
-              (fullMatch
-                      ? utf8Scanner.length() == matchLengthBytes
-                      : utf8Scanner.length() >= matchLengthBytes)
-                  && utf8Scanner.startsWith(literalUtf8, 0);
-        } else {
-          matched = literal.isEmpty() && (!fullMatch || utf8Scanner.length() == 0);
-        }
-        if (matched) {
-          matcher.applyFullMatchResult(
-              new int[] {0, fullMatch ? utf8Scanner.length() : matchLengthBytes});
-        } else {
-          matcher.applyFailedMatchResult();
-        }
-        return matcher.hasMatch;
+        return matchLiteralRegion(matcher, regionScanner, fullMatch);
+      }
+      if (matcher.activeScanner() instanceof Utf8InputScanner utf8Scanner) {
+        return matchLiteralUtf8(matcher, utf8Scanner, fullMatch);
       }
       return fullMatch ? matcher.matchesCore() : matcher.lookingAtCore();
+    }
+
+    private boolean matchLiteralUnicodeFallback(Matcher matcher, boolean fullMatch) {
+      int inputLength = matcher.text != null ? matcher.text.length() : matcher.textScanner.length();
+      boolean lengthOk =
+          fullMatch ? inputLength == matchLengthChars : inputLength >= matchLengthChars;
+      if (!lengthOk) {
+        matcher.diagnosticBoundary(MatchStrategy.LITERAL);
+        return matcher.applyFailedMatchResult();
+      }
+      return fullMatch ? fallback.matches(matcher) : fallback.lookingAt(matcher);
+    }
+
+    private boolean matchLiteralString(Matcher matcher, boolean fullMatch) {
+      matcher.diagnosticBoundary(MatchStrategy.LITERAL);
+      boolean matched =
+          !foldCase
+              ? (fullMatch ? matcher.text.equals(literal) : matcher.text.startsWith(literal))
+              : matchLiteralStringFoldCase(matcher, fullMatch);
+      return matched
+          ? matcher.applyGroupZeroMatchResult(0, matchLengthChars)
+          : matcher.applyFailedMatchResult();
+    }
+
+    private boolean matchLiteralStringFoldCase(Matcher matcher, boolean fullMatch) {
+      boolean lengthOk =
+          fullMatch
+              ? matcher.text.length() == matchLengthChars
+              : matcher.text.length() >= matchLengthChars;
+      if (!lengthOk) {
+        return false;
+      }
+      return unicodeFold
+          ? Utf16.regionMatchesUnicodeIgnoreCase(matcher.text, 0, literal)
+          : matcher.literalRegionMatches(literal, 0, matchLengthChars);
+    }
+
+    private boolean matchLiteralRegion(
+        Matcher matcher, StringRegionInputScanner regionScanner, boolean fullMatch) {
+      matcher.diagnosticBoundary(MatchStrategy.LITERAL);
+      boolean lengthOk =
+          fullMatch
+              ? regionScanner.length() == matchLengthChars
+              : regionScanner.length() >= matchLengthChars;
+      boolean matched =
+          lengthOk
+              && (unicodeFold
+                  ? Utf16.regionMatchesUnicodeIgnoreCase(regionScanner, 0, literal)
+                  : regionScanner.startsWith(literal, 0, foldCase));
+      return matched
+          ? matcher.applyGroupZeroMatchResult(0, matchLengthChars)
+          : matcher.applyFailedMatchResult();
+    }
+
+    private boolean matchLiteralUtf8(
+        Matcher matcher, Utf8InputScanner utf8Scanner, boolean fullMatch) {
+      matcher.diagnosticBoundary(MatchStrategy.LITERAL);
+      boolean matched;
+      if (literalUtf8 != null) {
+        matched =
+            (fullMatch
+                    ? utf8Scanner.length() == matchLengthBytes
+                    : utf8Scanner.length() >= matchLengthBytes)
+                && utf8Scanner.startsWith(literalUtf8, 0);
+      } else {
+        matched = literal.isEmpty() && (!fullMatch || utf8Scanner.length() == 0);
+      }
+      return matched
+          ? matcher.applyGroupZeroMatchResult(0, matchLengthBytes)
+          : matcher.applyFailedMatchResult();
     }
   }
 
@@ -6609,6 +6676,9 @@ public final class Matcher implements MatchResult {
         return matcher.doFindCore(regionActive);
       }
       if (isStartAnchored) {
+        // Preserves the clearing formerly done by applyFullMatchResult; deferred state is not
+        // expected here.
+        matcher.clearDeferredCaptureState();
         return matchSingleCharClass(matcher, false);
       }
       matcher.diagnosticBoundary(MatchStrategy.CHARACTER_CLASS);
@@ -6616,7 +6686,18 @@ public final class Matcher implements MatchResult {
     }
 
     @Override
+    @MaxBytecodeSize(
+        value = 40,
+        reason =
+            "Hot matches() entry for SingleCharClassPreparedRunner. Keeping quantified and"
+                + " single-char dispatch small lets HotSpot inline into Matcher.matches() for"
+                + " Escape Analysis and isolates quantified loops from single-char scanner paths"
+                + " under polluted profiles.")
     public boolean matches(Matcher matcher) {
+      if (charClassMatch != null) {
+        matcher.capturesResolved = true;
+        return matchCharClassQuantified(matcher);
+      }
       return matchSingleCharClass(matcher, true);
     }
 
@@ -6625,58 +6706,79 @@ public final class Matcher implements MatchResult {
       return matchSingleCharClass(matcher, false);
     }
 
+    @MaxBytecodeSize(
+        value = 70,
+        reason =
+            "Hot dispatcher for single-class matches() and all SingleCharClassPreparedRunner"
+                + " lookingAt() calls. Staying well below C2's FreqInlineSize lets HotSpot inline"
+                + " into Matcher.matches()/lookingAt() for Escape Analysis and keeps String and"
+                + " scanner paths separate under polluted profiles. A/B clean and polluted"
+                + " SingleCharClass matches()/lookingAt() before raising this.")
     private boolean matchSingleCharClass(Matcher matcher, boolean fullMatch) {
       matcher.capturesResolved = true;
-      if (charClassMatch != null && fullMatch) {
-        if (matcher.text != null) {
-          matcher.diagnosticBoundary(MatchStrategy.CHARACTER_CLASS);
-          return matcher.charClassMatchFastPath(charClassMatch);
-        }
-        if (matcher.textScanner instanceof StringRegionInputScanner regionScanner) {
-          matcher.diagnosticBoundary(MatchStrategy.CHARACTER_CLASS);
-          return regionScanner.matchesCharClass(charClassMatch)
-              ? matcher.applyGroupZeroMatchResult(0, regionScanner.length())
-              : matcher.applyFailedMatchResult();
-        }
-        if (matcher.textScanner instanceof Utf8InputScanner utf8Scanner) {
-          matcher.diagnosticBoundary(MatchStrategy.CHARACTER_CLASS);
-          return matcher.charClassMatchUtf8FastPath(utf8Scanner, charClassMatch);
-        }
-      }
       if (singleCharClass != null) {
-        matcher.diagnosticBoundary(MatchStrategy.CHARACTER_CLASS);
-        if (matcher.text != null) {
-          int len = matcher.text.length();
-          if (len >= 1) {
-            char c0 = matcher.text.charAt(0);
-            if (len >= 2 && Character.isSurrogatePair(c0, matcher.text.charAt(1))) {
-              int cp = matcher.text.codePointAt(0);
-              if ((!fullMatch || len == 2) && singleCharClass.contains(cp)) {
-                return matcher.applyFullMatchResult(new int[] {0, 2});
-              }
-            } else {
-              int cp = c0;
-              if ((!fullMatch || len == 1) && singleCharClass.contains(cp)) {
-                return matcher.applyFullMatchResult(new int[] {0, 1});
-              }
-            }
-          }
-          return matcher.applyFailedMatchResult();
-        } else {
-          InputScanner scanner = matcher.activeScanner();
-          int len = scanner.length();
-          if (len > 0) {
-            long decoded = scanner.decodeForward(0);
-            int cp = InputScanner.codePoint(decoded);
-            int nextPos = InputScanner.position(decoded);
-            if ((!fullMatch || len == nextPos) && singleCharClass.contains(cp)) {
-              return matcher.applyFullMatchResult(new int[] {0, nextPos});
-            }
-          }
-          return matcher.applyFailedMatchResult();
-        }
+        return matcher.text != null
+            ? matchSingleCharClassString(matcher, fullMatch)
+            : matchSingleCharClassScanner(matcher, fullMatch);
       }
       return fullMatch ? matcher.matchesCore() : matcher.lookingAtCore();
+    }
+
+    private boolean matchCharClassQuantified(Matcher matcher) {
+      if (matcher.text != null) {
+        matcher.diagnosticBoundary(MatchStrategy.CHARACTER_CLASS);
+        return matcher.charClassMatchFastPath(charClassMatch);
+      }
+      return matchCharClassQuantifiedScanner(matcher);
+    }
+
+    private boolean matchCharClassQuantifiedScanner(Matcher matcher) {
+      if (matcher.textScanner instanceof StringRegionInputScanner regionScanner) {
+        matcher.diagnosticBoundary(MatchStrategy.CHARACTER_CLASS);
+        return regionScanner.matchesCharClass(charClassMatch)
+            ? matcher.applyGroupZeroMatchResult(0, regionScanner.length())
+            : matcher.applyFailedMatchResult();
+      }
+      if (matcher.textScanner instanceof Utf8InputScanner utf8Scanner) {
+        matcher.diagnosticBoundary(MatchStrategy.CHARACTER_CLASS);
+        return matcher.charClassMatchUtf8FastPath(utf8Scanner, charClassMatch);
+      }
+      return matcher.matchesCore();
+    }
+
+    private boolean matchSingleCharClassString(Matcher matcher, boolean fullMatch) {
+      matcher.diagnosticBoundary(MatchStrategy.CHARACTER_CLASS);
+      int len = matcher.text.length();
+      if (len >= 1) {
+        char c0 = matcher.text.charAt(0);
+        if (len >= 2 && Character.isSurrogatePair(c0, matcher.text.charAt(1))) {
+          int cp = matcher.text.codePointAt(0);
+          if ((!fullMatch || len == 2) && singleCharClass.contains(cp)) {
+            return matcher.applyGroupZeroMatchResult(0, 2);
+          }
+        } else {
+          int cp = c0;
+          if ((!fullMatch || len == 1) && singleCharClass.contains(cp)) {
+            return matcher.applyGroupZeroMatchResult(0, 1);
+          }
+        }
+      }
+      return matcher.applyFailedMatchResult();
+    }
+
+    private boolean matchSingleCharClassScanner(Matcher matcher, boolean fullMatch) {
+      matcher.diagnosticBoundary(MatchStrategy.CHARACTER_CLASS);
+      InputScanner scanner = matcher.activeScanner();
+      int len = scanner.length();
+      if (len > 0) {
+        long decoded = scanner.decodeForward(0);
+        int cp = InputScanner.codePoint(decoded);
+        int nextPos = InputScanner.position(decoded);
+        if ((!fullMatch || len == nextPos) && singleCharClass.contains(cp)) {
+          return matcher.applyGroupZeroMatchResult(0, nextPos);
+        }
+      }
+      return matcher.applyFailedMatchResult();
     }
   }
 
@@ -6756,7 +6858,7 @@ public final class Matcher implements MatchResult {
     @Override
     public boolean matches(Matcher matcher) {
       if (matcher.regionStart != 0
-          || matcher.regionEnd != matcher.activeScanner().length()
+          || matcher.regionEnd != matcher.getTextLength()
           || matcher.transparentBounds
           || !matcher.anchoringBounds) {
         return matcher.matchesCore();
@@ -6792,9 +6894,14 @@ public final class Matcher implements MatchResult {
     }
 
     @Override
+    @MaxBytecodeSize(
+        value = 160,
+        reason =
+            "Hot ShiftDfa matches() entry inlined into Matcher.matches() for Escape Analysis;"
+                + " avoid activeScanner() or deferred-result array fills here. A/B ShiftDfa"
+                + " matches() (including -prof gc) before raising this.")
     public boolean matches(Matcher matcher) {
-      InputScanner scanner = matcher.activeScanner();
-      int len = scanner.length();
+      int len = matcher.getTextLength();
       if (matcher.regionStart != 0
           || matcher.regionEnd != len
           || matcher.transparentBounds
@@ -6805,14 +6912,14 @@ public final class Matcher implements MatchResult {
       boolean matched;
       if (matcher.text != null) {
         matched = shiftDfa.matches(matcher.text, 0, len);
-      } else if (scanner instanceof Utf8InputScanner utf8Scanner) {
+      } else if (matcher.textScanner instanceof Utf8InputScanner utf8Scanner) {
         matched = shiftDfa.matches(utf8Scanner, 0, len);
       } else {
         return matcher.matchesCore();
       }
       matcher.diagnosticBoundary(MatchStrategy.SHIFT_DFA);
       if (matched) {
-        return matcher.applyDeferredMatchResult(0, len, 1, true, true);
+        return matcher.applyGroupZeroMatchResult(0, len);
       }
       return matcher.applyFailedMatchResult();
     }
