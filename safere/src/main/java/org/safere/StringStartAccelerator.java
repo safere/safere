@@ -714,11 +714,11 @@ sealed interface StringStartAccelerator {
     @MaxBytecodeSize(
         value = 35,
         reason =
-            "C2 always inlines methods of at most MaxInlineSize (35) bytes."
-                + " findNextCandidate(..., StringRegionInputScanner, ...) delegates CharClass"
-                + " dispatch here; keep the cold UTF-16 code-unit branch in"
-                + " findUtf16CodeUnitCandidate so hot region scans stay at 0 extra call overhead."
-                + " A/B MatcherApiBenchmark.fixedRegion.* before raising this.")
+            "HotSpot C2's MaxInlineSize (35) bytes is the default inlining size limit for small"
+                + " methods (subject to call-site limits). findNextCandidate(...,"
+                + " StringRegionInputScanner, ...) delegates CharClass dispatch here; keep the cold"
+                + " UTF-16 code-unit branch in findUtf16CodeUnitCandidate so this stays within the"
+                + " 35-byte budget. A/B MatcherApiBenchmark.fixedRegion.* before raising this.")
     int findCandidate(StringRegionInputScanner text, int fromIndex) {
       if (utf16CodeUnitScan) {
         return findUtf16CodeUnitCandidate(text, fromIndex);
