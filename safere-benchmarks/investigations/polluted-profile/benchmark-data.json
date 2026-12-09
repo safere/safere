@@ -1,0 +1,490 @@
+{
+  "schemaVersion": 2,
+  "configuration": {
+    "collection": {
+      "allocationWorkloadPrefixes": []
+    },
+    "investigation": {
+      "pollution": {
+        "rounds": 20000,
+        "replaceSplitRounds": 5000
+      },
+      "consumption": {
+        "PollutedProfile.dfa.pure": {
+          "mode": "FIND_FIRST"
+        },
+        "PollutedProfile.dfa.multilineAll": {
+          "mode": "FIND_ALL_COUNT"
+        },
+        "PollutedProfile.dfa.nonAscii": {
+          "mode": "FIND_FIRST"
+        },
+        "PollutedProfile.dfa.region": {
+          "mode": "REGION_FIND",
+          "start": 1,
+          "end": 4095
+        },
+        "PollutedProfile.dfa.leadingExpansion": {
+          "mode": "FIND_FIRST"
+        },
+        "PollutedProfile.srs.wordsAll": {
+          "mode": "FIND_ALL_COUNT"
+        },
+        "PollutedProfile.srs.datesAll": {
+          "mode": "FIND_ALL_COUNT"
+        },
+        "PollutedProfile.start.literal": {
+          "mode": "FIND_FIRST"
+        },
+        "PollutedProfile.cc.matchesShort": {
+          "mode": "MATCHES"
+        },
+        "PollutedProfile.cc.findMiss": {
+          "mode": "FIND_FIRST"
+        },
+        "PollutedProfile.reverseInner.email": {
+          "mode": "FIND_FIRST"
+        },
+        "PollutedProfile.control.literalAlt": {
+          "mode": "FIND_FIRST"
+        },
+        "PollutedProfile.control.onePass": {
+          "mode": "MATCHES"
+        }
+      }
+    }
+  },
+  "inputs": [
+    {
+      "id": "dfaPureInput",
+      "recipe": {
+        "kind": "repeatToLength",
+        "unit": "alpha1 beta2 gamma12 delta epsilon\n",
+        "length": 4096
+      },
+      "shared": true
+    },
+    {
+      "id": "dfaMultilineInput",
+      "recipe": {
+        "kind": "repeat",
+        "value": "The quick brown fox jumps over the lazy dog.\n",
+        "count": 96
+      },
+      "shared": true
+    },
+    {
+      "id": "dfaNonAsciiBase",
+      "recipe": {
+        "kind": "repeatToLength",
+        "unit": "東京の天気1は晴れです2 漢字と仮名12 Съешь ещё мягких булок ",
+        "length": 4090
+      },
+      "shared": true
+    },
+    {
+      "id": "dfaNonAsciiInput",
+      "recipe": {
+        "kind": "appendInput",
+        "input": "dfaNonAsciiBase",
+        "suffix": " 😀"
+      },
+      "shared": true
+    },
+    {
+      "id": "leadingExpansionInput",
+      "recipe": {
+        "kind": "suffixToLength",
+        "prefixUnit": "x",
+        "suffix": "aaab",
+        "length": 516
+      },
+      "shared": true
+    },
+    {
+      "id": "proseWordsInput",
+      "recipe": {
+        "kind": "repeat",
+        "value": "The quick brown fox jumps over the lazy dog. ",
+        "count": 90
+      },
+      "shared": true
+    },
+    {
+      "id": "datesLogInput",
+      "recipe": {
+        "kind": "repeat",
+        "value": "2026-04-15 INFO worker handled request ok\n",
+        "count": 97
+      },
+      "shared": true
+    },
+    {
+      "id": "literalNeedleInput",
+      "recipe": {
+        "kind": "suffixToLength",
+        "prefixUnit": "x",
+        "suffix": "NEEDLE_TOKEN",
+        "length": 4096
+      },
+      "shared": true
+    },
+    {
+      "id": "ccShortInput",
+      "recipe": {
+        "kind": "repeatToLength",
+        "unit": "abc123_xyz",
+        "length": 64
+      },
+      "shared": true
+    },
+    {
+      "id": "ccMissInput",
+      "recipe": {
+        "kind": "repeatToLength",
+        "unit": "abcdefghijklmnopqrstuvwxyz",
+        "length": 4096
+      },
+      "shared": true
+    },
+    {
+      "id": "reverseInnerEmailInput",
+      "recipe": {
+        "kind": "suffixToLength",
+        "prefixUnit": "the quick brown fox jumps over ",
+        "suffix": "user.name@example.org tail",
+        "length": 4096
+      },
+      "shared": true
+    },
+    {
+      "id": "literalAltInput",
+      "recipe": {
+        "kind": "repeatToLength",
+        "unit": "the quick brown fox jumps over the lazy dog ",
+        "length": 4096
+      },
+      "shared": true
+    },
+    {
+      "id": "onePassInput",
+      "recipe": {
+        "kind": "literal",
+        "text": "service-name.node-01.example-host.sample-target-0123456:80801234"
+      },
+      "shared": true
+    }
+  ],
+  "workloads": [
+    {
+      "id": "PollutedProfile.dfa.pure",
+      "operation": "find",
+      "patterns": [
+        "(?m)[a-z]+[0-9]{3}$"
+      ],
+      "inputs": [
+        "dfaPureInput"
+      ],
+      "resultConsumption": "boolean",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "PollutedProfile.dfa.multilineAll",
+      "operation": "findAllCount",
+      "patterns": [
+        "(?m)^.+$"
+      ],
+      "inputs": [
+        "dfaMultilineInput"
+      ],
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 96
+      }
+    },
+    {
+      "id": "PollutedProfile.dfa.nonAscii",
+      "operation": "find",
+      "patterns": [
+        "\\p{L}+[0-9]{3}"
+      ],
+      "inputs": [
+        "dfaNonAsciiInput"
+      ],
+      "resultConsumption": "boolean",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "PollutedProfile.dfa.region",
+      "operation": "find",
+      "patterns": [
+        "(?m)[a-z]+[0-9]{3}$"
+      ],
+      "inputs": [
+        "dfaPureInput"
+      ],
+      "inputRepresentations": [
+        "javaString"
+      ],
+      "inputRepresentationReason": "Exercises StringRegionInputScanner inside the timed DFA loop",
+      "resultConsumption": "boolean",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "PollutedProfile.dfa.leadingExpansion",
+      "operation": "find",
+      "patterns": [
+        "a+b"
+      ],
+      "inputs": [
+        "leadingExpansionInput"
+      ],
+      "resultConsumption": "boolean",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "PollutedProfile.srs.wordsAll",
+      "operation": "findAllCount",
+      "patterns": [
+        "\\b\\w+\\b"
+      ],
+      "inputs": [
+        "proseWordsInput"
+      ],
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 810
+      }
+    },
+    {
+      "id": "PollutedProfile.srs.datesAll",
+      "operation": "findAllCount",
+      "patterns": [
+        "\\d{4}-\\d{2}-\\d{2}"
+      ],
+      "inputs": [
+        "datesLogInput"
+      ],
+      "inputRepresentations": [
+        "javaString"
+      ],
+      "inputRepresentationReason": "String-focused fixed-offset StartRegisterSearch workload",
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 97
+      }
+    },
+    {
+      "id": "PollutedProfile.start.literal",
+      "operation": "find",
+      "patterns": [
+        "NEEDLE_TOKEN"
+      ],
+      "inputs": [
+        "literalNeedleInput"
+      ],
+      "inputRepresentations": [
+        "javaString"
+      ],
+      "inputRepresentationReason": "String literal alignment control",
+      "resultConsumption": "boolean",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "PollutedProfile.cc.matchesShort",
+      "operation": "matches",
+      "patterns": [
+        "[a-z0-9_]+"
+      ],
+      "inputs": [
+        "ccShortInput"
+      ],
+      "inputRepresentations": [
+        "javaString"
+      ],
+      "inputRepresentationReason": "String single-character-class matches workload",
+      "resultConsumption": "boolean",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "PollutedProfile.cc.findMiss",
+      "operation": "find",
+      "patterns": [
+        "[0-9]"
+      ],
+      "inputs": [
+        "ccMissInput"
+      ],
+      "inputRepresentations": [
+        "javaString"
+      ],
+      "inputRepresentationReason": "String character-class scan miss workload",
+      "resultConsumption": "boolean",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "PollutedProfile.reverseInner.email",
+      "operation": "find",
+      "patterns": [
+        "[\\w.+-]{1,64}@[\\w-]+\\.[\\w.-]+"
+      ],
+      "inputs": [
+        "reverseInnerEmailInput"
+      ],
+      "inputRepresentations": [
+        "javaString"
+      ],
+      "inputRepresentationReason": "String reverse-inner and reject-prefilter workload",
+      "resultConsumption": "boolean",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "PollutedProfile.control.literalAlt",
+      "operation": "find",
+      "patterns": [
+        "apple|banana|cherry"
+      ],
+      "inputs": [
+        "literalAltInput"
+      ],
+      "resultConsumption": "boolean",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "PollutedProfile.control.onePass",
+      "operation": "matches",
+      "patterns": [
+        "^([a-zA-Z0-9_.-]+):([0-9]+)$"
+      ],
+      "inputs": [
+        "onePassInput"
+      ],
+      "resultConsumption": "boolean",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "boolean",
+        "value": true
+      }
+    }
+  ]
+}
