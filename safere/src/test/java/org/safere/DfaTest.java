@@ -2076,4 +2076,84 @@ class DfaTest {
     assertThat(strM.start()).isEqualTo(261);
     assertThat(strM.end()).isEqualTo(261);
   }
+
+  @Test
+  void stateEmptyFlagsMaskMergesUnreadLineAssertionsAndCachesCr() {
+    String mixed = "a\na\ra\r\na\u0085a\u2028a\u2029a";
+
+    // Non-multiline y\d+$ reads only DOLLAR_END (hasCrLfContext=false). Unread BEGIN_TEXT,
+    // BEGIN_LINE, and UNIX_BEGIN_LINE bits are masked out, so every interior terminator reuses the
+    // start state and only end-of-text creates a second state (nextStateId == 3 vs 6 without mask).
+    Prog dollarProg = Compiler.compile(Parser.parse("y\\d+$", Pattern.toParseFlags(0)));
+    Dfa.Setup dollarSetup = Dfa.buildSetup(dollarProg);
+    Dfa dollarDfa = new Dfa(dollarProg, 10_000, dollarSetup, false);
+    Dfa.SearchResult dollarResult = dollarDfa.doSearch(mixed, 0, false, false);
+    assertThat(dollarResult).isNotNull();
+    assertThat(dollarResult.matched()).isFalse();
+    DfaInvariants.check(dollarDfa);
+    assertThat(DfaInvariants.nextStateId(dollarDfa)).isEqualTo(3);
+
+    Dfa.State dollarStart = dollarDfa.startState(new StringInputScanner(mixed), 0, false);
+    assertThat(dollarStart).isNotNull();
+    assertThat(dollarStart.next[dollarSetup.lowClassMap()['\r']]).isSameAs(dollarStart);
+    assertThat(dollarStart.next[dollarSetup.lowClassMap()['\n']]).isSameAs(dollarStart);
+    assertThat(dollarStart.next[dollarSetup.lowClassMap()['\u0085']]).isSameAs(dollarStart);
+
+    // Multiline (?m)y\d+$ reads only END_LINE (hasCrLfContext=true). CR transitions are cached and
+    // shared between lone CR and CRLF (carrying FLAG_CRLF_CONTEXT), while LF and NEL reuse start.
+    Prog multilineProg = Compiler.compile(Parser.parse("(?m)y\\d+$", Pattern.toParseFlags(0)));
+    Dfa.Setup multilineSetup = Dfa.buildSetup(multilineProg);
+    Dfa multilineDfa = new Dfa(multilineProg, 10_000, multilineSetup, false);
+    Dfa.SearchResult multilineResult = multilineDfa.doSearch(mixed, 0, false, false);
+    assertThat(multilineResult).isNotNull();
+    assertThat(multilineResult.matched()).isFalse();
+    DfaInvariants.check(multilineDfa);
+    assertThat(DfaInvariants.nextStateId(multilineDfa)).isEqualTo(3);
+
+    Dfa.State multiStart = multilineDfa.startState(new StringInputScanner(mixed), 0, false);
+    assertThat(multiStart).isNotNull();
+    assertThat(multiStart.next[multilineSetup.lowClassMap()['\r']]).isNotNull();
+    assertThat(multiStart.next[multilineSetup.lowClassMap()['\n']]).isSameAs(multiStart);
+    assertThat(multiStart.next[multilineSetup.lowClassMap()['\u0085']]).isSameAs(multiStart);
+  }
+
+  @Test
+  void reverseDfaLfExitRejectsMidCrLfDollarAfterLfWarmup() {
+    String regex = "(?m)(?:\\r$\\n|\\n)x";
+    Dfa reverse = Pattern.compile(regex).reverseDfa();
+    assertThat(reverse).isNotNull();
+
+    // Warm on LF-LF so consuming LF in reverse sees reversed BEGIN_LINE=true, then search CRLF on
+    // the same reverse DFA across String, UTF-8, and Region scanners.
+    String warm = "a\n\nx";
+    String target = "b\r\nx";
+    String regionBacking = "zzb\r\nxzz";
+    java.util.regex.Matcher jdk = java.util.regex.Pattern.compile(regex).matcher(target);
+    assertThat(jdk.find()).isTrue();
+    assertThat(jdk.start()).isEqualTo(2);
+    assertThat(jdk.end()).isEqualTo(4);
+
+    for (InputScanner[] pair :
+        new InputScanner[][] {
+          {new StringInputScanner(warm), new StringInputScanner(target)},
+          {
+            new Utf8InputScanner(warm.getBytes(UTF_8)), new Utf8InputScanner(target.getBytes(UTF_8))
+          },
+          {
+            new StringRegionInputScanner("zz" + warm + "zz", 2, 6),
+            new StringRegionInputScanner(regionBacking, 2, 6)
+          }
+        }) {
+      Dfa.SearchResult warmResult = reverse.doSearchReverse(pair[0], 4, 0, true, true, 10_000);
+      assertThat(warmResult).isNotNull();
+      assertThat(warmResult.matched()).isTrue();
+      assertThat(warmResult.pos()).isEqualTo(2);
+
+      Dfa.SearchResult targetResult = reverse.doSearchReverse(pair[1], 4, 0, true, true, 10_000);
+      assertThat(targetResult).isNotNull();
+      assertThat(targetResult.matched()).isTrue();
+      assertThat(targetResult.pos()).isEqualTo(2);
+      DfaInvariants.check(reverse);
+    }
+  }
 }
