@@ -914,12 +914,18 @@ class EnginePathEquivalenceTest {
       }
     }
 
-    // Nullable anchored stripped-$ patterns hit replaceDfaOptimized's OnePass submatch path
-    // (endMatch=false, endPos < text.length()), while unanchored stripped-$ patterns hit
-    // resolveCapturesOnInput (endMatch=true, endPos < text.length()).
+    // Nullable anchored stripped-$ patterns hit replaceDfaOptimized's OnePass submatch path, and
+    // unanchored stripped-$ patterns hit resolveCapturesOnInput. Both require the match to end at
+    // the DFA's bound (endMatch=true, endPos < text.length()).
     for (String regex :
         List.of(
-            "^([a\\n]*)(b?)$", "^([^\\r\\n]*)(\\r)?$", "([a\\n]+)(b?)$", "([^\\r\\n]+)(\\r)?$")) {
+            "^([a\\n]*)(b?)$",
+            "^([^\\r\\n]*)(\\r)?$",
+            "([a\\n]+)(b?)$",
+            "([^\\r\\n]+)(\\r)?$",
+            "^([a\\n]*?)(b?)$",
+            "^([^\\r\\n]*?)(\\r)?$",
+            "([^\\r\\n]+?)(\\r)?$")) {
       Pattern canonical = Pattern.compile(regex);
       assertThat(canonical.canOnePassSubmatch()).as("/%s/ OnePass submatch", regex).isTrue();
       java.util.regex.Pattern jdk = java.util.regex.Pattern.compile(regex);
