@@ -20,6 +20,7 @@ public final class EngineEquivalenceFuzzer {
   static final List<EnginePathOptions> PATHS =
       List.of(
           EnginePathOptions.allEnabled(),
+          EnginePathOptions.builder().fixedOffsetCaptures(false).build(),
           EnginePathOptions.builder().startRegister(false).build(),
           EnginePathOptions.builder().startAcceleration(false).build(),
           options(true, true, true),
@@ -62,6 +63,10 @@ public final class EngineEquivalenceFuzzer {
                 atom + "|",
                 "(?:" + atom + ")+",
                 "(" + atom + ")?b",
+                "(" + atom + ")" + suffix,
+                "a(" + atom + "+)b",
+                "(" + atom + "|" + atom + atom + ")",
+                "(" + atom + "+?)",
                 "^" + atom + "+$",
                 "a" + atom + "b",
                 "(?iu)k" + atom,

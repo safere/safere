@@ -17,7 +17,7 @@ class StringRegionWorkTest {
   @Test
   void unusedRegionCapturesSkipExtractionWork() {
     for (int size : List.of(256, 4096)) {
-      Pattern pattern = Pattern.compile("(a+?)b");
+      Pattern pattern = Pattern.compile("(a+?)b+");
       String body = "a".repeat(size) + "b";
       Matcher matcher = pattern.matcher("x" + body + "x").region(1, body.length() + 1);
       assertThat(matcher.find()).isTrue();
@@ -32,6 +32,25 @@ class StringRegionWorkTest {
           WorkCounter.countForTesting(() -> assertThat(matcher.group(1)).hasSize(size));
       assertThat(captureWork).isPositive();
       assertThat(WorkCounter.countForTesting(() -> matcher.group(1))).isZero();
+    }
+  }
+
+  @Test
+  void derivableRegionCapturesResolveWithZeroWork() {
+    for (int size : List.of(256, 4096)) {
+      Pattern pattern = Pattern.compile("(a+?)b");
+      String body = "a".repeat(size) + "b";
+      Matcher matcher = pattern.matcher("x" + body + "x").region(1, body.length() + 1);
+      assertThat(matcher.find()).isTrue();
+      assertThat(matcher.capturesResolved()).isFalse();
+      long captureWork =
+          WorkCounter.countForTesting(() -> {
+            assertThat(matcher.start(1)).isEqualTo(1);
+            assertThat(matcher.end(1)).isEqualTo(1 + size);
+            assertThat(matcher.group(1)).hasSize(size);
+          });
+      assertThat(captureWork).isZero();
+      assertThat(matcher.capturesResolved()).isTrue();
     }
   }
 

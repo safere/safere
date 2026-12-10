@@ -141,6 +141,22 @@ operations must not reconstruct capture history with additional searches over
 candidate partitions. If an optimization cannot preserve these contracts, use
 an eligible capture-capable engine.
 
+When every accepting execution of the compiled program must execute a unique,
+acyclic `CAPTURE` instruction for every user register at a fixed width from
+match start or match end in the active representation (UTF-16 code units or
+UTF-8 bytes, accounting for surrogates, case folding, and UTF-8 `U+FFFD`
+replacement widths), deferred and replacement capture resolution may derive all
+registers arithmetically from exact group-zero bounds without re-running a
+capture engine or reading the input. Derivation checks a minimum-span guard and
+falls back to an exact capture engine whenever the analysis rejects the
+representation or the span guard fails. Because derivation makes capture reads
+O(numCaptures) with no search pass, inner-capture access on a derivable
+representation suppresses the sticky capture-demand hint so later searches stay
+on boundary-first engines. Suppression is per representation: if a pattern is
+derivable in only one representation (for example UTF-16 but not UTF-8),
+accessing inner captures through the non-derivable representation still records
+the shared `Pattern` hint.
+
 Capture consumption history is an adaptive Pattern hint, independent of whether
 captures were already resolved. Group-zero access and internal bookkeeping do
 not imply inner-capture demand. Known operation requirements have operation

@@ -325,6 +325,12 @@ public final class Pattern implements Serializable {
    */
   private transient volatile ShiftDfaAnalysis shiftDfaAnalysis;
 
+  /**
+   * Fixed-offset capture analysis result, computed lazily on first inner-capture access or
+   * resolution.
+   */
+  private transient volatile FixedOffsetCaptures fixedOffsetCaptures;
+
   /** Holder for ShiftDfa analysis results. */
   private record ShiftDfaAnalysis(ShiftDfa shiftDfa) {
     static final ShiftDfaAnalysis DISABLED = new ShiftDfaAnalysis(null);
@@ -2262,6 +2268,32 @@ public final class Pattern implements Serializable {
   }
 
   /**
+   * Returns the lazily computed fixed-offset capture analysis for this pattern, or {@link
+   * FixedOffsetCaptures#NONE} if the pattern has no user groups or derivation is disabled.
+   */
+  FixedOffsetCaptures fixedOffsetCaptures() {
+    FixedOffsetCaptures cached = fixedOffsetCaptures;
+    return cached != null ? cached : computeFixedOffsetCaptures();
+  }
+
+  private synchronized FixedOffsetCaptures computeFixedOffsetCaptures() {
+    FixedOffsetCaptures cached = fixedOffsetCaptures;
+    if (cached == null) {
+      cached =
+          numGroups() > 0 && enginePathOptions.fixedOffsetCaptures()
+              ? FixedOffsetCaptures.analyze(prog)
+              : FixedOffsetCaptures.NONE;
+      fixedOffsetCaptures = cached;
+    }
+    return cached;
+  }
+
+  /** Returns whether the fixed-offset capture analysis has been computed. For tests. */
+  boolean fixedOffsetCapturesAnalyzed() {
+    return fixedOffsetCaptures != null;
+  }
+
+  /**
    * Returns whether OnePass can be used for submatch extraction in the sandwich path. This is true
    * when the pattern has user capturing groups, satisfies {@link #mayBuildOnePass()}, and compiles
    * to a deterministic one-pass automaton. Whole-pattern nullability without nullable alternation
@@ -2777,6 +2809,9 @@ public final class Pattern implements Serializable {
     }
     if (canOnePassSubmatch()) {
       capabilities.add(PatternCapability.ONE_PASS_CAPTURE_EXTRACTION);
+    }
+    if (fixedOffsetCaptures().derivableInAny()) {
+      capabilities.add(PatternCapability.FIXED_OFFSET_CAPTURE_EXTRACTION);
     }
     if (enginePathOptions.dfa() && !prog.hasGraphemeSemantics() && !prog.hasPreviousMatchEnd()) {
       capabilities.add(PatternCapability.DFA_BOUNDARY_SEARCH);
