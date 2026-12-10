@@ -243,6 +243,12 @@ final class Dfa {
   private final boolean hasCrLfContext;
 
   /**
+   * Code unit that requires one-unit lookahead on a forward transition ({@code '\r'} when the
+   * program reads standard {@code BEGIN_LINE}), or {@code -1} when no unit requires lookahead.
+   */
+  private final int crLookaheadUnit;
+
+  /**
    * Whether a reverse transition on a line feed depends on the character before it (see {@link
    * #reverseTransitionDependsOnPosition}).
    */
@@ -576,8 +582,22 @@ final class Dfa {
     this.innerLiteralSearch = innerLiteralSearch;
     this.hasStartAcceleration = utf8StartAccelerator != null || stringStartAccelerator != null;
     this.hasGraphemeSemantics = prog.hasGraphemeSemantics();
-    this.hasCrLfContext = hasStandardLineBoundary(prog);
-    this.lineFeedFollowsContext = prog.reversed() && hasCrLfContext;
+    // matchEndAssertion is included conservatively even though OP_MATCH resolves it directly.
+    int usedEmptyFlags = matchEndAssertion;
+    for (int i = 0; i < prog.size(); i++) {
+      Inst inst = prog.inst(i);
+      if (inst.opCode == InstOp.OP_EMPTY_WIDTH) {
+        usedEmptyFlags |= inst.arg;
+      }
+    }
+    this.hasCrLfContext = (usedEmptyFlags & (EmptyOp.BEGIN_LINE | EmptyOp.END_LINE)) != 0;
+    boolean readsBeginLine = (usedEmptyFlags & EmptyOp.BEGIN_LINE) != 0;
+    // Forward programs that read standard BEGIN_LINE: whether a carriage return starts a line
+    // depends on the unit after it, so a transition consuming it is not cacheable.
+    this.crLookaheadUnit = !prog.reversed() && readsBeginLine ? '\r' : -1;
+    // Reversed programs that read reversed BEGIN_LINE (an original standard (?m)$): END_LINE
+    // before a line feed is false when the unread unit before it is a carriage return.
+    this.lineFeedFollowsContext = prog.reversed() && readsBeginLine;
     this.fastStartStates =
         !hasGraphemeSemantics && !prog.hasTextAnchor() && !hasCrLfContext
             ? new State[prog.hasWordBoundary() ? 64 : 4]
@@ -586,7 +606,7 @@ final class Dfa {
     this.stateEmptyFlagsMask =
         hasGraphemeSemantics
             ? EmptyOp.ALL_FLAGS
-            : EmptyOp.ALL_FLAGS & ~EmptyOp.GRAPHEME_CLUSTER_BOUNDARY;
+            : usedEmptyFlags & EmptyOp.ALL_FLAGS & ~EmptyOp.GRAPHEME_CLUSTER_BOUNDARY;
     this.startCacheEmptyFlagsMask =
         hasGraphemeSemantics
             ? EmptyOp.ALL_FLAGS
@@ -766,17 +786,6 @@ final class Dfa {
       bounds.add(0x7B); // 'z' + 1
     }
     return bounds.toSortedUniqueArray();
-  }
-
-  private static boolean hasStandardLineBoundary(Prog prog) {
-    for (int i = 0; i < prog.size(); i++) {
-      Inst inst = prog.inst(i);
-      if (inst.opCode == InstOp.OP_EMPTY_WIDTH
-          && (inst.arg & (EmptyOp.BEGIN_LINE | EmptyOp.END_LINE)) != 0) {
-        return true;
-      }
-    }
-    return false;
   }
 
   /** Adds boundaries for a [lo, hi] code point range. */
@@ -1919,6 +1928,11 @@ final class Dfa {
     return trailing >= 0 ? trailing : len;
   }
 
+  @MaxBytecodeSize(
+      value = 35,
+      reason =
+          "C2 always inlines methods of at most MaxInlineSize (35) bytes. Called per character in"
+              + " four Dfa loops; keep it at or below 35 bytes.")
   private boolean transitionDependsOnPosition(int cp, int position, int threshold) {
     if (!hasPositionDependentTransitions || cp < 0) {
       return false;
@@ -1926,7 +1940,7 @@ final class Dfa {
     // In the default line-ending mode, BEGIN_LINE after a carriage return depends on whether the
     // following character is a line feed. A transition cached for CRLF therefore cannot be reused
     // for a standalone carriage return, or vice versa.
-    return position >= threshold || cp == '\r';
+    return position >= threshold || cp == crLookaheadUnit;
   }
 
   /**
