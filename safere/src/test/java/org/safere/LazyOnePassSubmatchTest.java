@@ -27,8 +27,12 @@ import org.junit.jupiter.params.provider.ValueSource;
 @Execution(ExecutionMode.SAME_THREAD)
 @DisabledForCrosscheck("compares forced SafeRE engine paths and diagnostics with the JDK")
 class LazyOnePassSubmatchTest {
+  // Disable fixed-offset derivation so derivable lazy patterns still exercise OnePass submatch
+  // extraction rather than deriving inner captures arithmetically from group-zero bounds.
+  private static final EnginePathOptions WITHOUT_FIXED_OFFSET =
+      EnginePathOptions.builder().fixedOffsetCaptures(false).build();
   private static final EnginePathOptions WITHOUT_ONE_PASS =
-      EnginePathOptions.builder().onePass(false).build();
+      EnginePathOptions.builder().onePass(false).fixedOffsetCaptures(false).build();
 
   // Includes inputs longer than Matcher's capture-preference threshold (512) so anchored, matches,
   // and lookingAt paths exercise DFA + OnePass submatch even after inner captures are observed.
@@ -95,7 +99,7 @@ class LazyOnePassSubmatchTest {
           }
         });
 
-    Pattern probe = Pattern.compile(regex);
+    Pattern probe = Pattern.compile(regex, 0, WITHOUT_FIXED_OFFSET);
     assertThat(probe.canOnePassSubmatch()).as(regex).isTrue();
     assertThat(probe.canOnePassPrimary()).as(regex).isFalse();
     assertThat(probe.canOnePassFind()).as(regex).isFalse();
@@ -116,30 +120,37 @@ class LazyOnePassSubmatchTest {
       for (int[] region : regions(input)) {
         // Compile a fresh Pattern per operation so capture-demand history never shortcuts to
         // BitState before OnePass capture resolution is exercised.
-        Pattern freshFind = Pattern.compile(regex);
+        Pattern freshFind = Pattern.compile(regex, 0, WITHOUT_FIXED_OFFSET);
         assertThat(finds(freshFind.matcher(input).region(region[0], region[1])))
             .as("/%s/ on len=%d %s", regex, input.length(), Arrays.toString(region))
             .isEqualTo(finds(jdk.matcher(input).region(region[0], region[1])))
             .isEqualTo(finds(exact.matcher(input).region(region[0], region[1])));
       }
-      assertThat(utf8Finds(Pattern.compile(regex), input)).isEqualTo(utf8Finds(exact, input));
+      assertThat(utf8Finds(Pattern.compile(regex, 0, WITHOUT_FIXED_OFFSET), input))
+          .isEqualTo(utf8Finds(exact, input));
 
       int beforeTemplateReplace = events.size();
-      assertThat(Pattern.compile(regex).matcher(input).replaceAll(template))
+      assertThat(
+              Pattern.compile(regex, 0, WITHOUT_FIXED_OFFSET).matcher(input).replaceAll(template))
           .isEqualTo(jdk.matcher(input).replaceAll(template));
       sawTemplateOnePass |= usedOnePassForReplacement(events, beforeTemplateReplace);
 
       // Functional replacement calls find() and snapshots each match while diagnostics are active.
       // This forces deferred captures to resolve without going through replaceDfaOptimized.
       int beforeFunctionalReplace = events.size();
-      assertThat(Pattern.compile(regex).matcher(input).replaceAll(result -> template))
+      assertThat(
+              Pattern.compile(regex, 0, WITHOUT_FIXED_OFFSET)
+                  .matcher(input)
+                  .replaceAll(result -> template))
           .isEqualTo(jdk.matcher(input).replaceAll(result -> template));
       sawResolveCapturesOnePass |= usedOnePassForReplacement(events, beforeFunctionalReplace);
 
-      assertThat(Pattern.compile(regex).matcher(input).replaceFirst(template))
+      assertThat(
+              Pattern.compile(regex, 0, WITHOUT_FIXED_OFFSET).matcher(input).replaceFirst(template))
           .isEqualTo(jdk.matcher(input).replaceFirst(template));
-      assertThat(Pattern.compile(regex).split(input, -1)).containsExactly(jdk.split(input, -1));
-      assertThat(anchored(Pattern.compile(regex).matcher(input)))
+      assertThat(Pattern.compile(regex, 0, WITHOUT_FIXED_OFFSET).split(input, -1))
+          .containsExactly(jdk.split(input, -1));
+      assertThat(anchored(Pattern.compile(regex, 0, WITHOUT_FIXED_OFFSET).matcher(input)))
           .isEqualTo(anchored(jdk.matcher(input)));
 
       // Direct endMatch=true OnePass canary at exact DFA bounds below Matcher routing.

@@ -117,6 +117,7 @@ class EnginePathEquivalenceTest {
             .startRegister(false)
             .bitState(false)
             .lazyCaptureExtraction(false)
+            .fixedOffsetCaptures(false)
             .build();
     for (String regex :
         List.of(
@@ -440,6 +441,18 @@ class EnginePathEquivalenceTest {
   }
 
   @Test
+  @DisplayName("fixed-offset capture derivation matches engine capture extraction")
+  void fixedOffsetCaptureDerivationMatchesEngineCaptureExtraction() {
+    EnginePathOptions noFixedOffset =
+        EnginePathOptions.builder().fixedOffsetCaptures(false).build();
+    for (String regex :
+        List.of(
+            "\\b(\\w+)\\b", "\"([^\"]*)\"", "prefix([a-z]+)suffix", "(\\d{4})-(\\d{2})-(\\d{2})")) {
+      assertEquivalent(regex, "prefixabcsuffix \"hello\" 2026-12-10 world", noFixedOffset);
+    }
+  }
+
+  @Test
   @DisplayName("cold and warm harness modes exercise deferred-find, lazy-capture, and reset paths")
   void coldAndWarmHarnessModesExerciseDistinctRoutingPaths() {
     // Cold nullable-loop find enters deferredFind and keeps innerCapturesObserved false until an
@@ -693,6 +706,7 @@ class EnginePathEquivalenceTest {
             .dfa(false)
             .bitState(false)
             .lazyCaptureExtraction(false)
+            .fixedOffsetCaptures(false)
             .build();
     Pattern defaultPattern = Pattern.compile("^[a-z]+$");
     Pattern forcedPattern = Pattern.compile("^[a-z]+$", 0, forced);

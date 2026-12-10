@@ -13,7 +13,8 @@ import java.util.Set;
 
 /** Enabled-only, bounded diagnostics state for one public operation. */
 final class DiagnosticAccumulator {
-  // Boundary-only outcomes such as LENGTH need no auxiliary participation or decision slots.
+  // Boundary-only and capture-only outcomes (LENGTH, FIXED_OFFSET) need no auxiliary participation
+  // or decision slots.
   private static final MatchStrategy[] STRATEGIES = {
     MatchStrategy.NONE,
     MatchStrategy.LITERAL,
@@ -196,6 +197,8 @@ final class DiagnosticAccumulator {
       case NFA -> 8;
       case LITERAL_ALTERNATION -> 9;
       case LENGTH -> throw new IllegalArgumentException("LENGTH is a boundary-only strategy");
+      case FIXED_OFFSET ->
+          throw new IllegalArgumentException("FIXED_OFFSET is a capture-only strategy");
     };
   }
 

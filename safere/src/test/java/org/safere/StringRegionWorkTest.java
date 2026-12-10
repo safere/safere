@@ -17,7 +17,7 @@ class StringRegionWorkTest {
   @Test
   void unusedRegionCapturesSkipExtractionWork() {
     for (int size : List.of(256, 4096)) {
-      Pattern pattern = Pattern.compile("([a-z]+?)b");
+      Pattern pattern = Pattern.compile("([a-z]+?)b+");
       String body = "a".repeat(size) + "b";
       Matcher matcher = pattern.matcher("x" + body + "x").region(1, body.length() + 1);
       assertThat(matcher.find()).isTrue();
@@ -35,7 +35,10 @@ class StringRegionWorkTest {
 
       // OnePass-eligible lazy patterns also defer captures until read (OnePass does not emit
       // WorkCounter units, so verify deferral state, zero bounds work, and exact capture result).
-      Pattern onePassLazy = Pattern.compile("(a+?)b");
+      // Disable fixed-offset derivation so this exercises the OnePass path rather than derivation.
+      Pattern onePassLazy =
+          Pattern.compile(
+              "(a+?)b", 0, EnginePathOptions.builder().fixedOffsetCaptures(false).build());
       assertThat(onePassLazy.canOnePassSubmatch()).isTrue();
       Matcher onePassMatcher = onePassLazy.matcher("x" + body + "x").region(1, body.length() + 1);
       assertThat(onePassMatcher.find()).isTrue();
@@ -48,6 +51,25 @@ class StringRegionWorkTest {
       assertThat(onePassBoundsWork).isZero();
       assertThat(onePassMatcher.group(1)).hasSize(size);
       assertThat(onePassMatcher.capturesResolved()).isTrue();
+    }
+  }
+
+  @Test
+  void derivableRegionCapturesResolveWithZeroWork() {
+    for (int size : List.of(256, 4096)) {
+      Pattern pattern = Pattern.compile("(a+?)b");
+      String body = "a".repeat(size) + "b";
+      Matcher matcher = pattern.matcher("x" + body + "x").region(1, body.length() + 1);
+      assertThat(matcher.find()).isTrue();
+      assertThat(matcher.capturesResolved()).isFalse();
+      long captureWork =
+          WorkCounter.countForTesting(() -> {
+            assertThat(matcher.start(1)).isEqualTo(1);
+            assertThat(matcher.end(1)).isEqualTo(1 + size);
+            assertThat(matcher.group(1)).hasSize(size);
+          });
+      assertThat(captureWork).isZero();
+      assertThat(matcher.capturesResolved()).isTrue();
     }
   }
 

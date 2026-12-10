@@ -259,6 +259,12 @@ switches that enumerate the constants need a `LENGTH` case or a `default` branch
 only as a boundary strategy, never as a capture strategy, auxiliary participation, or strategy
 decision.
 
+`FIXED_OFFSET` is reported as a capture strategy when inner capture groups are derived
+arithmetically from exact group-zero bounds without running a capture engine (corresponding to
+`PatternCapability.FIXED_OFFSET_CAPTURE_EXTRACTION`). Like `LENGTH`, exhaustive switches over
+`MatchStrategy` should handle `FIXED_OFFSET` or include a `default` branch; it is reported only
+as a capture strategy, never as a boundary strategy, auxiliary participation, or strategy decision.
+
 ### Golden strategy tests
 
 The immutable event fields can also serve as golden expectations for benchmark patterns and

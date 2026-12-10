@@ -19,5 +19,7 @@ public enum MatchStrategy {
   /** Exact search over ordered literal alternatives. */
   LITERAL_ALTERNATION,
   /** Boundary-only rejection of input shorter than the pattern's minimum match length. */
-  LENGTH
+  LENGTH,
+  /** Inner captures derived arithmetically from exact group-zero bounds. */
+  FIXED_OFFSET
 }
