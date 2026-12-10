@@ -62,7 +62,6 @@ class AcceptedPathCaptureTest {
             EnginePathOptions.builder()
                 .literalFastPaths(false)
                 .charClassMatchFastPaths(false)
-                .keywordAlternationFastPath(false)
                 .startAcceleration(false)
                 .shiftDfa(false)
                 .onePass(false)

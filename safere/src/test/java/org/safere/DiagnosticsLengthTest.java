@@ -127,7 +127,6 @@ class DiagnosticsLengthTest {
         EnginePathOptions.builder()
             .literalFastPaths(false)
             .charClassMatchFastPaths(false)
-            .keywordAlternationFastPath(false)
             .startAcceleration(false)
             .startRegister(false)
             .reverseDfa(false)

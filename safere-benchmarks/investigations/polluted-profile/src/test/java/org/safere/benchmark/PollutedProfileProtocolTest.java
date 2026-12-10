@@ -232,7 +232,6 @@ class PollutedProfileProtocolTest {
         .contains(
             MatchStrategy.LITERAL,
             MatchStrategy.LITERAL_ALTERNATION,
-            MatchStrategy.KEYWORD,
             MatchStrategy.CHARACTER_CLASS,
             MatchStrategy.SHIFT_DFA,
             MatchStrategy.ONE_PASS,
