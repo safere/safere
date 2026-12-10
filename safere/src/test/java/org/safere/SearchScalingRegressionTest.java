@@ -684,14 +684,29 @@ class SearchScalingRegressionTest {
   }
 
   @Test
-  void greedyKeywordAlternationSuccessNearEndIsConstantWorkForUtf8Input() {
+  void wholeInputKeywordAlternationFindRemainsLinearAcrossRepresentations() {
     Pattern pattern = Pattern.compile("(?is).*\\b(you|your)\\b.*");
-    assertConstantWork(
+    assertFindAllWorkIsLinear(
+        size -> pattern.matcher("a ".repeat(size) + " YOUR tail")::find, "String whole-input");
+    assertFindAllWorkIsLinear(
         size ->
-            pattern
-                .matcher(Utf8Input.trusted(("a".repeat(size) + " YOUR tail").getBytes(UTF_8)))
-                .find(),
-        "UTF-8 keyword search");
+            pattern.matcher(Utf8Input.trusted(("a ".repeat(size) + " YOUR tail").getBytes(UTF_8)))
+                ::find,
+        "UTF-8 whole-input");
+    assertFindAllWorkIsLinear(
+        size -> {
+          Utf8Input input = Utf8Input.trusted(("a ".repeat(size) + " YOUR tail").getBytes(UTF_8));
+          boolean[] called = {false};
+          return () -> {
+            if (called[0]) {
+              return false;
+            }
+            called[0] = true;
+            assertThat(pattern.find(input)).isTrue();
+            return true;
+          };
+        },
+        "UTF-8 boolean whole-input");
   }
 
   @Test
@@ -1508,17 +1523,6 @@ class SearchScalingRegressionTest {
     assertThat(work10000)
         .as("Work scaling should be flat, not linear with input size increase")
         .isLessThanOrEqualTo(Math.max(10, work2000 * 2));
-  }
-
-  private static void assertConstantWork(IntPredicate find, String description) {
-    long work2000 = WorkCounter.countForTesting(() -> assertThat(find.test(2_000)).isTrue());
-    long work10000 = WorkCounter.countForTesting(() -> assertThat(find.test(10_000)).isTrue());
-
-    assertThat(work2000).as("%s on short input", description).isPositive().isLessThan(200);
-    assertThat(work10000).as("%s on long input", description).isPositive().isLessThan(200);
-    assertThat(work10000)
-        .as("%s should not scale with the prefix", description)
-        .isLessThan(work2000 * 2);
   }
 
   @Test

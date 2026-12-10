@@ -187,34 +187,6 @@ class Utf8DiagnosticsTest {
   }
 
   @Test
-  void keywordAlternationFindReportsUtf8FastPath() {
-    Pattern.setDiagnostics(diagnostics);
-    Pattern matcherPattern = Pattern.compile("(?is).*\\b(you|your)\\b.*");
-    Pattern booleanPattern = Pattern.compile("(?is).*\\b(you|your)\\b.*");
-    Utf8Input input = input("a long prefix ending with YOUR answer");
-
-    assertThat(matcherPattern.matcher(input).find()).isTrue();
-    assertThat(booleanPattern.find(input)).isTrue();
-
-    assertThat(operationsFor(matcherPattern))
-        .singleElement()
-        .satisfies(event -> {
-          assertThat(event.boundaryStrategy()).isEqualTo(MatchStrategy.KEYWORD);
-          assertThat(event.captureStrategy()).isEqualTo(MatchStrategy.KEYWORD);
-          assertThat(event.forwardDfaSearchCount()).isZero();
-          assertThat(event.reverseDfaSearchCount()).isZero();
-        });
-    assertThat(operationsFor(booleanPattern))
-        .singleElement()
-        .satisfies(event -> {
-          assertThat(event.boundaryStrategy()).isEqualTo(MatchStrategy.KEYWORD);
-          assertThat(event.captureMode()).isEqualTo(CaptureMode.NONE);
-          assertThat(event.forwardDfaSearchCount()).isZero();
-          assertThat(event.reverseDfaSearchCount()).isZero();
-        });
-  }
-
-  @Test
   void startAnchoredLiteralFindWithDiagnosticsRejectsLaterOccurrence() {
     Pattern.setDiagnostics(diagnostics);
     Pattern pattern = Pattern.compile("^target");
@@ -801,7 +773,7 @@ class Utf8DiagnosticsTest {
         .singleElement()
         .satisfies(event -> {
           assertThat(event.outcome()).isEqualTo(MatchOutcome.NO_MATCH);
-          assertThat(event.boundaryStrategy()).isEqualTo(MatchStrategy.KEYWORD);
+          assertThat(event.boundaryStrategy()).isEqualTo(MatchStrategy.CHARACTER_CLASS);
           assertThat(event.captureStrategy()).isEqualTo(MatchStrategy.NONE);
           assertThat(event.captureMode()).isEqualTo(CaptureMode.NONE);
         });
@@ -913,7 +885,6 @@ class Utf8DiagnosticsTest {
     return EnginePathOptions.builder()
         .literalFastPaths(false)
         .charClassMatchFastPaths(false)
-        .keywordAlternationFastPath(false)
         .startAcceleration(false)
         .shiftDfa(false)
         .onePass(false)

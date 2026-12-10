@@ -23,8 +23,6 @@ class PatternPredicateEngineOptionsTest {
         Arguments.of("literal fast paths off", EnginePathOptions.builder().literalFastPaths(false)),
         Arguments.of(
             "start acceleration off", EnginePathOptions.builder().startAcceleration(false)),
-        Arguments.of(
-            "keyword fast path off", EnginePathOptions.builder().keywordAlternationFastPath(false)),
         Arguments.of("DFA off", EnginePathOptions.builder().dfa(false)));
   }
 

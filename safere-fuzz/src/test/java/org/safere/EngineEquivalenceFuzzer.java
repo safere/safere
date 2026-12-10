@@ -292,7 +292,6 @@ public final class EngineEquivalenceFuzzer {
     return EnginePathOptions.builder()
         .literalFastPaths(false)
         .charClassMatchFastPaths(false)
-        .keywordAlternationFastPath(false)
         .startAcceleration(false)
         .shiftDfa(false)
         .onePass(onePass)

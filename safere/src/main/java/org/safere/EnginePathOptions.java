@@ -18,7 +18,6 @@ record EnginePathOptions(
     boolean literalFastPaths,
     boolean charClassMatchFastPaths,
     boolean charClassReplacementFastPath,
-    boolean keywordAlternationFastPath,
     boolean startAcceleration,
     boolean shiftDfa,
     boolean onePass,
@@ -56,8 +55,6 @@ record EnginePathOptions(
     accessors.put(
         EnginePath.CHAR_CLASS_REPLACEMENT_FAST_PATH,
         EnginePathOptions::charClassReplacementFastPath);
-    accessors.put(
-        EnginePath.KEYWORD_ALTERNATION_FAST_PATH, EnginePathOptions::keywordAlternationFastPath);
     accessors.put(EnginePath.START_ACCELERATION, EnginePathOptions::startAcceleration);
     accessors.put(EnginePath.SHIFT_DFA, EnginePathOptions::shiftDfa);
     accessors.put(EnginePath.ONE_PASS, EnginePathOptions::onePass);
@@ -77,7 +74,6 @@ record EnginePathOptions(
     private boolean literalFastPaths = true;
     private boolean charClassMatchFastPaths = true;
     private boolean charClassReplacementFastPath = true;
-    private boolean keywordAlternationFastPath = true;
     private boolean startAcceleration = true;
     private boolean shiftDfa = true;
     private boolean onePass = true;
@@ -99,11 +95,6 @@ record EnginePathOptions(
 
     Builder charClassReplacementFastPath(boolean enabled) {
       charClassReplacementFastPath = enabled;
-      return this;
-    }
-
-    Builder keywordAlternationFastPath(boolean enabled) {
-      keywordAlternationFastPath = enabled;
       return this;
     }
 
@@ -152,7 +143,6 @@ record EnginePathOptions(
           literalFastPaths,
           charClassMatchFastPaths,
           charClassReplacementFastPath,
-          keywordAlternationFastPath,
           startAcceleration,
           shiftDfa,
           onePass,

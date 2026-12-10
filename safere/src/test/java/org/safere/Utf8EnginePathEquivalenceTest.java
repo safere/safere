@@ -448,7 +448,6 @@ class Utf8EnginePathEquivalenceTest {
     return EnginePathOptions.builder()
         .literalFastPaths(false)
         .charClassMatchFastPaths(false)
-        .keywordAlternationFastPath(false)
         .startAcceleration(false)
         .onePass(false)
         .dfa(false)

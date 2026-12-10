@@ -10,6 +10,14 @@ public enum MatchStrategy {
   NONE,
   LITERAL,
   CHARACTER_CLASS,
+  /**
+   * No longer reported: SafeRE has no dedicated keyword-alternation engine, and alternations of
+   * keywords run on the general engines; inspect the reported boundary strategy instead (typically
+   * {@link #DFA} or {@link #CHARACTER_CLASS}).
+   *
+   * @deprecated retained for source and binary compatibility; no operation reports it
+   */
+  @Deprecated
   KEYWORD,
   SHIFT_DFA,
   ONE_PASS,
