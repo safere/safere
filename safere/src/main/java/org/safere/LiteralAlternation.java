@@ -396,10 +396,6 @@ final class LiteralAlternation {
         && prefixCount <= DfaCacheBudget.CACHE_BYTE_BUDGET / 2 / bytesPerState;
   }
 
-  boolean canTryDfa() {
-    return canTryDfa;
-  }
-
   /**
    * Exact fallback after the DFA cannot supply a result. Window sizes grow with the distance
    * skipped. A successful search can read ahead by at most a constant times that distance plus the

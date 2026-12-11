@@ -22,13 +22,13 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 /**
  * Patterns whose default {@code find()} runner is a literal runner build the forward DFA on first
- * use. Each test compiles a fresh pattern and starts with an operation other than String {@code
- * find()}, so that operation is the one that builds the DFA.
+ * use. The tests exercise first-use operations and concurrent access to shared preparation.
  */
 @DisabledForCrosscheck("compares the optimized path with the JDK")
 class LiteralRunnerLazyDfaTest {
+  private static final String LONG_ALTERNATION = "ababbbaaabbbbabb|baaaabbbabaabbaa";
   private static final List<String> PATTERNS =
-      List.of("needle", "apple|banana|cherry", "foo|barfoo", "red|green|blue");
+      List.of("needle", "apple|banana|cherry", "foo|barfoo", "red|green|blue", LONG_ALTERNATION);
 
   private static final List<String> TEXTS =
       List.of(
@@ -36,6 +36,7 @@ class LiteralRunnerLazyDfaTest {
           "needle",
           "apple",
           "barfoo",
+          "ababbbaaabbbbabb",
           "abc",
           "xxneedlexx",
           "x".repeat(5_000) + "banana" + "x".repeat(100) + "foo",
@@ -137,7 +138,7 @@ class LiteralRunnerLazyDfaTest {
   }
 
   private static Stream<Arguments> sharedArtifacts() {
-    return Stream.of("hello", "apple|banana|cherry", "needle".repeat(256))
+    return Stream.of("hello", "apple|banana|cherry", "needle".repeat(256), LONG_ALTERNATION)
         .flatMap(regex ->
             Stream.of("program", "DFA program", "setup")
                 .map(artifact -> Arguments.of(regex, artifact)));

@@ -419,11 +419,9 @@ public final class Pattern implements Serializable {
     }
     this.defaultPreparedMatchRunner = createPreparedRunner(false);
     this.regionPreparedMatchRunner = createPreparedRunner(true);
-    // A literal runner that can send an ordinary first find() to the DFA prepares that path here.
-    // Other literal runners defer preparation until another operation needs it.
+    // Literal runners can answer find() directly. Defer DFA setup until a search needs it.
     if (!(defaultPreparedMatchRunner instanceof Matcher.LiteralPreparedRunner
-        || (defaultPreparedMatchRunner instanceof Matcher.LiteralAlternationPreparedRunner
-            && !literalAlternation.canTryDfa()))) {
+        || defaultPreparedMatchRunner instanceof Matcher.LiteralAlternationPreparedRunner)) {
       forwardDfaSetup();
     }
     // Flattening removes unreachable instructions, so eager paths must inspect their actual

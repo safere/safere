@@ -124,6 +124,30 @@ class CompilerPreparationTest {
   }
 
   @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void longLiteralAlternationPreparesForwardDfaOnlyWhenSearchNeedsIt(boolean utf8)
+      throws ReflectiveOperationException {
+    String literal = "ababbbaaabbbbabb".repeat(4);
+    Pattern pattern = Pattern.compile(literal + "|" + "baaaabbbabaabbaa".repeat(4));
+    assertThat(pattern.preparedMatchRunner(false))
+        .isInstanceOf(Matcher.LiteralAlternationPreparedRunner.class);
+    assertThat(field(pattern, "forwardDfaSetup")).isNull();
+
+    assertThat(pattern.matcher(literal).find()).isTrue();
+    assertThat(pattern.matcher("x".repeat(4_096)).find()).isFalse();
+    assertThat(field(pattern, "forwardDfaSetup")).isNull();
+
+    // A late hit reaches the existence DFA instead of being rejected by an earlier filter.
+    String denseHit = "aabb".repeat(8_192) + literal;
+    boolean found =
+        utf8
+            ? pattern.find(Utf8Input.trusted(denseHit.getBytes(UTF_8)))
+            : pattern.asPredicate().test(denseHit);
+    assertThat(found).isTrue();
+    assertThat(field(pattern, "forwardDfaSetup")).isNotNull();
+  }
+
+  @ParameterizedTest
   @CsvSource({
     "'\\w+z', 'hello abcz', 6, 10",
     "'[a-z]+ing\\b', 'the running dog', 4, 11",
