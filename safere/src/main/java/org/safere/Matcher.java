@@ -2513,7 +2513,7 @@ public final class Matcher implements MatchResult {
    * so assertions are replayed against the same bounded input.
    */
   @MaxBytecodeSize(
-      value = 1301,
+      value = 1035,
       reason =
           "The shared find() core for every pattern. Small changes here moved unrelated find()"
               + " benchmarks (dfaLongFind, wordProse); new strategies go in prepared runners."
@@ -2690,78 +2690,21 @@ public final class Matcher implements MatchResult {
       return deferNullableFind(effectiveStart, fwdResult.pos());
     }
 
-    // The DFA sandwich starts with a reliable nonempty match end. Start anchoring or an exact
-    // prefix candidate can supply the start directly. Otherwise a reverse search looks for the
-    // leftmost start at the reported end. Ambiguous starts fall through to BitState/NFA.
-    // Bounded String views use the same DFA result path as independent text. Deferred captures
-    // are resolved against that view before restoring the original input and capture offsets.
+    // The DFA sandwich starts with a reliable nonempty match end, from which groupZeroFromEnd
+    // derives the start. Undecided bounds fall through to BitState/NFA. Bounded String views use
+    // the same DFA result path as independent text. Deferred captures are resolved against that
+    // view before restoring the original input and capture offsets.
     if (options.dfa()
         && (!regionActive || independentRegion)
         && fwdResult != null
         && fwdResult.pos() > effectiveStart
         && parentPattern.dfaGroupZeroReliable()) {
-      int earlyEnd = fwdResult.pos();
-
-      if (prog.anchorStart()) {
-        // Anchored: match start is effectiveStart. Since it is start-anchored, the match end
-        // is guaranteed to be earlyEnd. Avoid redundant third DFA search.
+      long bounds =
+          groupZeroFromEnd(scanner, effectiveStart, fwdResult.pos(), literalPrefixCandidateStart);
+      if (bounds >= 0) {
         diagnosticBoundary(MatchStrategy.DFA);
-        return applyDeferredMatchResult(effectiveStart, earlyEnd, prog.numCaptures(), true, false);
-      } else {
-        if (literalPrefixCandidateStart) {
-          // A literal prefix occurrence is a candidate match start, even when the prefix is
-          // preceded by zero-width assertions. Verify that candidate directly; if it matches,
-          // return it. Otherwise, fall through to the reverse DFA search below to find the correct
-          // start.
-          diagnosticParticipation(MatchStrategy.DFA, StrategyRole.CANDIDATE_VERIFICATION);
-          Dfa.SearchResult fwdFirst =
-              searchForwardDfa(dfa(false), scanner, effectiveStart, true, false);
-          if (fwdFirst != null && fwdFirst.matched()) {
-            int matchEnd = fwdFirst.pos();
-            diagnosticBoundary(MatchStrategy.DFA);
-            return applyDeferredMatchResult(
-                effectiveStart, matchEnd, prog.numCaptures(), true, false);
-          }
-        }
-        if (canUseReverseDfa()) {
-          Dfa revDfa = reverseDfa();
-          if (revDfa != null) {
-            diagnosticParticipation(MatchStrategy.DFA, StrategyRole.CANDIDATE_VERIFICATION);
-            // Step 2: Reverse DFA backward from earliest match end to find match start.
-            Dfa.SearchResult revResult =
-                searchReverseDfa(revDfa, scanner, earlyEnd, effectiveStart, true, true);
-            if (revResult != null && revResult.matched()) {
-              int matchStart = revResult.pos();
-              if (revResult.ambiguous()) {
-                diagnosticDecision(
-                    MatchStrategy.DFA,
-                    StrategyDisposition.BYPASSED,
-                    StrategyReason.AUTHORITATIVE_BOUNDS_REQUIRED);
-                matchStart = -1;
-              }
-
-              if (matchStart >= 0) {
-                if (prog.hasTextAnchor()) {
-                  Dfa.SearchResult exactEnd =
-                      searchForwardDfa(dfa(false), scanner, matchStart, true, false);
-                  if (exactEnd == null || !exactEnd.matched()) {
-                    matchStart = -1;
-                  } else {
-                    diagnosticBoundary(MatchStrategy.DFA);
-                    return applyDeferredMatchResult(
-                        matchStart, exactEnd.pos(), prog.numCaptures(), true, false);
-                  }
-                }
-              }
-              if (matchStart >= 0) {
-                diagnosticBoundary(MatchStrategy.DFA);
-                return applyDeferredMatchResult(
-                    matchStart, earlyEnd, prog.numCaptures(), true, false);
-              }
-            }
-            // If reverse DFA bails out, fall through to full search.
-          }
-        }
+        return applyDeferredMatchResult(
+            unpackStart(bounds), unpackEnd(bounds), prog.numCaptures(), true, false);
       }
     }
 
