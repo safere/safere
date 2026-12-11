@@ -359,7 +359,10 @@ class TeddyVectorScanTest {
     // Verify ScanAudit records DECLINED on hostile near-miss and VECTOR on clean sparse miss.
     if (TeddyVectorScan.isSupported()) {
       Pattern nearMiss65 =
-          Pattern.compile("a".repeat(64) + "z|banana|cherry|durian|elderberry|fig");
+          Pattern.compile(
+              "a".repeat(64) + "z|banana|cherry|durian|elderberry|fig",
+              0,
+              EnginePathOptions.builder().literalFastPaths(false).build());
       Utf8Input hostile = Utf8Input.validated("a".repeat(4096).getBytes(US_ASCII));
       Utf8Input clean = Utf8Input.validated("x".repeat(4096).getBytes(US_ASCII));
       List<ScanEvent> hostileEvents =

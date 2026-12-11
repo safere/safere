@@ -39,6 +39,7 @@ class CompleteSearchWorkTest {
     STRING_FIND,
     UTF8_FIND,
     STRING_SPLIT,
+    STRING_SPLIT_AS_STREAM,
     STRING_REPLACE_ALL,
     UTF8_REPLACE_ALL
   }
@@ -189,6 +190,13 @@ class CompleteSearchWorkTest {
       } else {
         // Each input grows by 4x. Allow 50% headroom and a small fixed cost.
         long bound = 6 * previousWork + 32;
+        if (repetitions == 1024
+            && (operation == Operation.UTF8_FIND || operation == Operation.UTF8_REPLACE_ALL)
+            && scenario.usesForwardDfa(operation)) {
+          // Cheap byte scans can stay on the DFA for a short sequence. Work counters count every
+          // byte in those scans. Allow half a short input per match, then check scaling above it.
+          bound += repetitions * 512L;
+        }
         assertThat(work)
             .as(
                 "work at %d repetitions after %d units at the previous size",
@@ -271,13 +279,19 @@ class CompleteSearchWorkTest {
               matcher::find, matcher::start, matcher::end, repetitions, start, stride, width);
         };
       }
-      case STRING_SPLIT -> {
+      case STRING_SPLIT, STRING_SPLIT_AS_STREAM -> {
         // An empty match at the start does not produce a leading empty part.
         boolean consumes = !scenario.match().isEmpty();
         String[] expected = new String[repetitions + (consumes ? 1 : 0)];
         Arrays.fill(expected, scenario.unmatched());
         if (consumes) {
           expected[0] = "";
+        }
+        if (operation == Operation.STRING_SPLIT_AS_STREAM) {
+          // The stream discards trailing empty strings. In these inputs either every token
+          // is empty or the last token is nonempty.
+          String[] tokens = scenario.unmatched().isEmpty() ? new String[0] : expected;
+          yield () -> assertThat(pattern.splitAsStream(input).toList()).containsExactly(tokens);
         }
         yield () -> assertThat(pattern.split(input, -1)).containsExactly(expected);
       }

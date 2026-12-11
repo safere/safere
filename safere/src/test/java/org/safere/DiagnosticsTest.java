@@ -34,6 +34,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @Isolated
 @Execution(ExecutionMode.SAME_THREAD)
@@ -322,7 +323,32 @@ class DiagnosticsTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"a.*z|a, 4096", "a[^z]*z|a, 16384"})
+  @CsvSource({"a[^z]*z|a, 4096, false", "a[^z]*z|a, 16384, false", "a.*z|a, 1024, true"})
+  void cheapRepeatedScansStayOnThePreparedPath(String regex, int length, boolean utf8) {
+    Pattern.setDiagnostics(diagnostics);
+    Pattern pattern = Pattern.compile(regex);
+    String input = "a".repeat(length);
+    if (utf8) {
+      Utf8Matcher matcher = pattern.matcher(Utf8Input.validated(input.getBytes(UTF_8)));
+      for (int i = 0; i < length; i++) {
+        assertThat(matcher.find()).isTrue();
+        assertThat(matcher.end()).isEqualTo(i + 1);
+      }
+      assertThat(matcher.find()).isFalse();
+    } else {
+      Matcher matcher = pattern.matcher(input);
+      for (int i = 0; i < length; i++) {
+        assertThat(matcher.find()).isTrue();
+        assertThat(matcher.end()).isEqualTo(i + 1);
+      }
+      assertThat(matcher.find()).isFalse();
+    }
+    assertThat(operationsFor(pattern))
+        .noneMatch(event -> event.boundaryStrategy() == MatchStrategy.NFA);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"a.*z|a, 16384", "a[^z]*z|a, 32768"})
   void memoizedFindPreservesBoundsWithCompactNfaQueues(String regex, int length) {
     Pattern.setDiagnostics(diagnostics);
     Pattern pattern = Pattern.compile(regex);
@@ -342,6 +368,24 @@ class DiagnosticsTest {
     assertThat(pattern.nfaProg(pattern.prog()).didFlatten()).isTrue();
     assertThat(operationsFor(pattern))
         .anyMatch(event -> event.boundaryStrategy() == MatchStrategy.NFA);
+  }
+
+  @Test
+  void resetDiscardsMemoizedFailuresFromThePreviousInput() {
+    Pattern.setDiagnostics(diagnostics);
+    int length = 16_384;
+    Pattern pattern = Pattern.compile("a.*z|a");
+    Matcher matcher = pattern.matcher("a".repeat(length));
+    for (int i = 0; i < 128; i++) {
+      assertThat(matcher.find()).isTrue();
+      assertThat(matcher.end()).isEqualTo(i + 1);
+    }
+    assertThat(operationsFor(pattern).getLast().boundaryStrategy()).isEqualTo(MatchStrategy.NFA);
+
+    matcher.reset("a".repeat(length - 1) + "z");
+    assertThat(matcher.find()).isTrue();
+    assertThat(matcher.start()).isZero();
+    assertThat(matcher.end()).isEqualTo(length);
   }
 
   @ParameterizedTest
@@ -370,6 +414,19 @@ class DiagnosticsTest {
         Arguments.of("(x[\\w ]*z)|x|\\w+", "word", false),
         Arguments.of("x[\\w ]*z|x|\\w+", "word", true),
         Arguments.of("x[\\w ]*z|x|\\w+", "w".repeat(70), false));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"R", "<$1$2>"})
+  void replacementRecoversBoundsAndCapturesAfterMemoHandoff(String replacement) {
+    Pattern.setDiagnostics(diagnostics);
+    String regex = "(x[\\w ]*z)|x|(\\w+)";
+    Pattern pattern = Pattern.compile(regex);
+    String input = "x".repeat(32) + " " + "word ".repeat(1024) + "é word";
+    String expected = java.util.regex.Pattern.compile(regex).matcher(input).replaceAll(replacement);
+    assertThat(pattern.matcher(input).replaceAll(replacement)).isEqualTo(expected);
+    OperationDiagnostics event = operationsFor(pattern).getLast();
+    assertThat(event.reverseDfaSearchCount()).isLessThan(100);
   }
 
   @Test

@@ -595,9 +595,8 @@ final class StartRegisterSearch {
             ? StateAccelerator.findNextEscape(accelOf[sid], text, nextPos, len)
             : StateAccelerator.findNextAsciiOrNonAsciiEscape(accelOf[sid], text, nextPos, len);
     int end = escape < 0 ? len : escape;
-    if (accelSkipsNonAscii[sid] && accelOf[sid] instanceof StateAccelerator.SingleAsciiEscape) {
-      nativeScanUnits += end - nextPos;
-    }
+    nativeScanUnits +=
+        StateAccelerator.cheapScanUnits(accelOf[sid], text, end - nextPos, accelSkipsNonAscii[sid]);
     return end;
   }
 

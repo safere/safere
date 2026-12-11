@@ -78,7 +78,8 @@ class StartRegisterWorkTest {
     Pattern pattern = Pattern.compile(regex);
     assertThat(pattern.startRegisterSearch(new Pattern.ThreadCache())).isNotNull();
     for (boolean utf8 : new boolean[] {false, true}) {
-      String smallInput = "a".repeat(256);
+      // The prepared UTF-8 path can scan short ASCII tails a word at a time.
+      String smallInput = "a".repeat(utf8 ? 1024 : 256);
       String largeInput = smallInput.repeat(4);
       long small =
           WorkCounter.countWithForwardDfaStepsForTesting(
