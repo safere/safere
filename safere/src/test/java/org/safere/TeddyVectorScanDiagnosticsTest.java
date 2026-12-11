@@ -32,7 +32,12 @@ class TeddyVectorScanDiagnosticsTest {
     assumeTrue(VectorScanProviders.vectorProviderAvailable(), "Vector provider is not enabled");
     assumeTrue(TeddyVectorScan.isSupported(), "Teddy vector width is not supported");
 
-    Pattern pattern = Pattern.compile("a".repeat(64) + "z|banana|cherry|durian|elderberry|fig");
+    // Exercise the Teddy accelerator and its DFA fallback.
+    Pattern pattern =
+        Pattern.compile(
+            "a".repeat(64) + "z|banana|cherry|durian|elderberry|fig",
+            0,
+            EnginePathOptions.builder().literalFastPaths(false).build());
     Utf8Input clean = Utf8Input.validated("x".repeat(4096).getBytes(US_ASCII));
     Utf8Input hostile = Utf8Input.validated("a".repeat(4096).getBytes(US_ASCII));
 

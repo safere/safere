@@ -15,13 +15,19 @@ import org.junit.jupiter.api.Test;
 @DisabledForCrosscheck("SafeRE work counters and experimental vector Teddy fallback")
 @Tag("work-counter")
 class TeddyVectorScanWorkTest {
+  // Keep the work counters on the Teddy and MultiLiteral accelerator paths.
+  private static final EnginePathOptions TEDDY_SEARCH_OPTIONS =
+      EnginePathOptions.builder().literalFastPaths(false).build();
 
   @Test
   void hostileNearMissScalesLinearlyInInputAndLiteralLength() {
     assumeTrue(VectorScanProviders.vectorProviderAvailable(), "Vector provider is not enabled");
-    Pattern nearMiss65 = Pattern.compile("a".repeat(64) + "z|banana|cherry|durian|elderberry|fig");
+    Pattern nearMiss65 =
+        Pattern.compile(
+            "a".repeat(64) + "z|banana|cherry|durian|elderberry|fig", 0, TEDDY_SEARCH_OPTIONS);
     Pattern nearMiss512 =
-        Pattern.compile("a".repeat(511) + "z|banana|cherry|durian|elderberry|fig");
+        Pattern.compile(
+            "a".repeat(511) + "z|banana|cherry|durian|elderberry|fig", 0, TEDDY_SEARCH_OPTIONS);
 
     Utf8Input small = Utf8Input.validated("a".repeat(4_096).getBytes(US_ASCII));
     Utf8Input large = Utf8Input.validated("a".repeat(16_384).getBytes(US_ASCII));
@@ -48,7 +54,9 @@ class TeddyVectorScanWorkTest {
   @Test
   void interleavedNearMissRunsQuarantineAndStayLinear() {
     assumeTrue(VectorScanProviders.vectorProviderAvailable(), "Vector provider is not enabled");
-    Pattern pattern = Pattern.compile("a".repeat(64) + "z|banana|cherry|durian|elderberry|fig");
+    Pattern pattern =
+        Pattern.compile(
+            "a".repeat(64) + "z|banana|cherry|durian|elderberry|fig", 0, TEDDY_SEARCH_OPTIONS);
     // Two 'x' bytes let the DFA self-loop on its start state and re-invoke Teddy until
     // AdaptiveBackoff quarantines it.
     Utf8Input small = Utf8Input.validated(("aaa" + "xx").repeat(1_024).getBytes(US_ASCII));
@@ -71,7 +79,9 @@ class TeddyVectorScanWorkTest {
   @Test
   void lateNearMissAfterCleanPrefixDoesNotRescanPrefix() {
     assumeTrue(VectorScanProviders.vectorProviderAvailable(), "Vector provider is not enabled");
-    Pattern pattern = Pattern.compile("a".repeat(64) + "z|banana|cherry|durian|elderberry|fig");
+    Pattern pattern =
+        Pattern.compile(
+            "a".repeat(64) + "z|banana|cherry|durian|elderberry|fig", 0, TEDDY_SEARCH_OPTIONS);
     // Trailing near-miss exceeds both the 65-byte literal length and the 64-byte maximum vector
     // width plus strike budget, so every supported SIMD width (128/256/512-bit) verifies five
     // candidates and falls back at prefixLen + 5 without rescanning the clean prefix.
@@ -98,7 +108,9 @@ class TeddyVectorScanWorkTest {
   @Test
   void subLiteralLengthTrailingNearMissDoesNotRescanPrefix() {
     assumeTrue(VectorScanProviders.vectorProviderAvailable(), "Vector provider is not enabled");
-    Pattern pattern = Pattern.compile("a".repeat(64) + "z|banana|cherry|durian|elderberry|fig");
+    Pattern pattern =
+        Pattern.compile(
+            "a".repeat(64) + "z|banana|cherry|durian|elderberry|fig", 0, TEDDY_SEARCH_OPTIONS);
     // Only 64 trailing 'a' bytes follow the clean prefix, so the 65-byte literal never fits.
     // On 512-bit vectors (64-byte lanes), the scalar tail proves absence directly with 0 DFA
     // steps; on 128/256-bit vectors, backoff hands only the ~59-byte tail to the DFA.
@@ -121,7 +133,8 @@ class TeddyVectorScanWorkTest {
   @Test
   void multiLiteralHandoffToTeddyNearMissStaysLinear() {
     assumeTrue(VectorScanProviders.vectorProviderAvailable(), "Vector provider is not enabled");
-    Pattern pattern = Pattern.compile("banana|" + "a".repeat(64) + "z|cherry");
+    Pattern pattern =
+        Pattern.compile("banana|" + "a".repeat(64) + "z|cherry", 0, TEDDY_SEARCH_OPTIONS);
     Utf8Input small = Utf8Input.validated(("a".repeat(4_096) + "banana").getBytes(US_ASCII));
     Utf8Input large = Utf8Input.validated(("a".repeat(16_384) + "banana").getBytes(US_ASCII));
 
@@ -151,7 +164,7 @@ class TeddyVectorScanWorkTest {
     Utf8Input miss = Utf8Input.validated(nearMisses.getBytes(US_ASCII));
     Utf8Input lateHit = Utf8Input.validated((nearMisses + "banana").getBytes(US_ASCII));
     for (String alternation : alternations) {
-      Pattern pattern = Pattern.compile(alternation);
+      Pattern pattern = Pattern.compile(alternation, 0, TEDDY_SEARCH_OPTIONS);
       assertThat(utf8FindWork(pattern, miss, false)).isLessThanOrEqualTo(miss.length() * 8L);
       assertThat(utf8FindWork(pattern, lateHit, true)).isLessThanOrEqualTo(lateHit.length() * 8L);
       Utf8Matcher matcher = pattern.matcher(lateHit);
