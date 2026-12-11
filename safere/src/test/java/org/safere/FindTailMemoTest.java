@@ -64,6 +64,31 @@ class FindTailMemoTest {
   }
 
   @Test
+  void clusteredFailuresCanMergeAcrossDistantInstructionRanges() {
+    FindTailMemo memo = new FindTailMemo(Pattern.compile("a{900}b").prog(), 128);
+    memo.beginSearch(0, 0);
+    assertThat(seen(memo, 32, 68, 71, 72)).isFalse();
+    assertThat(seen(memo, 64, 100, 103, 104)).isFalse();
+    memo.finishSearch(1);
+
+    memo.beginSearch(0, 1);
+    assertThat(seen(memo, 32, 68, 71, 72)).isTrue();
+    assertThat(seen(memo, 64, 100, 103, 104)).isTrue();
+    assertThat(seen(memo, 64, 68)).isFalse();
+    assertThat(seen(memo, 32, 33, 35, 36)).isFalse();
+    memo.finishSearch(2);
+
+    memo.beginSearch(0, 2);
+    assertThat(seen(memo, 32, 35, 68, 71)).isTrue();
+    assertThat(seen(memo, 32, 800, 801, 802)).isFalse();
+    memo.finishSearch(3);
+
+    memo.beginSearch(0, 3);
+    assertThat(seen(memo, 32, 33, 71, 802)).isTrue();
+    assertThat(seen(memo, 64, 35)).isFalse();
+  }
+
+  @Test
   void learningOnePositionDoesNotChangeItsNeighbor() {
     for (int[] failures : new int[][] {{1, 2}, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}}) {
       FindTailMemo memo = new FindTailMemo(Pattern.compile("a{200}b").prog(), 128);

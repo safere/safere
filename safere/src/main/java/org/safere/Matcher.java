@@ -894,22 +894,8 @@ public final class Matcher implements MatchResult {
     if (shouldDeferNullableFind(false, prog, enginePathOptions())) {
       return effectiveStart;
     }
-    StartRegisterSearch search = preparedStartRegister();
-    if (search == null) {
-      return effectiveStart;
-    }
-    long result = search.find(scanner, effectiveStart, startBackoff);
-    if (result == StartRegisterSearch.SKIPPED) {
-      return effectiveStart;
-    }
-    recordDfaFindScan(scanner, effectiveStart, search.searchEnd(), search.nativeScanUnits());
-    startBackoff = search.startBackoff();
-    diagnosticParticipation(MatchStrategy.DFA, StrategyRole.REJECT_PREFILTER);
-    DiagnosticOperation activeDiagnostics = diagnosticOperation;
-    if (activeDiagnostics != null) {
-      activeDiagnostics.accumulator().incrementForwardDfaSearchCount();
-    }
-    if (result == StartRegisterSearch.FALLBACK) {
+    long result = searchWithStartRegister(scanner, effectiveStart);
+    if (result == StartRegisterSearch.SKIPPED || result == StartRegisterSearch.FALLBACK) {
       return effectiveStart;
     }
     if (result <= StartRegisterSearch.HANDOFF) {
@@ -920,8 +906,27 @@ public final class Matcher implements MatchResult {
       applyFailedMatchResult();
       return REGISTER_NO_MATCH;
     }
-    applyDeferredMatchResult((int) (result >>> 32), (int) result, prog.numCaptures(), true, false);
+    applyDeferredMatchResult(
+        unpackStart(result), unpackEnd(result), prog.numCaptures(), true, false);
     return REGISTER_MATCH;
+  }
+
+  private long searchWithStartRegister(InputScanner scanner, int effectiveStart) {
+    StartRegisterSearch search = preparedStartRegister();
+    if (search == null) {
+      return StartRegisterSearch.SKIPPED;
+    }
+    long result = search.find(scanner, effectiveStart, startBackoff);
+    if (result != StartRegisterSearch.SKIPPED) {
+      recordDfaFindScan(scanner, effectiveStart, search.searchEnd(), search.nativeScanUnits());
+      startBackoff = search.startBackoff();
+      diagnosticParticipation(MatchStrategy.DFA, StrategyRole.REJECT_PREFILTER);
+      DiagnosticOperation activeDiagnostics = diagnosticOperation;
+      if (activeDiagnostics != null) {
+        activeDiagnostics.accumulator().incrementForwardDfaSearchCount();
+      }
+    }
+    return result;
   }
 
   private StartRegisterSearch preparedStartRegister() {
@@ -1891,27 +1896,47 @@ public final class Matcher implements MatchResult {
   private static final int DFA_TAIL_OVERLAPS = 8;
   // Charge scalar DFA overlaps more heavily than native self-loop scans.
   private static final int DFA_SCALAR_OVERLAP_WEIGHT = 32;
+  // The NFA pays for queues and checkpoint lookup on each search, even for a one-unit match.
+  // Charge this separately for accelerated scans, where it can outweigh scanning the whole tail.
+  private static final int DFA_STRING_NATIVE_TAIL_FIXED_COST = 320 * DFA_SCALAR_OVERLAP_WEIGHT;
   private int findScanStart;
   private int findScanEnd;
   private int findBitStateEndBound;
   private long findBitStateWork;
   private int findNativeScanUnits;
-  private int shortMemoSearches;
-  private boolean findTailRetryUsed;
-  private FindTailMemo findTailMemo;
-  private int findTailEnd;
-  private long findTailDebt;
+  // Per-search counters above decide whether overlap warrants tracking across searches.
+  private FindTailState findTailState;
 
-  private void clearFindTail() {
-    findTailRetryUsed = false;
-    discardFindTailMemo();
+  private static final class FindTailState {
+    private FindTailMemo memo;
+    private int end;
+    private long debt;
+    private byte shortMemoSearches;
+    private boolean retryUsed;
+
+    private void discardMemo() {
+      memo = null;
+      end = 0;
+      debt = 0;
+      shortMemoSearches = 0;
+    }
   }
 
-  private void discardFindTailMemo() {
-    findTailMemo = null;
-    findTailEnd = 0;
-    findTailDebt = 0;
-    shortMemoSearches = 0;
+  private void clearFindTail() {
+    FindTailState state = findTailState;
+    if (state != null && (state.end != 0 || state.retryUsed)) {
+      // Retain the small holder so a reset followed by another overlap can reuse it.
+      state.retryUsed = false;
+      state.discardMemo();
+    }
+  }
+
+  private boolean hasFindTailMemo() {
+    return findTailState != null && findTailState.memo != null;
+  }
+
+  private boolean hasUsedFindTailRetry() {
+    return findTailState != null && findTailState.retryUsed;
   }
 
   private void startFindWork(int start) {
@@ -1937,16 +1962,22 @@ public final class Matcher implements MatchResult {
   private void recordDfaFindScan(InputScanner scanner, int start, int end, int nativeUnits) {
     int span = end - start;
     if (span > FIND_LOOKAHEAD_LIMIT && end + findInputOffset(scanner) >= findScanEnd) {
-      // Single-ASCII intrinsic scans are much cheaper than walking those units in the NFA.
+      // Word-at-a-time byte scans and String intrinsics are much cheaper than scalar NFA steps.
       recordFindScanEnd(scanner, end);
       findNativeScanUnits = nativeUnits;
     }
   }
 
+  @MaxBytecodeSize(
+      value = 35,
+      reason = "The no-overlap guard runs after each resolved match and should inline.")
   private void prepareFindTailMemo(int end) {
-    if (findScanEnd - end <= FIND_LOOKAHEAD_LIMIT && findBitStateWork == 0) {
-      return;
+    if (findScanEnd - end > FIND_LOOKAHEAD_LIMIT || findBitStateWork != 0) {
+      prepareFindTailMemoSlow(end);
     }
+  }
+
+  private void prepareFindTailMemoSlow(int end) {
     Prog prog = parentPattern.prog();
     if (prog.anchorStart()) {
       return;
@@ -1971,43 +2002,50 @@ public final class Matcher implements MatchResult {
     int weight = dfaEligible ? DFA_SCALAR_OVERLAP_WEIGHT : 1;
     int nativeUnits =
         dfaEligible && scanEnd == findScanEnd ? Math.min(tail, findNativeScanUnits) : 0;
-    // The default UTF-8 byte search scans a machine word at a time. String uses the
-    // JVM indexOf intrinsic, which amortizes more bytes per iteration on long runs.
-    int nativeWeight =
-        textScanner instanceof Utf8InputScanner ? DFA_SCALAR_OVERLAP_WEIGHT / Long.BYTES : 1;
+    // UTF-8 scans process a word at a time but can test several escapes per word. String's
+    // single-byte indexOf intrinsic amortizes more input per iteration on long runs.
+    boolean utf8 = textScanner instanceof Utf8InputScanner;
+    int nativeWeight = utf8 ? DFA_SCALAR_OVERLAP_WEIGHT / 4 : 1;
     long cost = (long) weight * (tail - nativeUnits) + (long) nativeWeight * nativeUnits;
-    long excess = cost - weight * lookahead;
+    long fixedCost = !utf8 && nativeUnits > tail / 2 ? DFA_STRING_NATIVE_TAIL_FIXED_COST : 0;
+    long excess = cost - weight * lookahead - fixedCost;
     if (excess <= 0) {
       return;
     }
-    if (findTailMemo == null) {
-      if (findTailEnd - end <= FIND_LOOKAHEAD_LIMIT) {
-        findTailDebt = 0;
+    FindTailState state = findTailState;
+    if (state == null) {
+      state = new FindTailState();
+      findTailState = state;
+    }
+    if (state.memo == null) {
+      if (state.end - end <= FIND_LOOKAHEAD_LIMIT) {
+        state.debt = 0;
       }
-      findTailDebt += excess;
+      state.debt += excess;
       long budget =
-          (long) weight * (dfaEligible ? DFA_TAIL_OVERLAPS : 1) * Math.max(tail, findTailEnd - end);
-      if (findTailDebt >= budget) {
-        findTailMemo = new FindTailMemo(parentPattern.nfaProg(prog), regionEnd - regionStart);
+          (long) weight * (dfaEligible ? DFA_TAIL_OVERLAPS : 1) * Math.max(tail, state.end - end);
+      if (state.debt >= budget) {
+        state.memo = new FindTailMemo(parentPattern.nfaProg(prog), regionEnd - regionStart);
       }
     }
-    findTailEnd = Math.max(findTailEnd, scanEnd);
+    state.end = Math.max(state.end, scanEnd);
   }
 
   /** Keeps the memo only while the next candidate is inside the failed tail. */
   private boolean keepFindTailMemoFor(InputScanner scanner, int start) {
-    if (findTailMemo == null) {
+    FindTailState state = findTailState;
+    if (state == null || state.memo == null) {
       return false;
     }
-    if (start + findInputOffset(scanner) >= findTailEnd) {
-      discardFindTailMemo();
+    if (start + findInputOffset(scanner) >= state.end) {
+      state.discardMemo();
       return false;
     }
-    if (!findTailRetryUsed && shortMemoSearches >= 2) {
+    if (!state.retryUsed && state.shortMemoSearches >= 2) {
       // Let the usual engines resume. This can restart a long scan, so spend at most
       // one retry across the entire sequence, even if a later tail activates the memo.
-      findTailRetryUsed = true;
-      discardFindTailMemo();
+      state.retryUsed = true;
+      state.discardMemo();
       return false;
     }
     return true;
@@ -2440,7 +2478,7 @@ public final class Matcher implements MatchResult {
       return applyFailedMatchResult();
     }
 
-    if (endAnchoredDeferred || findTailMemo != null) {
+    if (endAnchoredDeferred || hasFindTailMemo()) {
       Boolean result = findAfterStartAcceleration(scanner, effectiveStart, endAnchoredDeferred);
       if (result != null) {
         return result;
@@ -3547,7 +3585,9 @@ public final class Matcher implements MatchResult {
   }
 
   private int[] findWithTailMemo(InputScanner scanner, int start, int end, int nsubmatch) {
-    findTailMemo.beginSearch(regionStart - findInputOffset(scanner), start);
+    FindTailState state = findTailState;
+    FindTailMemo memo = state.memo;
+    memo.beginSearch(regionStart - findInputOffset(scanner), start);
     int[] result =
         searchNfa(
             parentPattern.prog(),
@@ -3560,13 +3600,13 @@ public final class Matcher implements MatchResult {
             Nfa.MatchKind.FIRST_MATCH,
             false,
             groups,
-            findTailMemo);
+            memo);
     if (result != null
-        && !findTailMemo.stoppedEarly()
+        && !memo.stoppedEarly()
         && findScanEnd - findInputOffset(scanner) - result[1] <= FIND_LOOKAHEAD_LIMIT) {
-      shortMemoSearches = Math.min(2, shortMemoSearches + 1);
+      state.shortMemoSearches = (byte) Math.min(2, state.shortMemoSearches + 1);
     } else {
-      shortMemoSearches = 0;
+      state.shortMemoSearches = 0;
     }
     diagnosticExact(MatchStrategy.NFA, nsubmatch > 1 && result != null);
     return result;
@@ -4278,6 +4318,24 @@ public final class Matcher implements MatchResult {
         matchOffsets[1] = result[1];
         prepareFindTailMemo(result[1]);
         return 1;
+      }
+
+      if (!hasStartAcceleration && hasUsedFindTailRetry()) {
+        // Short matches after memo handoff can recover their bounds in one forward pass.
+        long result = searchWithStartRegister(scanner, pos);
+        if (result >= 0) {
+          matchOffsets[0] = unpackStart(result);
+          matchOffsets[1] = unpackEnd(result);
+          prepareFindTailMemo(matchOffsets[1]);
+          return 1;
+        }
+        if (result == StartRegisterSearch.NO_MATCH) {
+          break;
+        }
+        if (result <= StartRegisterSearch.HANDOFF) {
+          pos = StartRegisterSearch.handoffPosition(result);
+          startPositionPreselected = false;
+        }
       }
 
       diagnosticParticipation(MatchStrategy.DFA, StrategyRole.CANDIDATE_VERIFICATION);
@@ -5724,6 +5782,9 @@ public final class Matcher implements MatchResult {
     }
   }
 
+  @MaxBytecodeSize(
+      value = 325,
+      reason = "Inlining into Pattern.split lets a rejected input avoid allocating match state.")
   int findSplitPositions(int limit, SplitBuffer buffer) {
     if (parentPattern.prog().hasPreviousMatchEnd()) {
       // Splitting must retain the previous match boundary between delimiter searches.
@@ -5751,6 +5812,10 @@ public final class Matcher implements MatchResult {
     if (firstEndAnchoredStart == -1) {
       return 0;
     }
+    return collectSplitPositions(limit, buffer, firstEndAnchoredStart);
+  }
+
+  private int collectSplitPositions(int limit, SplitBuffer buffer, int firstEndAnchoredStart) {
     int last = 0;
     int searchFrom = 0;
     int textLen = text.length();
@@ -5760,7 +5825,6 @@ public final class Matcher implements MatchResult {
     resetLiteralSetFallback();
 
     while (searchFrom <= textLen) {
-      startFindWork(searchFrom);
       long packed = findNextMatchPacked(searchFrom, firstEndAnchoredStart);
       firstEndAnchoredStart = END_ANCHORED_START_UNKNOWN;
       if (packed == -1L) {
@@ -5768,7 +5832,6 @@ public final class Matcher implements MatchResult {
       }
       int start = unpackStart(packed);
       int end = unpackEnd(packed);
-      prepareFindTailMemo(end);
 
       if (limit > 0 && (buffer.size / 2) >= limit - 1) {
         break;
@@ -5903,7 +5966,11 @@ public final class Matcher implements MatchResult {
         return find() ? packPositions(groups[0], groups[1]) : -1L;
       }
       int probe = searchPosition == 0 ? probeFirstSplitDelimiter(true) : END_ANCHORED_START_UNKNOWN;
-      return probe == -1 ? -1L : findNextMatchPacked(searchPosition, probe);
+      long packed = probe == -1 ? -1L : findNextMatchPacked(searchPosition, probe);
+      if (packed == -1L) {
+        clearFindTail();
+      }
+      return packed;
     }
 
     @Override
@@ -6077,6 +6144,21 @@ public final class Matcher implements MatchResult {
       return findKeywordAlternationPacked(keywordAlternation, fromIndex);
     }
 
+    // Direct delimiter scans consume their scanned prefix. Only engine searches can rescan a tail.
+    startFindWork(fromIndex);
+    long packed = searchSplitDelimiter(scanner, prog, options, fromIndex, endAnchoredStart);
+    if (packed != -1L) {
+      prepareFindTailMemo(unpackEnd(packed));
+    }
+    return packed;
+  }
+
+  private long searchSplitDelimiter(
+      InputScanner scanner,
+      Prog prog,
+      EnginePathOptions options,
+      int fromIndex,
+      int endAnchoredStart) {
     // As in doFindCore, an end-anchored pattern can locate its next match from the input end
     // instead of scanning forward from fromIndex. Do this before start acceleration.
     boolean endAnchoredDeferred = false;

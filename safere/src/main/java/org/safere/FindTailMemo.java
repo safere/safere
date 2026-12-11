@@ -35,7 +35,6 @@ final class FindTailMemo {
   private Checkpoint[][] failed;
   private final List<Checkpoint> pending = new ArrayList<>();
   private final IntArrayList key = new IntArrayList();
-  private final int bitmapWords;
   private boolean hit;
   private final int checkpointShift;
   private final int checkpointMask;
@@ -47,7 +46,7 @@ final class FindTailMemo {
   FindTailMemo(Prog program, int regionLength) {
     this.program = program;
     unproved = program.supportsScalarTailMemo() ? new IntArrayList() : null;
-    bitmapWords = (int) ((program.size() + 31L) / 32);
+    int bitmapWords = (int) ((program.size() + 31L) / 32);
     checkpointShift = regionLength <= DENSE_CHECKPOINT_LIMIT ? 0 : SPARSE_CHECKPOINT_SHIFT;
     checkpointMask = (1 << checkpointShift) - 1;
     denseMask = unproved == null ? 0 : Math.max(0, Integer.highestOneBit(bitmapWords / 2) - 1);
@@ -144,8 +143,8 @@ final class FindTailMemo {
       }
       if (Arrays.equals(previous.key, checkpoint.key)) {
         checkpoint.key = previous.key;
-        previous.shared = true;
-        checkpoint.shared = true;
+        previous.markShared();
+        checkpoint.markShared();
       }
     }
     pending.add(checkpoint);
@@ -173,17 +172,32 @@ final class FindTailMemo {
     return false;
   }
 
-  private Checkpoint instructionSet(int pos, IntArrayList ids) {
-    if (ids.size() < bitmapWords) {
+  private static Checkpoint instructionSet(int pos, IntArrayList ids) {
+    if (ids.size() <= 1) {
+      return new Checkpoint(pos, ids.toArray());
+    }
+    int firstWord = Integer.MAX_VALUE;
+    int lastWord = -1;
+    for (int i = 0; i < ids.size(); i++) {
+      int word = ids.get(i) >>> 5;
+      firstWord = Math.min(firstWord, word);
+      lastWord = Math.max(lastWord, word);
+    }
+    if (lastWord - firstWord + 1 >= ids.size()) {
       return new Checkpoint(pos, ids.toSortedUniqueArray());
     }
-    int[] words = new int[bitmapWords];
+    int[] words = new int[lastWord - firstWord + 1];
     for (int i = 0; i < ids.size(); i++) {
       int id = ids.get(i);
-      words[id >>> 5] |= 1 << id;
+      words[(id >>> 5) - firstWord] |= 1 << id;
+    }
+    if (WorkCounterConfig.ENABLED) {
+      WorkCounter.record(2L * ids.size());
     }
     Checkpoint checkpoint = new Checkpoint(pos, words);
-    checkpoint.bitmap = true;
+    checkpoint.bitmapStart = firstWord;
+    // The scalar NFA queues each instruction at most once at a given position.
+    checkpoint.keySize = ids.size();
     return checkpoint;
   }
 
@@ -231,45 +245,48 @@ final class FindTailMemo {
     pending.clear();
   }
 
-  /** Merge disjoint sorted sets backwards so existing entries can stay in their array. */
-  private void mergeInstructions(Checkpoint known, Checkpoint observed) {
+  /** Merges disjoint failure sets, keeping whichever representation uses fewer words. */
+  private static void mergeInstructions(Checkpoint known, Checkpoint observed) {
     // Each search visits a checkpoint once and stages only instructions it has not yet proved.
-    int size = known.keySize + observed.keySize;
-    if (known.bitmap || observed.bitmap || size >= bitmapWords) {
-      if (!known.bitmap) {
-        int[] words = new int[bitmapWords];
-        known.addToBitmap(words);
+    int previousSize = known.size();
+    int addedSize = observed.size();
+    int size = previousSize + addedSize;
+    int firstWord = Math.min(known.firstWord(), observed.firstWord());
+    int lastWord = Math.max(known.lastWord(), observed.lastWord());
+    int wordCount = lastWord - firstWord + 1;
+    if (wordCount < size) {
+      if (known.bitmapStart != firstWord || known.key.length != wordCount || known.isShared()) {
+        int[] words = new int[wordCount];
+        known.addToBitmap(words, firstWord);
         known.key = words;
-        known.bitmap = true;
-      } else if (known.shared) {
-        if (WorkCounterConfig.ENABLED) {
-          WorkCounter.record(known.key.length);
-        }
-        known.key = known.key.clone();
       }
-      known.shared = false;
-      observed.addToBitmap(known.key);
+      known.bitmapStart = firstWord;
+      known.keySize = size;
+      observed.addToBitmap(known.key, firstWord);
       return;
     }
-    if (size > known.key.length || known.shared) {
+    if (known.bitmapStart >= 0) {
+      known.key = known.sortedInstructions(size);
+      known.bitmapStart = -1;
+    } else if (size > known.key.length || known.isShared()) {
       known.key = Arrays.copyOf(known.key, Math.max(size, known.key.length * 2));
     }
+    int[] added = observed.sortedInstructions(addedSize);
     if (WorkCounterConfig.ENABLED) {
       WorkCounter.record(size);
     }
-    known.shared = false;
-    int oldIndex = known.keySize - 1;
-    int newIndex = observed.keySize - 1;
+    int oldIndex = previousSize - 1;
+    int newIndex = addedSize - 1;
     int out = size - 1;
     while (oldIndex >= 0 && newIndex >= 0) {
-      if (known.key[oldIndex] > observed.key[newIndex]) {
+      if (known.key[oldIndex] > added[newIndex]) {
         known.key[out--] = known.key[oldIndex--];
       } else {
-        known.key[out--] = observed.key[newIndex--];
+        known.key[out--] = added[newIndex--];
       }
     }
     if (newIndex >= 0) {
-      System.arraycopy(observed.key, 0, known.key, 0, newIndex + 1);
+      System.arraycopy(added, 0, known.key, 0, newIndex + 1);
     }
     known.keySize = size;
   }
@@ -277,32 +294,75 @@ final class FindTailMemo {
   private static final class Checkpoint {
     private final int pos;
     private int[] key;
+    // The sign bit marks a shared payload. Keeping it in this field avoids padding every
+    // checkpoint for a boolean. Assigning a new size also clears the flag after a merge.
     private int keySize;
-    private boolean bitmap;
-    // Adjacent observations can share their payload. Only a merge at this position may change it.
-    private boolean shared;
+    // The bitmap covers only the words between the lowest and highest failed instruction.
+    private int bitmapStart = -1;
     private Checkpoint next;
 
-    boolean contains(int id) {
-      return bitmap
-          ? (key[id >>> 5] & (1 << id)) != 0
-          : Arrays.binarySearch(key, 0, keySize, id) >= 0;
+    int size() {
+      return keySize & Integer.MAX_VALUE;
     }
 
-    void addToBitmap(int[] words) {
-      if (WorkCounterConfig.ENABLED) {
-        WorkCounter.record(bitmap ? key.length : keySize);
+    boolean isShared() {
+      return keySize < 0;
+    }
+
+    void markShared() {
+      keySize |= Integer.MIN_VALUE;
+    }
+
+    boolean contains(int id) {
+      if (bitmapStart < 0) {
+        return Arrays.binarySearch(key, 0, size(), id) >= 0;
       }
-      if (bitmap) {
+      int word = (id >>> 5) - bitmapStart;
+      return word >= 0 && word < key.length && (key[word] & (1 << id)) != 0;
+    }
+
+    int firstWord() {
+      return bitmapStart >= 0 ? bitmapStart : key[0] >>> 5;
+    }
+
+    int lastWord() {
+      return bitmapStart >= 0 ? bitmapStart + key.length - 1 : key[size() - 1] >>> 5;
+    }
+
+    void addToBitmap(int[] words, int firstWord) {
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record(bitmapStart >= 0 ? key.length : size());
+      }
+      if (bitmapStart >= 0) {
+        int offset = bitmapStart - firstWord;
         for (int i = 0; i < key.length; i++) {
-          words[i] |= key[i];
+          words[offset + i] |= key[i];
         }
       } else {
-        for (int i = 0; i < keySize; i++) {
+        for (int i = 0; i < size(); i++) {
           int id = key[i];
-          words[id >>> 5] |= 1 << id;
+          words[(id >>> 5) - firstWord] |= 1 << id;
         }
       }
+    }
+
+    int[] sortedInstructions(int capacity) {
+      if (bitmapStart < 0) {
+        return key;
+      }
+      int[] instructions = new int[capacity];
+      int index = 0;
+      for (int i = 0; i < key.length; i++) {
+        int word = key[i];
+        while (word != 0) {
+          instructions[index++] = (bitmapStart + i) * 32 + Integer.numberOfTrailingZeros(word);
+          word &= word - 1;
+        }
+      }
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record(size() + key.length);
+      }
+      return instructions;
     }
 
     Checkpoint(int pos, int[] key) {

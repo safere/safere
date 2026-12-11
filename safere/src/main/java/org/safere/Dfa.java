@@ -2263,9 +2263,8 @@ final class Dfa {
 
   private int findStateEscape(StateAccelerator accelerator, InputScanner text, int pos, int end) {
     int escape = StateAccelerator.findNextEscape(accelerator, text, pos, end);
-    if (accelerator instanceof StateAccelerator.SingleAsciiEscape) {
-      nativeScanUnits += (escape < 0 ? end : escape) - pos;
-    }
+    nativeScanUnits +=
+        StateAccelerator.cheapScanUnits(accelerator, text, (escape < 0 ? end : escape) - pos, true);
     return escape;
   }
 

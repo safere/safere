@@ -26,6 +26,16 @@ sealed interface StateAccelerator {
   /** Returns the accelerator policy for this state accelerator. */
   AcceleratorPolicy policy();
 
+  /** Counts units whose scan amortized the cost of entering the accelerator. */
+  static int cheapScanUnits(
+      StateAccelerator accelerator, InputScanner text, int skipped, boolean skipsNonAscii) {
+    if (text instanceof Utf8InputScanner) {
+      // Short runs can end in the scalar prologue. Keep a fixed charge on each byte scan.
+      return Math.max(0, skipped - 2 * Long.BYTES);
+    }
+    return skipsNonAscii && accelerator instanceof SingleAsciiEscape ? skipped : 0;
+  }
+
   /**
    * Fast-forwards to the next escape character in a self-loop state using pattern-matched
    * devirtualization.
