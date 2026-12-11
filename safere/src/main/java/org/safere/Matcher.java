@@ -1901,25 +1901,39 @@ public final class Matcher implements MatchResult {
   private int findBitStateEndBound;
   private long findBitStateWork;
   private int findNativeScanUnits;
-  private int shortMemoSearches;
-  private boolean findTailRetryUsed;
-  private FindTailMemo findTailMemo;
-  private int findTailEnd;
-  private long findTailDebt;
+  // Per-search counters above decide whether overlap warrants tracking across searches.
+  private FindTailState findTailState;
 
-  private void clearFindTail() {
-    // A nonzero end marks outstanding debt or an active memo.
-    if (findTailEnd != 0 || findTailRetryUsed) {
-      findTailRetryUsed = false;
-      discardFindTailMemo();
+  private static final class FindTailState {
+    private FindTailMemo memo;
+    private int end;
+    private long debt;
+    private byte shortMemoSearches;
+    private boolean retryUsed;
+
+    private void discardMemo() {
+      memo = null;
+      end = 0;
+      debt = 0;
+      shortMemoSearches = 0;
     }
   }
 
-  private void discardFindTailMemo() {
-    findTailMemo = null;
-    findTailEnd = 0;
-    findTailDebt = 0;
-    shortMemoSearches = 0;
+  private void clearFindTail() {
+    FindTailState state = findTailState;
+    if (state != null && (state.end != 0 || state.retryUsed)) {
+      // Retain the small holder so a reset followed by another overlap can reuse it.
+      state.retryUsed = false;
+      state.discardMemo();
+    }
+  }
+
+  private boolean hasFindTailMemo() {
+    return findTailState != null && findTailState.memo != null;
+  }
+
+  private boolean hasUsedFindTailRetry() {
+    return findTailState != null && findTailState.retryUsed;
   }
 
   private void startFindWork(int start) {
@@ -1995,34 +2009,40 @@ public final class Matcher implements MatchResult {
     if (excess <= 0) {
       return;
     }
-    if (findTailMemo == null) {
-      if (findTailEnd - end <= FIND_LOOKAHEAD_LIMIT) {
-        findTailDebt = 0;
+    FindTailState state = findTailState;
+    if (state == null) {
+      state = new FindTailState();
+      findTailState = state;
+    }
+    if (state.memo == null) {
+      if (state.end - end <= FIND_LOOKAHEAD_LIMIT) {
+        state.debt = 0;
       }
-      findTailDebt += excess;
+      state.debt += excess;
       long budget =
-          (long) weight * (dfaEligible ? DFA_TAIL_OVERLAPS : 1) * Math.max(tail, findTailEnd - end);
-      if (findTailDebt >= budget) {
-        findTailMemo = new FindTailMemo(parentPattern.nfaProg(prog), regionEnd - regionStart);
+          (long) weight * (dfaEligible ? DFA_TAIL_OVERLAPS : 1) * Math.max(tail, state.end - end);
+      if (state.debt >= budget) {
+        state.memo = new FindTailMemo(parentPattern.nfaProg(prog), regionEnd - regionStart);
       }
     }
-    findTailEnd = Math.max(findTailEnd, scanEnd);
+    state.end = Math.max(state.end, scanEnd);
   }
 
   /** Keeps the memo only while the next candidate is inside the failed tail. */
   private boolean keepFindTailMemoFor(InputScanner scanner, int start) {
-    if (findTailMemo == null) {
+    FindTailState state = findTailState;
+    if (state == null || state.memo == null) {
       return false;
     }
-    if (start + findInputOffset(scanner) >= findTailEnd) {
-      discardFindTailMemo();
+    if (start + findInputOffset(scanner) >= state.end) {
+      state.discardMemo();
       return false;
     }
-    if (!findTailRetryUsed && shortMemoSearches >= 2) {
+    if (!state.retryUsed && state.shortMemoSearches >= 2) {
       // Let the usual engines resume. This can restart a long scan, so spend at most
       // one retry across the entire sequence, even if a later tail activates the memo.
-      findTailRetryUsed = true;
-      discardFindTailMemo();
+      state.retryUsed = true;
+      state.discardMemo();
       return false;
     }
     return true;
@@ -2455,7 +2475,7 @@ public final class Matcher implements MatchResult {
       return applyFailedMatchResult();
     }
 
-    if (endAnchoredDeferred || findTailMemo != null) {
+    if (endAnchoredDeferred || hasFindTailMemo()) {
       Boolean result = findAfterStartAcceleration(scanner, effectiveStart, endAnchoredDeferred);
       if (result != null) {
         return result;
@@ -3469,7 +3489,9 @@ public final class Matcher implements MatchResult {
   }
 
   private int[] findWithTailMemo(InputScanner scanner, int start, int end, int nsubmatch) {
-    findTailMemo.beginSearch(regionStart - findInputOffset(scanner), start);
+    FindTailState state = findTailState;
+    FindTailMemo memo = state.memo;
+    memo.beginSearch(regionStart - findInputOffset(scanner), start);
     int[] result =
         searchNfa(
             parentPattern.prog(),
@@ -3482,13 +3504,13 @@ public final class Matcher implements MatchResult {
             Nfa.MatchKind.FIRST_MATCH,
             false,
             groups,
-            findTailMemo);
+            memo);
     if (result != null
-        && !findTailMemo.stoppedEarly()
+        && !memo.stoppedEarly()
         && findScanEnd - findInputOffset(scanner) - result[1] <= FIND_LOOKAHEAD_LIMIT) {
-      shortMemoSearches = Math.min(2, shortMemoSearches + 1);
+      state.shortMemoSearches = (byte) Math.min(2, state.shortMemoSearches + 1);
     } else {
-      shortMemoSearches = 0;
+      state.shortMemoSearches = 0;
     }
     diagnosticExact(MatchStrategy.NFA, nsubmatch > 1 && result != null);
     return result;
@@ -4191,7 +4213,7 @@ public final class Matcher implements MatchResult {
         return 1;
       }
 
-      if (findTailRetryUsed && !hasStartAcceleration) {
+      if (!hasStartAcceleration && hasUsedFindTailRetry()) {
         // Short matches after memo handoff can recover their bounds in one forward pass.
         long result = searchWithStartRegister(scanner, pos);
         if (result >= 0) {

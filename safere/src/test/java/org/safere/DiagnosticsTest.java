@@ -370,6 +370,24 @@ class DiagnosticsTest {
         .anyMatch(event -> event.boundaryStrategy() == MatchStrategy.NFA);
   }
 
+  @Test
+  void resetDiscardsMemoizedFailuresFromThePreviousInput() {
+    Pattern.setDiagnostics(diagnostics);
+    int length = 16_384;
+    Pattern pattern = Pattern.compile("a.*z|a");
+    Matcher matcher = pattern.matcher("a".repeat(length));
+    for (int i = 0; i < 128; i++) {
+      assertThat(matcher.find()).isTrue();
+      assertThat(matcher.end()).isEqualTo(i + 1);
+    }
+    assertThat(operationsFor(pattern).getLast().boundaryStrategy()).isEqualTo(MatchStrategy.NFA);
+
+    matcher.reset("a".repeat(length - 1) + "z");
+    assertThat(matcher.find()).isTrue();
+    assertThat(matcher.start()).isZero();
+    assertThat(matcher.end()).isEqualTo(length);
+  }
+
   @ParameterizedTest
   @MethodSource("preparedSearchRetryCases")
   void preparedSearchResumesAfterShortMatchesInsideAFailedTail(
