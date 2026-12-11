@@ -553,7 +553,7 @@ class StartRegisterSearchTest {
    * so patterns that have it keep the forward and reverse DFA.
    */
   @ParameterizedTest
-  @ValueSource(strings = {"<[^>]*>", "<<tag.*?>>", "record:[^\\r\\n;]*val=200"})
+  @ValueSource(strings = {"<<tag.*?>>", "record:[^\\r\\n;]*val=200"})
   void innerLiteralPatternsKeepTheForwardDfa(String regex) {
     assertThat(Pattern.compile(regex).startRegisterSearch(new Pattern.ThreadCache())).isNull();
   }

@@ -17,6 +17,11 @@ final class InnerLiteralSearch {
   // Prefix-accelerator skips do not contribute to the budget.
   static final int MIN_FAILED_INPUT_UNITS = 64;
 
+  // A one-character suffix is usually a closing delimiter, as in "[^"]*" or <[^>]*>. It occurs
+  // about as often as the match starts, so it excludes few of them, and an inner-literal plan
+  // also keeps the pattern off the start-register search (see Pattern#startRegisterSearch).
+  static final int MIN_SUFFIX_CODE_POINTS = 2;
+
   private final RejectPrefilter.Literal suffix;
   private final CharClassScanInfo gap;
   private final int prefixCodePoints;
@@ -87,7 +92,7 @@ final class InnerLiteralSearch {
         }
       }
     }
-    if (gap == null || suffix.isEmpty()) {
+    if (gap == null || suffix.codePointCount(0, suffix.length()) < MIN_SUFFIX_CODE_POINTS) {
       return null;
     }
     String literal = suffix.toString();
