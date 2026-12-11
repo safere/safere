@@ -56,16 +56,17 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.filter.outputs.code }}
+      oss_fuzz: ${{ steps.filter.outputs.oss_fuzz }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
 
-      - name: Check for code changes
+      - name: Select checks for this run
         id: filter
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            FILES=$(git diff --name-only origin/${{ github.base_ref }}...HEAD)
+            FILES=$(git diff --name-only --no-renames origin/${{ github.base_ref }}...HEAD)
           else
             FILES=$(git diff --name-only ${{ github.event.before }} ${{ github.sha }})
           fi
@@ -77,6 +78,49 @@ jobs:
           else
             echo "code=false" >> "$GITHUB_OUTPUT"
           fi
+
+          if [ "${{ github.event_name }}" = "pull_request" ] &&
+            grep -Eq '(^|/)pom\.xml$|^\.mvn/|^mvnw(\.cmd)?$|^safere-fuzz/(oss-fuzz/|scripts/|targets\.json$)|^\.github/workflows/ci\.yml$' <<< "$CODE_FILES"; then
+            echo "oss_fuzz=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "oss_fuzz=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  oss-fuzz-build:
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+
+    steps:
+      - name: Skip for unrelated changes
+        if: needs.changes.outputs.oss_fuzz != 'true'
+        run: echo "This change does not affect the OSS-Fuzz build configuration."
+
+      - name: Check out SafeRE
+        if: needs.changes.outputs.oss_fuzz == 'true'
+        uses: actions/checkout@v7.0.1
+        with:
+          path: safere
+          persist-credentials: false
+
+      - name: Check out OSS-Fuzz
+        if: needs.changes.outputs.oss_fuzz == 'true'
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: google/oss-fuzz
+          path: oss-fuzz
+          persist-credentials: false
+
+      - name: Build SafeRE fuzz targets in the OSS-Fuzz container
+        if: needs.changes.outputs.oss_fuzz == 'true'
+        working-directory: oss-fuzz
+        run: |
+          git log -1 --format='OSS-Fuzz revision %H'
+          # The source path mounts the checkout under review over the image's SafeRE clone.
+          python3 infra/helper.py build_fuzzers --clean \
+            --engine libfuzzer --sanitizer address safere "$GITHUB_WORKSPACE/safere"
 
   prepare-maven-cache:
     needs: changes
@@ -668,6 +712,7 @@ jobs:
       - verify-actions-lock
       - repo-assist-tests
       - changes
+      - oss-fuzz-build
       - prepare-maven-cache
       - build
       - build-vector-runtime-artifacts

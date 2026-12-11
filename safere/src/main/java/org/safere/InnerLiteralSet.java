@@ -102,15 +102,24 @@ final class InnerLiteralSet {
 
   /** The UTF-8 counterpart of {@link #indexOf(CharSequence, int)}, in byte offsets. */
   int indexOf(Utf8InputScanner text, int from) {
+    return indexOfUtf8(text, from, utf8Literals, utf8Failures, INITIAL_WINDOW);
+  }
+
+  /**
+   * Searches disjoint start windows, allowing a literal to extend beyond each window. The initial
+   * window must be at least as long as the longest literal to bound the total work in the overlaps.
+   */
+  static int indexOfUtf8(
+      Utf8InputScanner text, int from, byte[][] literals, int[][] failures, int maxLiteralLength) {
     int length = text.length();
     int start = Math.max(0, from);
-    long window = INITIAL_WINDOW;
+    long window = Math.max(INITIAL_WINDOW, maxLiteralLength);
     while (start < length) {
       int limit = (int) Math.min(length, start + window);
       int best = limit;
-      for (int i = 0; i < utf8Literals.length; i++) {
+      for (int i = 0; i < literals.length; i++) {
         // indexOfWithin charges WorkCounter for the bytes it scans.
-        int idx = text.indexOfWithin(utf8Literals[i], utf8Failures[i], start, best - 1);
+        int idx = text.indexOfWithin(literals[i], failures[i], start, best - 1);
         if (idx >= 0) {
           best = idx;
           if (idx == start) {

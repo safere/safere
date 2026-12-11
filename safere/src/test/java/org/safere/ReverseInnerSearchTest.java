@@ -9,6 +9,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
@@ -361,9 +362,9 @@ class ReverseInnerSearchTest {
     assertRejection("\\w+\\s*=\\z", Rejection.PROGRAM_ASSERTION);
     assertRejection("^\\w+\\s*=", Rejection.DFA_TRUST);
     assertRejection("\\w+\\s*\\G=", Rejection.DFA_TRUST);
-    assertRejection("(a*)*\\s*=", Rejection.DFA_TRUST);
     assertRejection("\\w+\\s*=\\X", Rejection.DFA_TRUST);
     assertRejection("[a-z]{1,64}(?:@|#)", Rejection.NO_PIVOT);
+    assertThat(Pattern.compile("(a*)*\\s*=").reverseInnerAnalysis().rejection()).isNull();
   }
 
   @Test
@@ -388,6 +389,148 @@ class ReverseInnerSearchTest {
         .isLessThanOrEqualTo(ReverseInnerSearch.MAX_PREFIX_PROGRAM_SIZE);
 
     assertRejection("(?:\\p{L}|\\p{N}){1,200}\\s*=", Rejection.PREFIX_SIZE);
+  }
+
+  @Test
+  void reversePrefixCompileCapAndPostFlattenBoundary() {
+    // Below both the raw compile cap and post-flatten limit: accepted with identical reverse prog.
+    Pattern smallNullable = Pattern.compile("(?:(a?)*){20}y");
+    ReverseInnerSearch smallSearch = smallNullable.reverseInnerSearch();
+    assertThat(smallSearch).isNotNull();
+    assertThat(smallSearch.mode()).isEqualTo(Mode.DFA);
+    assertThat(smallSearch.reversePrefixProg().size())
+        .isLessThanOrEqualTo(ReverseInnerSearch.MAX_PREFIX_PROGRAM_SIZE);
+    assertPrefixProgMatchesUnconstrained(smallNullable, "(?:(a?)*){20}");
+
+    // Just under the raw compile cap: accepted identically to uncapped.
+    Pattern nearCap = Pattern.compile("\\p{L}{1,126}\\s*\\p{N}{1,126}\\s*=");
+    assertThat(nearCap.reverseInnerSearch()).isNotNull();
+    assertThat(nearCap.reverseInnerSearch().reversePrefixProg().size())
+        .isLessThanOrEqualTo(ReverseInnerSearch.MAX_PREFIX_PROGRAM_SIZE);
+    assertPrefixProgMatchesUnconstrained(nearCap, "\\p{L}{1,126}\\s*\\p{N}{1,126}\\s*");
+
+    // The prefix fits exactly once the two unused unanchored scan instructions are accounted for.
+    String atCapPrefix = "\\p{L}{1,127}\\s*\\p{N}{1,127}\\s*";
+    Pattern atCap = Pattern.compile(atCapPrefix + "=");
+    assertThat(atCap.reverseInnerSearch()).isNotNull();
+    assertThat(atCap.reverseInnerSearch().mode()).isEqualTo(Mode.DFA);
+    assertPrefixProgMatchesUnconstrained(atCap, atCapPrefix);
+    Prog atCapGraph =
+        Compiler.compileSimplifiedReversePrefix(
+            simplified(atCapPrefix), ReverseInnerSearch.MAX_PREFIX_PROGRAM_SIZE);
+    assertThat(atCapGraph.size()).isEqualTo(ReverseInnerSearch.MAX_PREFIX_PROGRAM_SIZE + 2);
+    assertThat(atCapGraph.hasTextAnchor()).isFalse();
+    String text = "a".repeat(1024) + "1=";
+    Matcher atCapMatcher = atCap.matcher(text);
+    assertThat(atCapMatcher.find()).isTrue();
+    assertThat(atCapMatcher.start()).isEqualTo(1024 - 127);
+    assertThat(atCapMatcher.end()).isEqualTo(text.length());
+    assertThat(atCap.matcher("a".repeat(1024) + "1a=").find()).isFalse();
+
+    String graphOverPrefix = "\\p{L}{1,127}\\s*\\p{N}{1,128}\\s*";
+    assertThat(
+            Compiler.compileSimplifiedReversePrefix(
+                simplified(graphOverPrefix), ReverseInnerSearch.MAX_PREFIX_PROGRAM_SIZE))
+        .isNull();
+    assertRejection(graphOverPrefix + "=", Rejection.PREFIX_SIZE);
+
+    // Raw compiled graph fits under the cap, but flattening expands past MAX_PREFIX_PROGRAM_SIZE:
+    // proves the post-flatten size check remains enforced.
+    Prog flattenOver =
+        Compiler.compileSimplifiedReversePrefix(
+            simplified("(?:(a?)*){70}"), ReverseInnerSearch.MAX_PREFIX_PROGRAM_SIZE);
+    assertThat(flattenOver).isNotNull();
+    assertThat(flattenOver.flattenedCopy().size())
+        .isGreaterThan(ReverseInnerSearch.MAX_PREFIX_PROGRAM_SIZE);
+    assertRejection("(?:(a?)*){70}y", Rejection.PREFIX_SIZE);
+
+    // Oversized nullable prefix stops at the compile cap as PREFIX_SIZE and still matches properly.
+    assertRejection("(?:(a?)*){100}y", Rejection.PREFIX_SIZE);
+    Pattern largeNullable = Pattern.compile("(?:(a?)*){100}y");
+    Matcher matcher = largeNullable.matcher("x".repeat(300) + "aaay");
+    assertThat(matcher.find()).isTrue();
+    assertThat(matcher.start()).isEqualTo(300);
+    assertThat(matcher.end()).isEqualTo(304);
+    assertThat(matcher.group(1)).isEqualTo("");
+  }
+
+  @Test
+  void acceptedDfaModePinPrefixesCompileIdenticallyWithoutReSimplifying() {
+    int[] checked = {0};
+    modePinRows()
+        .filter(args ->
+            args.get()[4] == null
+                && (Objects.equals(args.get()[3], "DFA")
+                    || Objects.equals(args.get()[3], "DFA(assert)")))
+        .map(args -> (String) args.get()[0])
+        .forEach(regex -> {
+          Pattern pattern = Pattern.compile(regex);
+          ReverseInnerSearch search = pattern.reverseInnerSearch();
+          assertThat(search).as(regex).isNotNull();
+          assertThat(search.mode()).as(regex).isEqualTo(Mode.DFA);
+          // Re-verify the flattened reverse program matches a freshly prepared prefix compile.
+          List<Regexp> elements = ReverseInnerSearch.flatten(simplified(regex));
+          int pivotIndex = findLiteralRunStart(elements, search.literal());
+          assertThat(pivotIndex).as("pivot index for %s", regex).isPositive();
+          List<Regexp> prefix = elements.subList(0, pivotIndex);
+          Regexp prefixAst =
+              prefix.size() == 1
+                  ? prefix.getFirst()
+                  : Regexp.concat(prefix, prefix.getFirst().flags);
+          Prog expected =
+              Compiler.compileForDfa(Compiler.prepare(prefixAst), true, false).flattenedCopy();
+          assertThat(search.reversePrefixProg().dump()).as(regex).isEqualTo(expected.dump());
+          checked[0]++;
+        });
+    assertThat(checked[0]).isGreaterThanOrEqualTo(7);
+
+    // Preserved nullable finite REPEAT with a capture group compiles identically without
+    // re-running Simplifier.simplify and finds exact bounds.
+    String repeatRegex = "([a-z]?){1,4}\\s*=";
+    assertThat(containsOp(simplified(repeatRegex), RegexpOp.REPEAT)).isTrue();
+    Pattern repeatPattern = Pattern.compile(repeatRegex);
+    ReverseInnerSearch repeatSearch = repeatPattern.reverseInnerSearch();
+    assertThat(repeatSearch).isNotNull();
+    assertThat(repeatSearch.mode()).isEqualTo(Mode.DFA);
+    assertPrefixProgMatchesUnconstrained(repeatPattern, "([a-z]?){1,4}\\s*");
+    Matcher repeatMatcher = repeatPattern.matcher("1234".repeat(100) + "ab =");
+    assertThat(repeatMatcher.find()).isTrue();
+    assertThat(repeatMatcher.start()).isEqualTo(400);
+    assertThat(repeatMatcher.end()).isEqualTo(404);
+    assertThat(repeatMatcher.group(1)).isEqualTo("");
+  }
+
+  private static int findLiteralRunStart(List<Regexp> elements, String literal) {
+    for (int i = 1; i < elements.size(); i++) {
+      StringBuilder run = new StringBuilder();
+      for (int j = i; j < elements.size(); j++) {
+        Regexp elem = elements.get(j);
+        if (elem.op == RegexpOp.LITERAL && (elem.flags & ParseFlags.FOLD_CASE) == 0) {
+          run.appendCodePoint(elem.rune);
+        } else if (elem.op == RegexpOp.LITERAL_STRING && (elem.flags & ParseFlags.FOLD_CASE) == 0) {
+          for (int rune : elem.runes) {
+            run.appendCodePoint(rune);
+          }
+        } else {
+          break;
+        }
+        if (run.length() >= literal.length()) {
+          break;
+        }
+      }
+      if (run.toString().equals(literal)) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  private static void assertPrefixProgMatchesUnconstrained(Pattern pattern, String prefixRegex) {
+    Prog expected =
+        Compiler.compileForDfa(
+                Compiler.prepare(Parser.parse(prefixRegex, ParseFlags.LIKE_PERL)), true, false)
+            .flattenedCopy();
+    assertThat(pattern.reverseInnerSearch().reversePrefixProg().dump()).isEqualTo(expected.dump());
   }
 
   @Test

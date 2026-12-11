@@ -20,14 +20,41 @@ sealed interface StringStartAccelerator {
    * no acceleration strategy applies.
    */
   static StringStartAccelerator create(MultiAnchorDescriptor descriptor, boolean hasWordBoundary) {
+    return create(descriptor, hasWordBoundary, false, MatchDescriptor.NONE);
+  }
+
+  static StringStartAccelerator create(
+      MultiAnchorDescriptor descriptor, boolean hasWordBoundary, boolean searchesEveryUtf16Unit) {
+    return create(descriptor, hasWordBoundary, searchesEveryUtf16Unit, MatchDescriptor.NONE);
+  }
+
+  static StringStartAccelerator create(
+      MultiAnchorDescriptor descriptor,
+      boolean hasWordBoundary,
+      boolean searchesEveryUtf16Unit,
+      MatchDescriptor matchDescriptor) {
     if (descriptor == null) {
       return null;
     }
-    return create(descriptor.startPlan(), hasWordBoundary);
+    MultiAnchorDescriptor.StartPlan plan = descriptor.startPlan();
+    if (matchDescriptor.literalUnicodeFold()
+        && plan instanceof MultiAnchorDescriptor.StartPlan.Literal lit
+        && lit.unicodeFold()
+        && lit.prefix().equals(matchDescriptor.literalMatch())) {
+      return UnicodeCaseInsensitiveLiteral.create(lit.prefix(), matchDescriptor.classHashChain());
+    }
+    return create(plan, hasWordBoundary, searchesEveryUtf16Unit);
   }
 
   static StringStartAccelerator create(
       MultiAnchorDescriptor.StartPlan plan, boolean hasWordBoundary) {
+    return create(plan, hasWordBoundary, false);
+  }
+
+  static StringStartAccelerator create(
+      MultiAnchorDescriptor.StartPlan plan,
+      boolean hasWordBoundary,
+      boolean searchesEveryUtf16Unit) {
     if (plan == null || plan instanceof MultiAnchorDescriptor.StartPlan.None) {
       return null;
     }
@@ -35,24 +62,31 @@ sealed interface StringStartAccelerator {
       case MultiAnchorDescriptor.StartPlan.None unusedNone -> null;
       case MultiAnchorDescriptor.StartPlan.Literal lit ->
           lit.foldCase()
-              ? (Ascii.isAscii(lit.prefix())
-                  ? CaseInsensitiveLiteral.create(lit.prefix())
-                  : UnicodeCaseInsensitiveLiteral.create(lit.prefix()))
+              ? (lit.unicodeFold() || !Ascii.isAscii(lit.prefix())
+                  ? UnicodeCaseInsensitiveLiteral.create(lit.prefix())
+                  : CaseInsensitiveLiteral.create(lit.prefix()))
               : Literal.create(lit.prefix());
       case MultiAnchorDescriptor.StartPlan.CharClass cc ->
-          hasWordBoundary || !cc.scanInfo().isSelective() ? null : CharClass.create(cc.scanInfo());
+          hasWordBoundary || !cc.scanInfo().isSelective()
+              ? null
+              : CharClass.create(cc.scanInfo(), searchesEveryUtf16Unit);
       case MultiAnchorDescriptor.StartPlan.FixedOffset fo ->
           FixedOffset.create(fo.fol(), fo.leadingClass(), fo.leadingLiteral());
       case MultiAnchorDescriptor.StartPlan.FixedOffsetClass fc ->
-          new FixedOffsetClass(CharClass.create(fc.scanInfo()), fc.offset(), fc.leadingClass());
+          new FixedOffsetClass(
+              CharClass.create(fc.scanInfo(), searchesEveryUtf16Unit),
+              fc.offset(),
+              fc.leadingClass());
       case MultiAnchorDescriptor.StartPlan.MultiLiteral ml ->
           hasWordBoundary || ml.fallbackClass() == null || !ml.fallbackClass().isSelective()
               ? null
-              : CharClass.create(ml.fallbackClass());
+              : CharClass.create(ml.fallbackClass(), searchesEveryUtf16Unit);
       case MultiAnchorDescriptor.StartPlan.LeadingExpansion le -> {
         InnerLiteralSet innerLiterals = LeadingExpansion.innerLiterals(le);
         StringStartAccelerator inner =
-            innerLiterals != null ? null : create(le.innerPlan(), hasWordBoundary);
+            innerLiterals != null
+                ? null
+                : create(le.innerPlan(), hasWordBoundary, searchesEveryUtf16Unit);
         yield inner != null || innerLiterals != null
             ? new LeadingExpansion(
                 le.leadingClass(),
@@ -65,8 +99,7 @@ sealed interface StringStartAccelerator {
                 innerLiterals)
             : null;
       }
-      case MultiAnchorDescriptor.StartPlan.LineAnchor la ->
-          hasWordBoundary ? null : new LineAnchor(la.acceleration());
+      case MultiAnchorDescriptor.StartPlan.LineAnchor la -> LineAnchor.create(la, hasWordBoundary);
     };
   }
 
@@ -94,6 +127,13 @@ sealed interface StringStartAccelerator {
   }
 
   /** Uses the same plans on a bounded, region-relative String view. */
+  @MaxBytecodeSize(
+      value = 305,
+      reason =
+          "HotSpot C2 inlines hot callees up to FreqInlineSize (325) bytes. Region find() and DFA"
+              + " candidate loops dispatch here; keep cold UTF-16 code-unit class branches in"
+              + " helpers so this stays below 325 bytes. A/B MatcherApiBenchmark.fixedRegion.*"
+              + " before raising this.")
   static int findNextCandidate(
       StringStartAccelerator accelerator,
       StringRegionInputScanner text,
@@ -115,7 +155,7 @@ sealed interface StringStartAccelerator {
         }
         yield Utf16.indexOfUnicodeIgnoreCase(text, ucil.prefix(), fromIndex);
       }
-      case CharClass cc -> text.indexOfCharClass(cc.scanInfo(), fromIndex);
+      case CharClass cc -> cc.findCandidate(text, fromIndex);
       case FixedOffset fo -> fo.findCandidate(text, fromIndex, unixLines);
       case FixedOffsetClass fc -> fc.findCandidate(text, fromIndex, unixLines);
       case LineAnchor la -> la.findCandidate(text, fromIndex, unixLines);
@@ -217,16 +257,32 @@ sealed interface StringStartAccelerator {
     }
   }
 
-  record UnicodeCaseInsensitiveLiteral(String prefix, ClassHashChain classHashChain)
+  record UnicodeCaseInsensitiveLiteral(
+      String prefix,
+      int anchorOffset,
+      char anchorLow,
+      char anchorHigh,
+      ClassHashChain classHashChain)
       implements StringStartAccelerator {
 
     static UnicodeCaseInsensitiveLiteral create(String prefix) {
+      return create(prefix, ClassHashChain.compileCaseInsensitive(prefix));
+    }
+
+    static UnicodeCaseInsensitiveLiteral create(String prefix, ClassHashChain classHashChain) {
       if (prefix == null || prefix.isEmpty()) {
-        return new UnicodeCaseInsensitiveLiteral(prefix, null);
+        return new UnicodeCaseInsensitiveLiteral(prefix, -1, '\0', '\0', null);
       }
-      ClassHashChain chain =
-          prefix.length() >= 4 ? ClassHashChain.compileCaseInsensitive(prefix) : null;
-      return new UnicodeCaseInsensitiveLiteral(prefix, chain);
+      int anchorOffset = RarityOracle.rarestAsciiOnlyFoldOffset(prefix, prefix.length());
+      char anchorLow = 0;
+      char anchorHigh = 0;
+      if (anchorOffset >= 0) {
+        char anchor = prefix.charAt(anchorOffset);
+        anchorLow = Ascii.toLowerCase(anchor);
+        anchorHigh = Ascii.toUpperCase(anchor);
+      }
+      return new UnicodeCaseInsensitiveLiteral(
+          prefix, anchorOffset, anchorLow, anchorHigh, classHashChain);
     }
 
     @Override
@@ -238,13 +294,8 @@ sealed interface StringStartAccelerator {
       if (prefix == null || prefix.isEmpty()) {
         return Math.min(Math.max(0, fromIndex), text.length());
       }
-      int pos = Math.max(0, fromIndex);
-      if (classHashChain != null) {
-        long limit = WorkLimit.forRemaining(text.length() - pos);
-        int result = classHashChain.search(text, pos, limit);
-        return result == -2 ? Utf16.indexOfUnicodeIgnoreCase(text, prefix, pos) : result;
-      }
-      return Utf16.indexOfUnicodeIgnoreCase(text, prefix, pos);
+      return Matcher.indexOfUnicodeIgnoreCase(
+          text, prefix, anchorOffset, anchorLow, anchorHigh, classHashChain, fromIndex);
     }
   }
 
@@ -648,14 +699,23 @@ sealed interface StringStartAccelerator {
    */
   // The lookup table is immutable pattern metadata; array identity and value semantics are unused.
   @SuppressWarnings("ArrayRecordComponent")
-  record CharClass(CharClassScanInfo scanInfo, boolean[] lowTable)
+  record CharClass(
+      CharClassScanInfo scanInfo, boolean[] lowTable, boolean utf16CodeUnitScan, int singleUtf16)
       implements StringStartAccelerator {
 
     /** Code units below this limit are looked up in {@code lowTable}; all are non-surrogates. */
     static final int LOW_TABLE_LIMIT = 0x800;
 
     static CharClass create(CharClassScanInfo scanInfo) {
-      return new CharClass(scanInfo, buildLowTable(scanInfo));
+      return create(scanInfo, false);
+    }
+
+    static CharClass create(CharClassScanInfo scanInfo, boolean searchesEveryUtf16Unit) {
+      int[] ranges = scanInfo.ranges();
+      boolean utf16CodeUnitScan =
+          searchesEveryUtf16Unit && RejectPrefilter.CharClass.overlapsLowSurrogate(ranges);
+      int singleUtf16 = utf16CodeUnitScan ? RejectPrefilter.CharClass.singleBmpChar(ranges) : -1;
+      return new CharClass(scanInfo, buildLowTable(scanInfo), utf16CodeUnitScan, singleUtf16);
     }
 
     @Override
@@ -664,16 +724,49 @@ sealed interface StringStartAccelerator {
     }
 
     int findCandidate(String text, int fromIndex, boolean unixLines) {
+      if (singleUtf16 >= 0) {
+        return StringInputScanner.indexOfCodeUnit(
+            text, (char) singleUtf16, fromIndex, text.length());
+      }
       // Three members cost three intrinsic passes over a gap, which has not been measured against
       // the table scan below, so only one- and two-member sets take the per-member search.
       if (scanInfo instanceof CharClassScanInfo.SmallSet smallSet && smallSet.chars().length <= 2) {
         return StringInputScanner.indexOfSmallSet(text, smallSet.chars(), fromIndex);
       }
-      return indexOfCharClass(text, lowTable, scanInfo.ranges(), scanInfo.isAscii(), fromIndex);
+      return indexOfCharClass(
+          text, lowTable, scanInfo.ranges(), scanInfo.isAscii(), utf16CodeUnitScan, fromIndex);
+    }
+
+    @MaxBytecodeSize(
+        value = 35,
+        reason =
+            "HotSpot C2's MaxInlineSize (35) bytes is the default inlining size limit for small"
+                + " methods (subject to call-site limits). findNextCandidate(...,"
+                + " StringRegionInputScanner, ...) delegates CharClass dispatch here; keep the cold"
+                + " UTF-16 code-unit branch in findUtf16CodeUnitCandidate so this stays within the"
+                + " 35-byte budget. A/B MatcherApiBenchmark.fixedRegion.* before raising this.")
+    int findCandidate(StringRegionInputScanner text, int fromIndex) {
+      if (utf16CodeUnitScan) {
+        return findUtf16CodeUnitCandidate(text, fromIndex);
+      }
+      return text.indexOfCharClass(scanInfo, fromIndex);
+    }
+
+    private int findUtf16CodeUnitCandidate(StringRegionInputScanner text, int fromIndex) {
+      if (singleUtf16 >= 0) {
+        return text.indexOfCodeUnit((char) singleUtf16, fromIndex, text.length());
+      }
+      return text.indexOfCodeUnitClass(
+          scanInfo.ranges(), scanInfo.bitmap0(), scanInfo.bitmap1(), fromIndex, text.length());
     }
 
     private static int indexOfCharClass(
-        String text, boolean[] lowTable, int[] ranges, boolean isAscii, int fromIndex) {
+        String text,
+        boolean[] lowTable,
+        int[] ranges,
+        boolean isAscii,
+        boolean utf16CodeUnitScan,
+        int fromIndex) {
       int length = text.length();
       int index = fromIndex;
       while (index < length) {
@@ -693,7 +786,7 @@ sealed interface StringStartAccelerator {
         if (!isAscii && Matcher.binarySearchRanges(ranges, cp)) {
           return index;
         }
-        index += Character.charCount(cp);
+        index += utf16CodeUnitScan ? 1 : Character.charCount(cp);
       }
       return -1;
     }
@@ -738,18 +831,334 @@ sealed interface StringStartAccelerator {
     }
   }
 
-  record LineAnchor(StartAcceleration startAcceleration) implements StringStartAccelerator {
+  /**
+   * Scans for multiline {@code ^} candidate starts, accelerating leading literals and selective
+   * character classes via fast forward searches verified with {@link #isBeginLine}, and stepping
+   * directly between line starts otherwise.
+   *
+   * <p>When a leading literal or class hits densely inside lines (not at line starts), after {@link
+   * AcceleratorPolicy#LINE_ANCHOR_FALSE_HIT_LIMIT} short-stride rejections the call switches to
+   * stepping between line starts with an O(1) first-unit check so worst-case work stays strictly
+   * linear even for overlapping or multi-line literals.
+   */
+  record LineAnchor(
+      StartAcceleration startAcceleration,
+      StringStartAccelerator inner,
+      int innerMinStride,
+      AcceleratorPolicy policy)
+      implements StringStartAccelerator {
+
+    static LineAnchor create(
+        MultiAnchorDescriptor.StartPlan.LineAnchor plan, boolean hasWordBoundary) {
+      StartAcceleration acceleration = plan.acceleration();
+      MultiAnchorDescriptor.StartPlan innerPlan = plan.innerPlan();
+      if (innerPlan instanceof MultiAnchorDescriptor.StartPlan.Literal lit) {
+        StringStartAccelerator inner = StringStartAccelerator.create(lit, hasWordBoundary);
+        if (inner != null) {
+          int minStride =
+              Math.max(AcceleratorPolicy.LINE_ANCHOR_MIN_FALSE_HIT_STRIDE, lit.prefix().length());
+          return new LineAnchor(
+              acceleration, inner, minStride, AcceleratorPolicy.LINE_ANCHOR_LITERAL);
+        }
+      }
+      if (hasWordBoundary) {
+        return null;
+      }
+      if (innerPlan instanceof MultiAnchorDescriptor.StartPlan.CharClass cc) {
+        StringStartAccelerator inner = StringStartAccelerator.create(cc, false);
+        if (inner != null) {
+          return new LineAnchor(
+              acceleration,
+              inner,
+              AcceleratorPolicy.LINE_ANCHOR_MIN_FALSE_HIT_STRIDE,
+              AcceleratorPolicy.LINE_ANCHOR_CHAR_CLASS);
+        }
+      }
+      return new LineAnchor(
+          acceleration,
+          null,
+          AcceleratorPolicy.LINE_ANCHOR_MIN_FALSE_HIT_STRIDE,
+          AcceleratorPolicy.LINE_ANCHOR);
+    }
 
     @Override
     public AcceleratorPolicy policy() {
-      return AcceleratorPolicy.LINE_ANCHOR;
+      return policy;
     }
 
-    int findCandidate(CharSequence text, int fromIndex, boolean unixLines) {
-      return nextAcceleratedStart(text, startAcceleration, fromIndex, unixLines);
+    int findCandidate(String text, int fromIndex, boolean unixLines) {
+      if (!startAcceleration.requireLineStart) {
+        return nextAcceleratedStartScalar(text, startAcceleration, fromIndex, unixLines);
+      }
+      if (inner != null) {
+        return findWithInner(text, fromIndex, unixLines);
+      }
+      return findByLineStarts(text, fromIndex, unixLines);
     }
 
-    private static int nextAcceleratedStart(
+    int findCandidate(StringRegionInputScanner text, int fromIndex, boolean unixLines) {
+      if (!startAcceleration.requireLineStart) {
+        return nextAcceleratedStartScalar(text, startAcceleration, fromIndex, unixLines);
+      }
+      if (inner != null) {
+        return findWithInner(text, fromIndex, unixLines);
+      }
+      return findByLineStarts(text, fromIndex, unixLines);
+    }
+
+    private int findWithInner(String text, int fromIndex, boolean unixLines) {
+      int pos = Math.max(0, fromIndex);
+      int length = text.length();
+      if (pos >= length) {
+        return -1;
+      }
+      int denseFalseHits = 0;
+      int lastHit = pos;
+      while (pos < length) {
+        int hit = findInnerCandidate(text, pos, unixLines);
+        if (hit < 0) {
+          return -1;
+        }
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record();
+        }
+        if (isBeginLine(text, hit, unixLines)) {
+          return hit;
+        }
+        if (hit - lastHit < innerMinStride) {
+          if (++denseFalseHits == AcceleratorPolicy.LINE_ANCHOR_FALSE_HIT_LIMIT) {
+            return findByLineStartsAfter(text, hit, unixLines);
+          }
+        } else {
+          denseFalseHits = 0;
+        }
+        lastHit = hit;
+        pos = hit + 1;
+      }
+      return -1;
+    }
+
+    private int findWithInner(StringRegionInputScanner text, int fromIndex, boolean unixLines) {
+      int pos = Math.max(0, fromIndex);
+      int length = text.length();
+      if (pos >= length) {
+        return -1;
+      }
+      int denseFalseHits = 0;
+      int lastHit = pos;
+      while (pos < length) {
+        int hit = findInnerCandidate(text, pos);
+        if (hit < 0) {
+          return -1;
+        }
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record();
+        }
+        if (isBeginLine(text, hit, unixLines)) {
+          return hit;
+        }
+        if (hit - lastHit < innerMinStride) {
+          if (++denseFalseHits == AcceleratorPolicy.LINE_ANCHOR_FALSE_HIT_LIMIT) {
+            return findByLineStartsAfter(text, hit, unixLines);
+          }
+        } else {
+          denseFalseHits = 0;
+        }
+        lastHit = hit;
+        pos = hit + 1;
+      }
+      return -1;
+    }
+
+    private int findInnerCandidate(String text, int fromIndex, boolean unixLines) {
+      return switch (inner) {
+        case Literal lit -> lit.findCandidate(text, fromIndex, unixLines);
+        case CaseInsensitiveLiteral cil -> cil.findCandidate(text, fromIndex, unixLines);
+        case CharClass cc -> cc.findCandidate(text, fromIndex, unixLines);
+        case UnicodeCaseInsensitiveLiteral ucil -> ucil.findCandidate(text, fromIndex, unixLines);
+        default -> fromIndex;
+      };
+    }
+
+    private int findInnerCandidate(StringRegionInputScanner text, int fromIndex) {
+      return switch (inner) {
+        case Literal lit ->
+            lit.singleAsciiChar() != StringLiteralSearch.NOT_SINGLE_ASCII
+                ? text.indexOfAscii(lit.singleAsciiChar(), fromIndex, text.length())
+                : text.indexOf(lit.prefix(), fromIndex, text.length());
+        case CaseInsensitiveLiteral cil ->
+            text.indexOfIgnoreCase(
+                cil.prefix(), cil.anchorOffset(), cil.anchorLow(), cil.anchorHigh(), fromIndex);
+        case CharClass cc -> text.indexOfCharClass(cc.scanInfo(), fromIndex);
+        default -> StringStartAccelerator.findNextCandidate(inner, text, fromIndex, false);
+      };
+    }
+
+    private int findByLineStartsAfter(String text, int pos, boolean unixLines) {
+      int length = text.length();
+      int lineStart = nextLineStartAfter(text, pos, length, unixLines);
+      while (lineStart >= 0) {
+        if (matchesInnerFirstUnit(text, lineStart)) {
+          return lineStart;
+        }
+        lineStart = nextLineStartAfter(text, lineStart, length, unixLines);
+      }
+      return -1;
+    }
+
+    private int findByLineStartsAfter(StringRegionInputScanner text, int pos, boolean unixLines) {
+      int lineStart = nextLineStartAfter(text, pos, unixLines);
+      while (lineStart >= 0) {
+        if (matchesInnerFirstUnit(text, lineStart)) {
+          return lineStart;
+        }
+        lineStart = nextLineStartAfter(text, lineStart, unixLines);
+      }
+      return -1;
+    }
+
+    private boolean matchesInnerFirstUnit(CharSequence text, int pos) {
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record();
+      }
+      return switch (inner) {
+        case Literal lit -> lit.prefix().isEmpty() || text.charAt(pos) == lit.prefix().charAt(0);
+        case CaseInsensitiveLiteral cil ->
+            cil.prefix().isEmpty()
+                || Ascii.equalsIgnoreCase(text.charAt(pos), cil.prefix().charAt(0));
+        case CharClass cc -> cc.scanInfo().contains(Character.codePointAt(text, pos));
+        default -> true;
+      };
+    }
+
+    private int findByLineStarts(String text, int fromIndex, boolean unixLines) {
+      int pos = Math.max(0, fromIndex);
+      int length = text.length();
+      if (pos >= length) {
+        return -1;
+      }
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record();
+      }
+      if (!isBeginLine(text, pos, unixLines)) {
+        pos = nextLineStartAfter(text, pos, length, unixLines);
+        if (pos < 0) {
+          return -1;
+        }
+      }
+      AsciiBitmap asciiStart = startAcceleration.asciiStart;
+      if (asciiStart == null) {
+        return pos;
+      }
+      while (pos >= 0) {
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record();
+        }
+        if (asciiStart.contains(text.charAt(pos))) {
+          return pos;
+        }
+        pos = nextLineStartAfter(text, pos, length, unixLines);
+      }
+      return -1;
+    }
+
+    private int findByLineStarts(StringRegionInputScanner text, int fromIndex, boolean unixLines) {
+      int pos = Math.max(0, fromIndex);
+      int length = text.length();
+      if (pos >= length) {
+        return -1;
+      }
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record();
+      }
+      if (!isBeginLine(text, pos, unixLines)) {
+        pos = nextLineStartAfter(text, pos, unixLines);
+        if (pos < 0) {
+          return -1;
+        }
+      }
+      AsciiBitmap asciiStart = startAcceleration.asciiStart;
+      if (asciiStart == null) {
+        return pos;
+      }
+      while (pos >= 0) {
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record();
+        }
+        if (asciiStart.contains(text.charAt(pos))) {
+          return pos;
+        }
+        pos = nextLineStartAfter(text, pos, unixLines);
+      }
+      return -1;
+    }
+
+    private static int nextLineStartAfter(
+        StringRegionInputScanner region, int from, boolean unixLines) {
+      int base = region.offset();
+      int next = nextLineStartAfter(region.text(), base + from, base + region.length(), unixLines);
+      return next < 0 ? -1 : next - base;
+    }
+
+    /**
+     * Returns the smallest line-start index strictly greater than {@code from} within {@code [from,
+     * end)}, or {@code -1} if none exists. Assumes {@code from} is not itself a line start (or the
+     * caller wants the next line after the terminator at or after {@code from}). All five Java line
+     * terminators are BMP non-surrogates, so scanning UTF-16 code units is exact without surrogate
+     * decoding.
+     */
+    private static int nextLineStartAfter(String text, int from, int end, boolean unixLines) {
+      if (from >= end) {
+        return -1;
+      }
+      if (unixLines) {
+        if (text.charAt(from) == '\n') {
+          if (WorkCounterConfig.ENABLED) {
+            WorkCounter.record();
+          }
+          return from + 1 < end ? from + 1 : -1;
+        }
+        int nl =
+            end == text.length()
+                ? StringLiteralSearch.indexOfChar(text, '\n', from + 1)
+                : indexOfCharBounded(text, '\n', from + 1, end);
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record();
+        }
+        return nl >= 0 && nl + 1 < end ? nl + 1 : -1;
+      }
+      for (int i = from; i < end; i++) {
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record();
+        }
+        char c = text.charAt(i);
+        if (c > '\r' && c < '\u0085') {
+          continue;
+        }
+        if (c == '\n' || c == '\u0085' || c == '\u2028' || c == '\u2029') {
+          return i + 1 < end ? i + 1 : -1;
+        }
+        if (c == '\r') {
+          int next = (i + 1 < end && text.charAt(i + 1) == '\n') ? i + 2 : i + 1;
+          return next < end ? next : -1;
+        }
+      }
+      return -1;
+    }
+
+    private static int indexOfCharBounded(String text, int ch, int from, int end) {
+      int pos = Math.max(0, from);
+      if (pos >= end) {
+        return -1;
+      }
+      int idx = text.indexOf(ch, pos, end);
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record(idx >= 0 ? idx - pos + 1 : end - pos);
+      }
+      return idx;
+    }
+
+    private static int nextAcceleratedStartScalar(
         CharSequence text, StartAcceleration acceleration, int fromIndex, boolean unixLines) {
       int start = Math.max(0, fromIndex);
       for (int i = start; i < text.length(); i++) {
@@ -783,9 +1192,27 @@ sealed interface StringStartAccelerator {
       return asciiStart.contains(ch);
     }
 
+    private static boolean isBeginLine(String text, int pos, boolean unixLines) {
+      if (pos <= 0) {
+        return pos == 0 && !text.isEmpty();
+      }
+      if (pos >= text.length()) {
+        return false;
+      }
+      char prev = text.charAt(pos - 1);
+      if (unixLines) {
+        return prev == '\n';
+      }
+      return prev == '\n'
+          || prev == '\u0085'
+          || prev == '\u2028'
+          || prev == '\u2029'
+          || (prev == '\r' && text.charAt(pos) != '\n');
+    }
+
     private static boolean isBeginLine(CharSequence text, int pos, boolean unixLines) {
-      if (pos == 0) {
-        return !text.isEmpty();
+      if (pos <= 0) {
+        return pos == 0 && !text.isEmpty();
       }
       if (pos >= text.length()) {
         return false;

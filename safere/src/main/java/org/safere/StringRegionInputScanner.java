@@ -295,6 +295,24 @@ final class StringRegionInputScanner implements InputScanner, CharSequence {
             || !Character.isHighSurrogate(text.charAt(base + pos - 1)));
   }
 
+  int indexOfCodeUnit(char ch, int fromIndex, int limit) {
+    return indexOfAscii(ch, fromIndex, limit);
+  }
+
+  int indexOfCodeUnitClass(int[] ranges, long bitmap0, long bitmap1, int start, int limit) {
+    int bound = Math.min(limit, length);
+    for (int pos = Math.max(0, start); pos < bound; pos++) {
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record();
+      }
+      int cp = codePointAt(pos);
+      if (InputScanner.classContains(ranges, bitmap0, bitmap1, cp)) {
+        return pos;
+      }
+    }
+    return -1;
+  }
+
   @Override
   public int indexOfCodePointClass(int[] ranges, long bitmap0, long bitmap1, int start, int limit) {
     int bound = Math.min(limit, length);

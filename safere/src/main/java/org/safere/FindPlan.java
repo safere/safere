@@ -12,8 +12,8 @@ package org.safere;
  * from each rebuilding the conditions, which is how they drifted apart before.
  *
  * @param stringReject whole-input reject prefilter for String searches, or {@code null}
- * @param utf8Reject UTF-8 counterpart of {@code stringReject}, which may omit disjoint literals
- *     that UTF-8 start acceleration already covers, or {@code null}
+ * @param utf8Reject UTF-8 counterpart of {@code stringReject}, which may omit disjoint literals or
+ *     required literals that UTF-8 start acceleration already covers, or {@code null}
  * @param startPrecedesReject whether short inputs run the literal start search before the reject
  *     prefilter, then reject only the tail after the first candidate (see {@link #rejectMode})
  * @param startSubsumesReject whether a failed start search already proves rejection, so the reject

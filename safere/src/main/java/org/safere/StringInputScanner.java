@@ -278,6 +278,44 @@ final class StringInputScanner implements InputScanner {
     return false;
   }
 
+  int indexOfCodeUnit(char ch, int fromIndex, int limit) {
+    return indexOfCodeUnit(text, ch, fromIndex, limit);
+  }
+
+  static int indexOfCodeUnit(String text, char ch, int fromIndex, int limit) {
+    int start = Math.max(0, fromIndex);
+    int end = Math.min(limit, text.length());
+    if (start >= end) {
+      return -1;
+    }
+    int found = text.indexOf(ch, start, end);
+    if (WorkCounterConfig.ENABLED) {
+      WorkCounter.record(found < 0 ? end - start : found - start + 1);
+    }
+    return found;
+  }
+
+  int indexOfCodeUnitClass(int[] ranges, long bitmap0, long bitmap1, int start, int limit) {
+    return indexOfCodeUnitClass(text, ranges, bitmap0, bitmap1, start, limit);
+  }
+
+  static int indexOfCodeUnitClass(
+      String text, int[] ranges, long bitmap0, long bitmap1, int start, int limit) {
+    int position = Math.max(0, start);
+    int bound = Math.min(limit, text.length());
+    while (position < bound) {
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record();
+      }
+      int codePoint = text.codePointAt(position);
+      if (InputScanner.classContains(ranges, bitmap0, bitmap1, codePoint)) {
+        return position;
+      }
+      position++;
+    }
+    return -1;
+  }
+
   @Override
   public int indexOfCodePointClass(int[] ranges, long bitmap0, long bitmap1, int start, int limit) {
     return indexOfCodePointClass(text, ranges, bitmap0, bitmap1, start, limit);

@@ -128,8 +128,6 @@ final class ReverseInnerSearch {
     PREFIX_OPS,
     /** {@code LeadingExpansion} or {@code FixedOffset}: not yet a candidate. */
     INNER_LITERAL_PLAN,
-    /** The reversed prefix program could not be compiled. */
-    PREFIX_PROGRAM,
     /** The reversed prefix program exceeds {@link #MAX_PREFIX_PROGRAM_SIZE}. */
     PREFIX_SIZE
   }
@@ -282,10 +280,7 @@ final class ReverseInnerSearch {
               RI_MIN_INPUT));
     }
     Prog reversePrefix = compileReversePrefix(pivot.prefix);
-    if (reversePrefix == null) {
-      return pivot.analysis(Rejection.PREFIX_PROGRAM, startPlanKind, null);
-    }
-    if (reversePrefix.size() > MAX_PREFIX_PROGRAM_SIZE) {
+    if (reversePrefix == null || reversePrefix.size() > MAX_PREFIX_PROGRAM_SIZE) {
       return pivot.analysis(Rejection.PREFIX_SIZE, startPlanKind, null);
     }
     return pivot.analysis(
@@ -1017,14 +1012,19 @@ final class ReverseInnerSearch {
     return true;
   }
 
-  /** Compiles the flattened reversed program for the prefix, or returns null. */
+  /**
+   * Compiles the flattened reversed program for the prefix, or returns null when compilation
+   * exceeds {@link #MAX_PREFIX_PROGRAM_SIZE}.
+   */
   private static Prog compileReversePrefix(List<Regexp> prefix) {
     Regexp prefixAst =
         prefix.size() == 1 ? prefix.getFirst() : Regexp.concat(prefix, prefix.getFirst().flags);
-    Compiler.Prepared prepared = Compiler.prepare(prefixAst);
-    // The pattern-level DFA gate requires a program without loop registers, so the prefix's
-    // program has none either.
-    Prog graph = Compiler.compile(prepared, true);
+    // pivot.prefix is sliced from prepared.simplifiedSource() and already checked for unsupported
+    // assertions and ops, so skip re-running Simplifier.simplify. Reverse prefix matching is
+    // existence-only (longest match), so compile without loop registers. Apply the prefix budget
+    // before flattening. The caller also checks the flattened size because flattening can expand
+    // the instruction count.
+    Prog graph = Compiler.compileSimplifiedReversePrefix(prefixAst, MAX_PREFIX_PROGRAM_SIZE);
     return graph == null ? null : graph.flattenedCopy();
   }
 

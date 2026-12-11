@@ -132,6 +132,10 @@ final class Parser {
   // Parse state
   private int flags;
   private final RegexLexer lexer;
+
+  /** Parsed AST together with source-pattern metadata needed by the matcher. */
+  record ParseResult(Regexp regexp, boolean hasSupplementary) {}
+
   private int tokenStart;
   private StackEntry stacktop;
   // Ordinary literals share one pending run within a flag scope. Flush before every nonliteral
@@ -139,6 +143,14 @@ final class Parser {
   private int firstLiteral;
   private int literalCount;
   private int[] literalRunes;
+  // Tracks every consecutive LITERAL run (including FOLD_CASE/NEVER_NL) to mirror JDK's
+  // atom-level hasSupplementary classification from the source pattern.
+  private int literalRunLength;
+  private int firstRunLiteral;
+  private int lastRunLiteral;
+  private int literalRunFlags;
+  private final boolean trackGraphemeSearchPolicy;
+  private boolean hasSupplementary;
   private int ncap;
   private final Set<String> namedCaptures = new HashSet<>();
 
@@ -147,6 +159,8 @@ final class Parser {
     this.flags = flags;
     this.stacktop = null;
     this.ncap = 0;
+    this.trackGraphemeSearchPolicy = (flags & ParseFlags.LITERAL) == 0 && pattern.contains("\\X");
+    this.hasSupplementary = trackGraphemeSearchPolicy && containsSurrogateOrSupplementary(pattern);
   }
 
   /**
@@ -158,6 +172,18 @@ final class Parser {
    * @throws PatternSyntaxException if the pattern is invalid
    */
   public static Regexp parse(String pattern, int flags) {
+    return parsePattern(pattern, flags).regexp();
+  }
+
+  /**
+   * Parses a regular expression pattern and retains source-pattern search-policy metadata.
+   *
+   * @param pattern the regular expression pattern
+   * @param flags parse flags from {@link ParseFlags}
+   * @return the parsed AST and source-pattern metadata
+   * @throws PatternSyntaxException if the pattern is invalid
+   */
+  static ParseResult parsePattern(String pattern, int flags) {
     Parser p = new Parser(pattern, flags);
     Regexp result;
     try {
@@ -173,7 +199,7 @@ final class Parser {
       throw syntaxFailure;
     }
     p.reportIntentionalDivergences(false);
-    return result;
+    return new ParseResult(result, p.hasSupplementary);
   }
 
   private void reportIntentionalDivergences(boolean classSyntaxFailure) {
@@ -196,6 +222,9 @@ final class Parser {
       lexer.setFlags(flags);
       RegexLexer.Token token = lexer.next();
       tokenStart = token.start;
+      if (literalRunLength != 0 && token.kind != RegexLexer.Kind.LITERAL) {
+        finishLiteralRunPolicy(token.kind == RegexLexer.Kind.REPEAT);
+      }
       if (literalCount != 0 && token.kind != RegexLexer.Kind.LITERAL) {
         flushLiterals(token.kind == RegexLexer.Kind.REPEAT);
       }
@@ -205,7 +234,12 @@ final class Parser {
       boolean barePlus = false;
       boolean nonRepeatable = false;
       switch (token.kind) {
-        case LITERAL -> pushLiteral(token.rune);
+        case LITERAL -> {
+          if (trackGraphemeSearchPolicy && !hasSupplementary) {
+            noteLiteralInRun(token.rune);
+          }
+          pushLiteral(token.rune);
+        }
         case OPEN -> {
           if (token.text != null || (flags & ParseFlags.NEVER_CAPTURE) == 0) {
             doLeftParen(token.text);
@@ -949,7 +983,10 @@ final class Parser {
   private ClassExpressionFrame newClassFrame(int start) {
     RegexLexer.Token first = lexer.peekClass();
     boolean negated = first.kind == RegexLexer.Kind.CARET && !first.leadingTrivia;
-    if (negated) lexer.takeClass();
+    if (negated) {
+      lexer.takeClass();
+      hasSupplementary |= trackGraphemeSearchPolicy;
+    }
     return new ClassExpressionFrame(start, negated);
   }
 
@@ -960,6 +997,7 @@ final class Parser {
       if (endpoint.kind == RegexLexer.Kind.CLASS_CLOSE
           || endpoint.kind == RegexLexer.Kind.CLASS_OPEN
           || endpoint.kind == RegexLexer.Kind.END) {
+        noteClassSinglePolicy(lo);
         addRangeFlags(ccb, lo, lo, flags | ParseFlags.CLASS_NL);
         addRangeFlags(ccb, '-', '-', flags | ParseFlags.CLASS_NL);
         return;
@@ -982,22 +1020,135 @@ final class Parser {
       int end = endpoint.start;
       lexer.takeClass();
       if (hi < lo) throw lexer.error("invalid character class range", end);
+      noteClassRangePolicy(lo, hi);
       addRangeFlags(ccb, lo, hi, flags | ParseFlags.CLASS_NL);
     } else {
+      noteClassSinglePolicy(lo);
       addRangeFlags(ccb, lo, lo, flags | ParseFlags.CLASS_NL);
     }
   }
 
   private void expandClassToken(RegexLexer.Token token, CharClassBuilder ccb) {
+    boolean unicodeCharClass = (flags & ParseFlags.UNICODE_CHAR_CLASS) != 0;
     CharClassExpander.Group group =
         token.kind == RegexLexer.Kind.PROPERTY
-            ? CharClassExpander.lookupUnicodeGroup(
-                token.text, (flags & ParseFlags.UNICODE_CHAR_CLASS) != 0)
-            : CharClassExpander.lookupPerlGroup(
-                "\\" + (char) token.rune, (flags & ParseFlags.UNICODE_CHAR_CLASS) != 0);
+            ? CharClassExpander.lookupUnicodeGroup(token.text, unicodeCharClass)
+            : CharClassExpander.lookupPerlGroup("\\" + (char) token.rune, unicodeCharClass);
     if (group == null) throw lexer.error("invalid Unicode group: " + token.text, token.start);
+    noteClassTokenPolicy(token, unicodeCharClass);
     if (token.negated) CharClassExpander.addNegatedGroup(ccb, group, flags);
     else CharClassExpander.addPositiveGroup(ccb, group, flags);
+  }
+
+  private void noteLiteralInRun(int rune) {
+    if (literalRunLength == 0) {
+      firstRunLiteral = rune;
+      literalRunFlags = flags;
+    }
+    lastRunLiteral = rune;
+    literalRunLength++;
+  }
+
+  private void finishLiteralRunPolicy(boolean separateLast) {
+    if (!hasSupplementary) {
+      int prefixLength = literalRunLength - (separateLast ? 1 : 0);
+      if (prefixLength == 1) {
+        noteStandaloneLiteralPolicy(firstRunLiteral, literalRunFlags);
+      }
+      if (separateLast) {
+        noteStandaloneLiteralPolicy(lastRunLiteral, literalRunFlags);
+      }
+    }
+    literalRunLength = 0;
+  }
+
+  private void noteStandaloneLiteralPolicy(int rune, int literalFlags) {
+    if (isSurrogateOrSupplementary(rune)) {
+      hasSupplementary = true;
+    } else if ((literalFlags & ParseFlags.FOLD_CASE) != 0
+        && (literalFlags & ParseFlags.UNICODE_CASE) != 0
+        && hasJdkUnicodeCaseFold(rune)) {
+      hasSupplementary = true;
+    }
+  }
+
+  private void noteClassSinglePolicy(int rune) {
+    if (!trackGraphemeSearchPolicy || hasSupplementary) {
+      return;
+    }
+    if (isSurrogateOrSupplementary(rune)) {
+      hasSupplementary = true;
+    } else if ((flags & ParseFlags.FOLD_CASE) != 0
+        && (flags & ParseFlags.UNICODE_CASE) != 0
+        && usesJdkUnicodeClassSingleton(rune)
+        && hasJdkUnicodeCaseFold(rune)) {
+      hasSupplementary = true;
+    }
+  }
+
+  private static boolean usesJdkUnicodeClassSingleton(int rune) {
+    // Java normally packs Latin-1 class members into a BMP bitmap. These members use the
+    // general Unicode predicate because their case equivalents reach outside the bitmap.
+    return rune >= 256
+        || switch (rune) {
+          case 'I', 'i', 'K', 'k', 'S', 's', '\u00B5', '\u00C5', '\u00DF', '\u00E5', '\u00FF' ->
+              true;
+          default -> false;
+        };
+  }
+
+  private void noteClassRangePolicy(int lo, int hi) {
+    if (trackGraphemeSearchPolicy
+        && ((flags & ParseFlags.FOLD_CASE) != 0 || rangeOverlapsSurrogateOrSupplementary(lo, hi))) {
+      hasSupplementary = true;
+    }
+  }
+
+  private void noteClassTokenPolicy(RegexLexer.Token token, boolean unicodeCharClass) {
+    if (!trackGraphemeSearchPolicy || hasSupplementary) {
+      return;
+    }
+    if (token.negated) {
+      hasSupplementary = true;
+      return;
+    }
+    if (token.kind == RegexLexer.Kind.PREDEFINED) {
+      if (unicodeCharClass && (token.rune == 'd' || token.rune == 'w' || token.rune == 's')) {
+        hasSupplementary = true;
+      }
+      return;
+    }
+    boolean asciiPosix =
+        token.text.equals("ASCII")
+            || (!unicodeCharClass && UnicodeTables.POSIX_PROPERTY_GROUPS.containsKey(token.text));
+    if (!asciiPosix) {
+      hasSupplementary = true;
+    }
+  }
+
+  private static boolean containsSurrogateOrSupplementary(String pattern) {
+    for (int i = 0; i < pattern.length(); i++) {
+      if (Character.isSurrogate(pattern.charAt(i))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean isSurrogateOrSupplementary(int cp) {
+    return cp >= Character.MIN_SUPPLEMENTARY_CODE_POINT
+        || (cp >= Character.MIN_SURROGATE && cp <= Character.MAX_SURROGATE);
+  }
+
+  private static boolean rangeOverlapsSurrogateOrSupplementary(int lo, int hi) {
+    return hi >= Character.MIN_SURROGATE
+        && (lo <= Character.MAX_SURROGATE || hi >= Character.MIN_SUPPLEMENTARY_CODE_POINT);
+  }
+
+  private static boolean hasJdkUnicodeCaseFold(int cp) {
+    int upper = Character.toUpperCase(cp);
+    int lower = Character.toLowerCase(upper);
+    return upper != lower || cp == 0xDF;
   }
 
   private static void addRangeFlags(CharClassBuilder ccb, int lo, int hi, int parseFlags) {

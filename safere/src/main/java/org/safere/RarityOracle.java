@@ -234,6 +234,27 @@ final class RarityOracle {
     return bestOffset;
   }
 
+  /**
+   * Returns the offset of the rarest ASCII character in {@code prefix} (up to {@code prefixLen})
+   * whose Unicode simple-fold cycle is ASCII-only (so {@code String.indexOf} on its lower/upper
+   * pair cannot miss any Unicode fold partner), or {@code -1} if no such character exists.
+   */
+  static int rarestAsciiOnlyFoldOffset(CharSequence prefix, int prefixLen) {
+    int bestOffset = -1;
+    int maxRank = -1;
+    for (int i = 0; i < prefixLen; i++) {
+      char c = prefix.charAt(i);
+      if (MultiAnchorCompiler.isAsciiOnlyFoldCycle(c)) {
+        int rank = byteRarity(c, true);
+        if (rank > maxRank) {
+          maxRank = rank;
+          bestOffset = i;
+        }
+      }
+    }
+    return bestOffset;
+  }
+
   record AsciiPair(int offset1, byte low1, byte high1, int offset2, byte low2, byte high2) {}
 
   /**

@@ -41,6 +41,28 @@ class SearchScalingRegressionTest {
   }
 
   @Test
+  void utf16RequiredClassesReuseAbsentScansAcrossOverlappingRegions() {
+    for (String regex : new String[] {"\\X?\\uDC00z", "\\X?(\\uDC00z|b)"}) {
+      Pattern pattern = Pattern.compile(regex);
+      long[] work = new long[2];
+      for (int index = 0; index < work.length; index++) {
+        int pairs = index == 0 ? 200 : 1000;
+        String input = "a" + "😀".repeat(pairs) + "!";
+        Matcher matcher = pattern.matcher(input);
+        work[index] =
+            WorkCounter.countForTesting(() -> {
+              for (int start = 2 * pairs - 1; start >= 1; start -= 2) {
+                matcher.region(start, input.length() - 1);
+                assertThat(matcher.find()).isFalse();
+              }
+            });
+      }
+      assertThat(work[0]).isPositive();
+      assertThat(work[1]).as("overlapping UTF-16 class scans: %s", regex).isLessThan(work[0] * 6);
+    }
+  }
+
+  @Test
   void shrinkingOpaqueRegionsReuseTheAbsentScalarInterior() {
     Pattern pattern = Pattern.compile("\\X?\\uDE00");
     long[] work = new long[2];
@@ -62,25 +84,44 @@ class SearchScalingRegressionTest {
 
   @Test
   void backwardMovingOpaqueRegionsReuseTheAbsentScalarInterior() {
-    for (String regex : new String[] {"\\X?\\p{Cs}", "\\X?[\\uD83D\\uDE00]"}) {
+    for (String regex : new String[] {"\\X?\\p{Cs}", "\\X?[\\uDE00\\uD83D]"}) {
       Pattern pattern = Pattern.compile(regex);
       long[] work = new long[2];
       for (int index = 0; index < work.length; index++) {
         int pairs = index == 0 ? 200 : 1000;
-        String input = "a" + "😀".repeat(pairs) + "\uD83Dxy";
+        String input = "a" + "😀".repeat(pairs) + "xy";
         Matcher matcher = pattern.matcher(input);
         work[index] =
             WorkCounter.countForTesting(() -> {
               for (int start = 2 * pairs - 1; start >= 1; start -= 2) {
                 matcher.region(start, input.length());
-                assertThat(matcher.find()).isTrue();
+                assertThat(matcher.find()).isFalse();
               }
             });
       }
       assertThat(work[0]).isPositive();
       assertThat(work[1])
-          .as("backward region starts must not repeat tail scans: %s", regex)
+          .as("backward region starts must not repeat absent interior scans: %s", regex)
           .isLessThan(work[0] * 6);
+
+      RejectPrefilter.CharClass cc = (RejectPrefilter.CharClass) pattern.findRejectPrefilter();
+      long[] hitWork = new long[2];
+      for (int index = 0; index < hitWork.length; index++) {
+        int pairs = index == 0 ? 200 : 1000;
+        String input = "a" + "😀".repeat(pairs) + "\uD83Dxy";
+        RegionClassSearch searches = new RegionClassSearch();
+        InputScanner scanner = new StringInputScanner(input);
+        hitWork[index] =
+            WorkCounter.countForTesting(() -> {
+              for (int start = 2 * pairs - 1; start >= 1; start -= 2) {
+                assertThat(searches.contains(cc, scanner, start, input.length())).isTrue();
+              }
+            });
+      }
+      assertThat(hitWork[0]).isPositive();
+      assertThat(hitWork[1])
+          .as("backward region starts must not repeat tail scans before a hit: %s", regex)
+          .isLessThan(hitWork[0] * 6);
     }
   }
 
@@ -90,17 +131,33 @@ class SearchScalingRegressionTest {
     long[] work = new long[2];
     for (int index = 0; index < work.length; index++) {
       int pairs = index == 0 ? 128 : 8192;
-      String input = "a" + "😀".repeat(pairs + 1) + "!";
-      Matcher matcher = pattern.matcher(input).region(1, 2 * pairs + 2);
+      String input = "a😀\uDE00" + "😀".repeat(pairs + 1) + "!";
+      Matcher matcher = pattern.matcher(input).region(1, 2 * pairs + 5);
       work[index] =
           WorkCounter.countForTesting(() -> {
             assertThat(matcher.find()).isTrue();
-            assertThat(matcher.start()).isEqualTo(2);
-            assertThat(matcher.end()).isEqualTo(3);
+            assertThat(matcher.start()).isEqualTo(1);
+            assertThat(matcher.end()).isEqualTo(4);
           });
     }
     assertThat(work[0]).isPositive();
     assertThat(work[1]).as("first result must not scan the tail").isEqualTo(work[0]);
+
+    RejectPrefilter.CharClass cc = (RejectPrefilter.CharClass) pattern.findRejectPrefilter();
+    long[] probeWork = new long[2];
+    for (int index = 0; index < probeWork.length; index++) {
+      int pairs = index == 0 ? 128 : 8192;
+      String input = "a" + "😀".repeat(pairs + 1) + "!";
+      RegionClassSearch searches = new RegionClassSearch();
+      InputScanner scanner = new StringInputScanner(input);
+      probeWork[index] =
+          WorkCounter.countForTesting(
+              () -> assertThat(searches.contains(cc, scanner, 1, 2 * pairs + 2)).isTrue());
+    }
+    assertThat(probeWork[0]).isPositive();
+    assertThat(probeWork[1])
+        .as("terminal witness probe must be constant-time")
+        .isEqualTo(probeWork[0]);
   }
 
   @Test
@@ -482,6 +539,50 @@ class SearchScalingRegressionTest {
     }
   }
 
+  @Test
+  void spacedUnicodeFoldedMatchesDoNotRescanTheTailForTheOtherCase() {
+    String gap = "_".repeat(64);
+    for (String literal : new String[] {"sh", "SH", "sherlock", "SHERLOCK", "hello", "HELLO"}) {
+      Pattern pattern = Pattern.compile("(?iu)" + literal);
+      String unit = gap + literal;
+      assertThat(pattern.matcher(unit.repeat(200)).results().count()).isEqualTo(200);
+      assertThat(pattern.matcher(unit.repeat(200)).replaceAll("R"))
+          .isEqualTo((gap + "R").repeat(200));
+      assertFindAllWorkIsLinear(
+          size -> pattern.matcher(unit.repeat(size))::find, literal + " with a one-case anchor");
+      long smallerWork =
+          WorkCounter.countForTesting(() -> pattern.matcher(unit.repeat(200)).replaceAll("R"));
+      long largerWork =
+          WorkCounter.countForTesting(() -> pattern.matcher(unit.repeat(1_000)).replaceAll("R"));
+      assertThat(smallerWork).isPositive();
+      assertThat(largerWork)
+          .as("replaceAll must not rescan the tail for the other anchor case: %s", literal)
+          .isLessThan(smallerWork * 6);
+    }
+  }
+
+  @Test
+  void utf8FixedOffsetDecoyAvoidsPerCandidateClassWakeups() {
+    Pattern pattern = Pattern.compile("[sS\u017f][kK\u212a]ab");
+    // 64 KB of repeated "sKxy " with "ab" at the end: the class filter [sSſ] wakes up on every
+    // 5-byte unit and falls back into the DFA, whereas the exact fixed-offset filter "ab" scans
+    // once and checks only the single position before "ab" with zero forward DFA steps.
+    byte[] decoyBytes = ("sKxy ".repeat(13_106) + "ab").getBytes(UTF_8);
+    Utf8Input decoy = Utf8Input.trusted(decoyBytes);
+    long dfaSteps =
+        WorkCounter.countForwardDfaStepsForTesting(
+            () -> assertThat(pattern.matcher(decoy).find()).isFalse());
+    long totalWork =
+        WorkCounter.countWithForwardDfaStepsForTesting(
+            () -> assertThat(pattern.matcher(decoy).find()).isFalse());
+    assertThat(dfaSteps)
+        .as("UTF-8 fixed-offset filter should reject the decoy without entering the forward DFA")
+        .isZero();
+    assertThat(totalWork)
+        .as("UTF-8 fixed-offset filter should scan once for 'ab' without a duplicate reject pass")
+        .isBetween((long) decoyBytes.length, decoyBytes.length + 64L);
+  }
+
   private static void assertFindAllWorkIsLinear(
       IntFunction<FindIterator> matcher, String inputKind) {
     long smallerWork = WorkCounter.countForTesting(() -> consumeMatches(matcher.apply(200)));
@@ -631,7 +732,7 @@ class SearchScalingRegressionTest {
     String input = "a".repeat(1_024) + "y";
     for (EnginePathOptions options :
         new EnginePathOptions[] {
-          EnginePathOptions.allEnabled(),
+          EnginePathOptions.builder().dfa(false).onePass(false).build(),
           EnginePathOptions.builder().dfa(false).onePass(false).bitState(false).build()
         }) {
       for (boolean utf8 : new boolean[] {false, true}) {
@@ -663,6 +764,39 @@ class SearchScalingRegressionTest {
             .isZero();
       }
     }
+  }
+
+  @Test
+  void observedCaptureDemandOnNullableLoopDfaReplaysOnlyMatchedSlice() {
+    Pattern pattern = Pattern.compile("(a?)*y", 0, EnginePathOptions.allEnabled());
+    String small = "x".repeat(2_048) + "aaay";
+    String large = "x".repeat(8_192) + "aaay";
+    Matcher priming = pattern.matcher(small);
+    assertThat(priming.find()).isTrue();
+    assertThat(priming.group(1)).isEmpty();
+    assertThat(pattern.innerCapturesObserved()).isTrue();
+
+    for (boolean utf8 : new boolean[] {false, true}) {
+      long smallCapWork = measureDeferredCaptureWork(pattern, small, utf8);
+      long largeCapWork = measureDeferredCaptureWork(pattern, large, utf8);
+      assertThat(smallCapWork).isPositive();
+      assertThat(largeCapWork)
+          .as("Warm DFA capture replay should scale with matched slice, not prefix (utf8=%s)", utf8)
+          .isEqualTo(smallCapWork);
+    }
+  }
+
+  private static long measureDeferredCaptureWork(Pattern pattern, String input, boolean utf8) {
+    if (utf8) {
+      Utf8Matcher matcher = pattern.matcher(Utf8Input.trusted(input.getBytes(UTF_8)));
+      assertThat(matcher.find()).isTrue();
+      return WorkCounter.countForTesting(
+          () -> assertThat(matcher.start(1)).isEqualTo(matcher.end(1)));
+    }
+    Matcher matcher = pattern.matcher(input);
+    assertThat(matcher.find()).isTrue();
+    return WorkCounter.countForTesting(
+        () -> assertThat(matcher.start(1)).isEqualTo(matcher.end(1)));
   }
 
   @Test

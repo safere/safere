@@ -135,7 +135,10 @@ class CaptureDemandTest {
   @CsvSource({"false,false", "false,true", "true,false", "true,true"})
   void exactFallbackUsesDemandFromOtherMatchers(boolean utf8, boolean bitState) throws Exception {
     Pattern pattern =
-        Pattern.compile("(a?)*y", 0, EnginePathOptions.builder().bitState(bitState).build());
+        Pattern.compile(
+            "(a?)*y",
+            0,
+            EnginePathOptions.builder().dfa(false).onePass(false).bitState(bitState).build());
     String text = "a".repeat(1023) + "y";
     Matcher first = matcher(pattern, text, utf8);
     assertThat(first.find()).isTrue();
