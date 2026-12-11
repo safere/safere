@@ -7,7 +7,6 @@
 
 package org.safere;
 
-import java.util.Arrays;
 import java.util.Map;
 
 /**
@@ -243,31 +242,6 @@ final class UnicodeTables {
    * overlapping ranges.
    */
   static int[][] mergeRangeTables(int[][]... tables) {
-    // Count total ranges.
-    int total = 0;
-    for (int[][] t : tables) {
-      total += t.length;
-    }
-    // Collect all ranges.
-    int[][] all = new int[total][];
-    int idx = 0;
-    for (int[][] t : tables) {
-      System.arraycopy(t, 0, all, idx, t.length);
-      idx += t.length;
-    }
-    // Sort by lo, then by hi.
-    Arrays.sort(all, (a, b) -> a[0] != b[0] ? a[0] - b[0] : a[1] - b[1]);
-    // Merge overlapping/adjacent ranges.
-    int[][] merged = new int[total][];
-    int count = 0;
-    for (int[] range : all) {
-      if (count > 0 && range[0] <= merged[count - 1][1] + 1) {
-        // Extend existing range.
-        merged[count - 1][1] = Math.max(merged[count - 1][1], range[1]);
-      } else {
-        merged[count++] = new int[] {range[0], range[1]};
-      }
-    }
-    return Arrays.copyOf(merged, count);
+    return UnicodeTableDecoder.mergeRanges(tables);
   }
 }

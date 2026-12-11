@@ -85,6 +85,18 @@ record AcceleratorPolicy(
   static final int FIXED_OFFSET_LITERAL_MIN_REMAINING = 256;
 
   /**
+   * Consecutive dense non-line-start hits before a line-anchor scan switches from searching for its
+   * inner literal or class to stepping between line starts.
+   */
+  static final int LINE_ANCHOR_FALSE_HIT_LIMIT = 4;
+
+  /**
+   * Minimum stride between non-line-start hits for a line-anchor inner scan to remain profitable
+   * over stepping between line starts.
+   */
+  static final int LINE_ANCHOR_MIN_FALSE_HIT_STRIDE = 32;
+
+  /**
    * Candidate stride below which a candidate counts as a strike.
    *
    * <p>Break-even for a literal scan: anchoring on a single character saves roughly 0.1 ns/byte
@@ -123,6 +135,14 @@ record AcceleratorPolicy(
 
   /** Policy for line anchor ('^', '$') boundary acceleration. */
   static final AcceleratorPolicy LINE_ANCHOR = of(16, false, null);
+
+  /** Policy for line-anchor acceleration driven by a leading literal scan. */
+  static final AcceleratorPolicy LINE_ANCHOR_LITERAL =
+      LINE_ANCHOR.withStrategy(MatchStrategy.LITERAL);
+
+  /** Policy for line-anchor acceleration driven by a selective leading character class scan. */
+  static final AcceleratorPolicy LINE_ANCHOR_CHAR_CLASS =
+      LINE_ANCHOR.withStrategy(MatchStrategy.CHARACTER_CLASS);
 
   /**
    * Policy for leading-expansion wrappers, which delegate the actual scan to an inner accelerator

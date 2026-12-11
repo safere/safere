@@ -62,9 +62,11 @@ Capabilities are possibilities, not execution promises. For example, a pattern c
 DFA boundary search and NFA matching. A long search might use a DFA to discover group 0 boundaries,
 while a capture access or a semantically ambiguous case can require an exact engine.
 
-For progress-bearing patterns, `DFA_BOUNDARY_SEARCH` includes the fixed whole-region bounds of
-`matches()`. These patterns also advertise `DFA_REJECT_PREFILTER`: prefix/search result selection
-and captures continue to require exact progress semantics.
+For progress-bearing patterns, `DFA_BOUNDARY_SEARCH` includes group-zero bounds
+via empty-stop DFA compilation (falling back to fixed whole-region `matches()`
+bounds if the instruction budget is exceeded). These patterns also advertise
+`DFA_REJECT_PREFILTER`; inner captures continue to require exact progress
+semantics.
 
 ## Runtime diagnostics
 

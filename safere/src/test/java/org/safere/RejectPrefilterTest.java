@@ -8,6 +8,7 @@ package org.safere;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.List;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -665,5 +666,66 @@ class RejectPrefilterTest {
           .as("from %d", searchFrom)
           .isFalse();
     }
+  }
+
+  @Test
+  void utf16CodeUnitScanRejectsConsistentlyAcrossStringAndScannerInputs() {
+    EnginePathOptions options = EnginePathOptions.allEnabled();
+    String intactPair = "\uD800\uDC00";
+
+    // Single low-surrogate class (singleUtf16 >= 0) and multi-member low-surrogate class
+    // (singleUtf16 == -1), both with searchesEveryUtf16Unit = true.
+    CharClassScanInfo singleLowInfo =
+        CharClassScanInfo.fromCharClass(new CharClassBuilder().addRune('\uDC00').build());
+    RejectPrefilter.CharClass singleLow =
+        RejectPrefilter.CharClass.create(singleLowInfo, /* searchesEveryUtf16Unit= */ true);
+    assertThat(singleLow.utf16CodeUnitScan()).isTrue();
+    assertThat(singleLow.singleUtf16()).isEqualTo('\uDC00');
+
+    CharClassScanInfo multiLowInfo =
+        CharClassScanInfo.fromCharClass(
+            new CharClassBuilder().addRune('a').addRune('\uDC00').build());
+    RejectPrefilter.CharClass multiLow =
+        RejectPrefilter.CharClass.create(multiLowInfo, /* searchesEveryUtf16Unit= */ true);
+    assertThat(multiLow.utf16CodeUnitScan()).isTrue();
+    assertThat(multiLow.singleUtf16()).isEqualTo(-1);
+
+    for (RejectPrefilter.CharClass prefilter : List.of(singleLow, multiLow)) {
+      String hitText = "xyz" + intactPair + "w";
+      String missText = "xyzw";
+      // Direct String path.
+      assertThat(prefilter.canReject(hitText, null, 0, options)).isFalse();
+      assertThat(prefilter.canReject(hitText, null, 4, options)).isFalse();
+      assertThat(prefilter.canReject(hitText, null, 5, options)).isTrue();
+      assertThat(prefilter.canReject(missText, null, 0, options)).isTrue();
+
+      // StringInputScanner path (text == null).
+      StringInputScanner hitScanner = new StringInputScanner(hitText);
+      StringInputScanner missScanner = new StringInputScanner(missText);
+      assertThat(prefilter.canReject(null, hitScanner, 0, options)).isFalse();
+      assertThat(prefilter.canReject(null, hitScanner, 4, options)).isFalse();
+      assertThat(prefilter.canReject(null, hitScanner, 5, options)).isTrue();
+      assertThat(prefilter.canReject(null, missScanner, 0, options)).isTrue();
+
+      // StringRegionInputScanner path with non-zero base offset and boundary clipping.
+      String padded = "pp" + intactPair + "qq" + intactPair + "rr";
+      // Region [4, 8) = "qq\uD800\uDC00" (low surrogate at region offset 3).
+      StringRegionInputScanner hitRegion = new StringRegionInputScanner(padded, 4, 8);
+      assertThat(prefilter.canReject(null, hitRegion, 0, options)).isFalse();
+      assertThat(prefilter.canReject(null, hitRegion, 3, options)).isFalse();
+      assertThat(prefilter.canReject(null, hitRegion, 4, options)).isTrue();
+      // Region [4, 7) = "qq\uD800" clips just before the low surrogate.
+      StringRegionInputScanner clippedRegion = new StringRegionInputScanner(padded, 4, 7);
+      assertThat(prefilter.canReject(null, clippedRegion, 0, options)).isTrue();
+    }
+
+    // Multi-char class also matches its ASCII member via UTF-16 code-unit scan and UTF-8 scan.
+    String asciiRegionBacking = "zzqa" + "zz";
+    assertThat(
+            multiLow.canReject(
+                null, new StringRegionInputScanner(asciiRegionBacking, 2, 5), 0, options))
+        .isFalse();
+    assertThat(multiLow.canReject(null, utf8Scanner("xyz"), 0, options)).isTrue();
+    assertThat(multiLow.canReject(null, utf8Scanner("xyaz"), 0, options)).isFalse();
   }
 }

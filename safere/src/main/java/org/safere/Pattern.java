@@ -19,7 +19,6 @@ import java.util.Arrays;
 import java.util.Deque;
 import java.util.EnumSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
@@ -118,21 +117,36 @@ public final class Pattern implements Serializable {
   private final transient Prog prog;
 
   /**
-   * Flattened copies of {@link #prog} for the DFA. Built in the constructor unless the default
-   * {@code find()} runner never uses the forward DFA; then built on first use. Patterns with loop
-   * registers always build them eagerly, since that requires a separate compilation.
+   * Flattened copy of {@link #prog}. Used by the forward DFA when no separate program is needed,
+   * and shared with the NFA when eligible. For loop-register patterns it is built only on request.
    */
   private transient volatile Prog flatProg;
 
+  /** Flattened forward DFA program, compiled separately for supported loop-register patterns. */
   private transient volatile Prog flatDfaProg;
 
-  /** Whether the forward DFA supports {@link #flatDfaProg()}, known without building it. */
+  /** Whether the forward DFA can run a flattened program for this pattern. */
   private final transient boolean forwardDfaSupported;
+
+  /**
+   * Relative instruction budget for empty-stop forward DFA compilation so deeply nested nullable
+   * loops fail closed to the unguarded existence DFA instead of growing quadratically.
+   */
+  static final int EMPTY_STOP_DFA_MAX_INST_FACTOR = 4;
+
+  static final int EMPTY_STOP_DFA_MAX_INST_SLACK = 256;
+
+  /**
+   * Whether the forward DFA program faithfully models nullable-loop empty-stop semantics for
+   * group-zero bounds.
+   */
+  private final transient boolean dfaGroupZeroReliable;
 
   private final transient Regexp ast;
   private final transient AstAnalysis astAnalysis;
   private final transient String prefix;
   private final transient boolean prefixFoldCase;
+  private final transient boolean prefixUnicodeFold;
   private final transient MatchDescriptor matchDescriptor;
   private final transient byte[] literalMatchUtf8;
   private final transient int[] literalMatchFailure;
@@ -196,8 +210,8 @@ public final class Pattern implements Serializable {
 
   /**
    * DFA equivalence-class setup for the forward DFA program ({@link #flatDfaProg()}), shared across
-   * all Matcher instances. Built during construction unless the default {@code find()} runner is a
-   * literal runner; then built on first request.
+   * all Matcher instances. Built only for supported programs, either during construction or on
+   * first use when the default {@code find()} runner usually bypasses it.
    */
   private transient volatile Dfa.Setup forwardDfaSetup;
 
@@ -332,10 +346,26 @@ public final class Pattern implements Serializable {
     this.pattern = pattern;
     this.flags = flags;
     this.prog = prog;
-    if (enginePathOptions.dfa() && prog.numLoopRegs() > 0) {
-      this.flatProg = prog.flattenedCopy();
-      Prog dfaProg = Compiler.compileForDfa(prepared, false);
-      this.flatDfaProg = dfaProg != null ? dfaProg.flattenedCopy() : this.flatProg;
+    if (enginePathOptions.dfa() && !prog.hasPreviousMatchEnd() && prog.numLoopRegs() > 0) {
+      int emptyStopBudget =
+          (int)
+              Math.min(
+                  Compiler.DEFAULT_MAX_INST,
+                  (long) prog.size() * EMPTY_STOP_DFA_MAX_INST_FACTOR
+                      + EMPTY_STOP_DFA_MAX_INST_SLACK);
+      Prog dfaProg = Compiler.compileForDfa(prepared, false, true, emptyStopBudget);
+      this.dfaGroupZeroReliable = dfaProg != null;
+      if (dfaProg == null) {
+        dfaProg = Compiler.compileForDfa(prepared, false, false);
+      }
+      if (dfaProg != null) {
+        Prog flattened = dfaProg.flattenedCopy();
+        if (supportsDfa(flattened)) {
+          this.flatDfaProg = flattened;
+        }
+      }
+    } else {
+      this.dfaGroupZeroReliable = prog.numLoopRegs() == 0;
     }
 
     this.ast = ast;
@@ -343,6 +373,7 @@ public final class Pattern implements Serializable {
     this.multiAnchor = multiAnchor != null ? multiAnchor : MultiAnchorDescriptor.NONE;
     this.prefix = this.multiAnchor.prefix();
     this.prefixFoldCase = this.multiAnchor.prefixFoldCase();
+    this.prefixUnicodeFold = this.multiAnchor.prefixUnicodeFold();
     this.prefixUtf8 =
         this.prefix == null || this.prefix.isEmpty()
             ? null
@@ -353,18 +384,34 @@ public final class Pattern implements Serializable {
             ? null
             : this.anchoredPrefix.getBytes(StandardCharsets.UTF_8);
     this.matchDescriptor = matchDescriptor != null ? matchDescriptor : MatchDescriptor.NONE;
+    this.utf8StartAccelerator =
+        Utf8StartAccelerator.create(
+            this.multiAnchor, prog.hasWordBoundary(), prog.lineStartUnixLines());
     // Fold the option into prepared literal data so the search methods need no extra guard.
     // An extra guard there can perturb C2 compilation of their inlined byte-scanning loops.
     String literalMatch =
         enginePathOptions.literalFastPaths() ? this.matchDescriptor.literalMatch() : null;
-    this.literalMatchUtf8 =
-        literalMatch == null ? null : literalMatch.getBytes(StandardCharsets.UTF_8);
-    this.literalMatchFailure = literalMatchUtf8 == null ? null : literalFailure(literalMatchUtf8);
-    this.literalMatchShifts = literalMatchUtf8 == null ? null : literalShifts(literalMatchUtf8);
-    this.literalMatchRareByteOffset =
-        literalMatchUtf8 == null || this.matchDescriptor.literalFoldCase()
-            ? -1
-            : RarityOracle.rarestUtf8LiteralByteOffset(literalMatchUtf8);
+    // Folded literals use the UTF-8 engine, which cannot use the exact-literal byte tables.
+    byte[] literalUtf8 =
+        literalMatch == null || this.matchDescriptor.literalFoldCase()
+            ? null
+            : literalMatch.getBytes(StandardCharsets.UTF_8);
+    if (literalUtf8 != null
+        && this.utf8StartAccelerator instanceof Utf8StartAccelerator.Literal startLiteral
+        && Arrays.equals(startLiteral.prefixUtf8(), literalUtf8)) {
+      // The start accelerator of a literal pattern searches for the same bytes, so share its
+      // tables rather than building a second copy.
+      this.literalMatchUtf8 = startLiteral.prefixUtf8();
+      this.literalMatchFailure = startLiteral.prefixUtf8Failure();
+      this.literalMatchShifts = startLiteral.prefixUtf8Shifts();
+      this.literalMatchRareByteOffset = startLiteral.rareByteOffset();
+    } else {
+      this.literalMatchUtf8 = literalUtf8;
+      this.literalMatchFailure = literalUtf8 == null ? null : literalFailure(literalUtf8);
+      this.literalMatchShifts = literalUtf8 == null ? null : literalShifts(literalUtf8);
+      this.literalMatchRareByteOffset =
+          literalUtf8 == null ? -1 : RarityOracle.rarestUtf8LiteralByteOffset(literalUtf8);
+    }
     this.literalSearchPlan =
         literalMatch == null || this.matchDescriptor.literalFoldCase()
             ? null
@@ -372,19 +419,22 @@ public final class Pattern implements Serializable {
     this.startsWithGraphemeClusterBoundary = startsWithGraphemeClusterBoundary;
     this.charClassPrefix = this.multiAnchor.charClassPrefix();
     this.anchoredCharClassPrefix = this.multiAnchor.anchoredCharClassPrefix();
-    this.utf8StartAccelerator =
-        Utf8StartAccelerator.create(this.multiAnchor, prog.hasWordBoundary());
     boolean wideLeadingExpansion =
         this.multiAnchor.startPlan() instanceof MultiAnchorDescriptor.StartPlan.LeadingExpansion le
             && MultiAnchorCompiler.isWideLeadingClass(le.leadingClass());
-    // A String program containing \X may start at the low half of a surrogate pair. A scalar
-    // backward walk can see the excluded pair and miss a valid start at its low surrogate.
+    // A String program that searches every UTF-16 code unit may start at the low half of a
+    // surrogate pair. A scalar backward walk can see the excluded pair and miss a valid start at
+    // its low surrogate.
     this.stringStartAccelerator =
-        wideLeadingExpansion && prog.hasGraphemeClusterInstruction()
+        wideLeadingExpansion && prog.searchesEveryUtf16Unit()
             ? null
-            : StringStartAccelerator.create(this.multiAnchor, prog.hasWordBoundary());
+            : StringStartAccelerator.create(
+                this.multiAnchor,
+                prog.hasWordBoundary(),
+                prog.searchesEveryUtf16Unit(),
+                this.matchDescriptor);
     this.enginePathOptions = enginePathOptions;
-    this.rejectPrefilter = RejectPrefilter.create(this.multiAnchor);
+    this.rejectPrefilter = RejectPrefilter.create(this.multiAnchor, prog.searchesEveryUtf16Unit());
     this.innerLiteralSearch =
         enginePathOptions.startAcceleration()
                 && enginePathOptions.literalFastPaths()
@@ -419,31 +469,27 @@ public final class Pattern implements Serializable {
     }
     this.defaultPreparedMatchRunner = createPreparedRunner(false);
     this.regionPreparedMatchRunner = createPreparedRunner(true);
-    // Literal runners can answer find() directly. Defer DFA setup until a search needs it.
-    if (!(defaultPreparedMatchRunner instanceof Matcher.LiteralPreparedRunner
-        || defaultPreparedMatchRunner instanceof Matcher.LiteralAlternationPreparedRunner)) {
+    this.forwardDfaSupported = computeForwardDfaSupport();
+    // Programs the forward DFA cannot run never need its setup.
+    if (forwardDfaSupported && defaultFindUsuallyRunsForwardDfa()) {
       forwardDfaSetup();
     }
-    // Flattening removes unreachable instructions, so eager paths must inspect their actual
-    // prepared program. Only literal runners defer this work; their source has no grapheme or
-    // loop-register instructions, and therefore already establishes support.
-    Prog forwardProgram = flatDfaProg != null ? flatDfaProg : flatProg != null ? flatProg : prog;
-    this.forwardDfaSupported =
-        enginePathOptions.dfa()
-            && !prog.hasPreviousMatchEnd()
-            && supportsForwardDfa(forwardProgram);
     RejectPrefilter baseFindReject =
         this.innerLiteralSearch == null || !this.forwardDfaSupported ? this.rejectPrefilter : null;
-    RejectPrefilter utf8FindReject =
-        baseFindReject != null
-                && enginePathOptions.startAcceleration()
-                && this.utf8StartAccelerator != null
-                && !prog.anchorStart()
-                // A wide expansion leaves short inputs to the forward search without scanning,
-                // so it doesn't cover disjoint literals there.
-                && !FindPlan.isWideLeadingExpansion(this.multiAnchor.startPlan())
-            ? RejectPrefilter.withoutDisjointLiterals(baseFindReject)
-            : baseFindReject;
+    RejectPrefilter utf8FindReject = baseFindReject;
+    if (utf8FindReject != null
+        && enginePathOptions.startAcceleration()
+        && this.utf8StartAccelerator != null
+        && !prog.anchorStart()
+        // A wide expansion leaves short inputs to the forward search without scanning,
+        // so it doesn't cover disjoint literals there.
+        && !FindPlan.isWideLeadingExpansion(this.multiAnchor.startPlan())) {
+      utf8FindReject = RejectPrefilter.withoutDisjointLiterals(utf8FindReject);
+      if (utf8FindReject != null
+          && this.utf8StartAccelerator instanceof Utf8StartAccelerator.FixedOffset fo) {
+        utf8FindReject = RejectPrefilter.withoutLiteral(utf8FindReject, fo.fixedOffset().literal());
+      }
+    }
     this.findPlan =
         FindPlan.create(
             this.multiAnchor,
@@ -477,20 +523,93 @@ public final class Pattern implements Serializable {
     }
   }
 
+  /**
+   * Returns whether the forward DFA implements every instruction of the program it would run. When
+   * the source program has instructions it does not implement, flattening may still remove them as
+   * unreachable; the flattened copy made to check is kept only if it is supported.
+   */
+  private boolean computeForwardDfaSupport() {
+    if (!enginePathOptions.dfa() || prog.hasPreviousMatchEnd()) {
+      return false;
+    }
+    // A loop-register program needs a separate variant, prepared above if supported.
+    if (prog.numLoopRegs() > 0) {
+      return flatDfaProg != null;
+    }
+    // Flattening only removes unreachable instructions, so a supported program stays supported.
+    if (supportsDfa(prog)) {
+      return true;
+    }
+    Prog flattened = prog.flattenedCopy();
+    if (!supportsDfa(flattened)) {
+      return false;
+    }
+    flatProg = flattened;
+    return true;
+  }
+
+  /**
+   * Returns whether the default runner's String {@code find()} usually runs the forward DFA. When
+   * it does not, the forward DFA program and setup are built on first use by an operation that
+   * needs them.
+   *
+   * <ul>
+   *   <li>Literal, literal-alternation and keyword runners can search without it. A dense literal
+   *       alternation can build it on demand when the search hands off to the DFA.
+   *   <li>The single-class runner searches without it when the pattern is a single character class.
+   *   <li>The start-anchored OnePass runner runs OnePass on inputs up to {@link
+   *       Matcher#ONEPASS_TEXT_LIMIT_WITH_CAPTURES} when the pattern has capturing groups. Without
+   *       groups, its limit is short enough that the forward DFA is the usual engine.
+   * </ul>
+   *
+   * <p>Operations that build the forward DFA on first use for these patterns include region
+   * searches, {@code matches()} and {@code lookingAt()} on keyword patterns, {@code asPredicate()}
+   * and {@code find(Utf8Input)} on single-class and OnePass patterns, {@code replaceAll()} and
+   * {@code split()} on OnePass patterns, and OnePass searches over longer inputs.
+   *
+   * <p>This runs before the default runner is wrapped for the reverse-inner search, which uses the
+   * forward DFA. That search never applies to these runners: it requires an unaccelerated start
+   * plan and no leading text anchor.
+   */
+  private boolean defaultFindUsuallyRunsForwardDfa() {
+    Matcher.PreparedMatchRunner runner = defaultPreparedMatchRunner;
+    if (runner instanceof Matcher.LiteralPreparedRunner
+        || runner instanceof Matcher.LiteralAlternationPreparedRunner
+        || runner instanceof Matcher.KeywordAlternationPreparedRunner) {
+      return false;
+    }
+    if (runner instanceof Matcher.SingleCharClassPreparedRunner) {
+      return matchDescriptor.singleCharClass() == null;
+    }
+    if (runner instanceof Matcher.OnePassAnchoredPreparedRunner) {
+      // Inspect the field: the accessor would build OnePass.
+      OnePassAnalysis analysis = onePassAnalysis;
+      // canFind() implies a start-anchored program.
+      return analysis == null || !analysis.canFind() || numGroups() == 0;
+    }
+    return true;
+  }
+
   private static boolean canUseLiteralPreparedRunner(
       String literal, int numCaptures, EnginePathOptions enginePathOptions) {
     return enginePathOptions.literalFastPaths() && literal != null && numCaptures == 1;
   }
 
+  /**
+   * Extracts the fast-path descriptor. {@code leadingClass} is the pattern's leading character
+   * class scan table, if any; a single-class fast path for the same class shares its tables.
+   */
   private static MatchDescriptor extractMatchDescriptor(
-      Regexp metadataAst, AstAnalysis astAnalysis, int flags) {
+      Regexp metadataAst, AstAnalysis astAnalysis, int flags, CharClassScanInfo leadingClass) {
     LiteralResult literalMatchResult = extractLiteralMatch(metadataAst);
     String literalMatch = literalMatchResult.literal();
     boolean literalFoldCase = literalMatchResult.foldCase();
+    boolean literalUnicodeFold = literalMatchResult.unicodeFold();
     boolean hasUserCaptures = astAnalysis.hasUserCaptures();
-    CharClassScanInfo singleCharClass = extractSingleCharClass(metadataAst, hasUserCaptures);
+    CharClassScanInfo singleCharClass =
+        extractSingleCharClass(metadataAst, hasUserCaptures, leadingClass);
     KeywordAlternation keywordAlternation = extractKeywordAlternation(metadataAst, flags);
-    CharClassMatchInfo ccMatch = extractCharClassMatch(metadataAst, hasUserCaptures);
+    CharClassMatchInfo ccMatch = extractCharClassMatch(metadataAst, hasUserCaptures, leadingClass);
     int minMatchLength = astAnalysis.minMatchLength();
     if (literalMatch == null
         && singleCharClass == null
@@ -502,6 +621,7 @@ public final class Pattern implements Serializable {
     return new MatchDescriptor(
         literalMatch,
         literalFoldCase,
+        literalUnicodeFold,
         singleCharClass,
         keywordAlternation,
         ccMatch,
@@ -590,20 +710,28 @@ public final class Pattern implements Serializable {
     Objects.requireNonNull(enginePathOptions, "enginePathOptions");
     int effectiveFlags = effectiveFlags(flags);
     int parseFlags = toParseFlags(effectiveFlags);
-    Regexp re = Parser.parse(regex, parseFlags);
+    Parser.ParseResult parsed = Parser.parsePattern(regex, parseFlags);
+    Regexp re = parsed.regexp();
     Compiler.Prepared prepared = Compiler.prepare(re);
     Prog compiled = Compiler.compile(prepared, false);
     if (compiled == null) {
       throw new PatternSyntaxException("compiled program too large", regex, -1);
     }
     compiled.setUnixLines((effectiveFlags & UNIX_LINES) != 0);
+    compiled.setHasSupplementary(parsed.hasSupplementary());
     // Language-shape accelerators should see through source-only grouping. Correctness guards
     // below still inspect the source AST because source quantifiers carry matching semantics that
     // simplification deliberately lowers away.
     Regexp metadataAst = prepared.simplifiedSource();
     AstAnalysis astAnalysis = AstAnalysis.analyze(re);
-    MultiAnchorDescriptor multiAnchor = MultiAnchorCompiler.compile(metadataAst, effectiveFlags);
-    MatchDescriptor matchDescriptor = extractMatchDescriptor(metadataAst, astAnalysis, flags);
+    MultiAnchorDescriptor multiAnchor =
+        MultiAnchorCompiler.compile(metadataAst, effectiveFlags, compiled.hasWordBoundary());
+    MatchDescriptor matchDescriptor =
+        extractMatchDescriptor(
+            metadataAst,
+            astAnalysis,
+            flags,
+            multiAnchor != null ? multiAnchor.charClassPrefix() : null);
     boolean startsWithGcb =
         compiled.hasGraphemeSemantics() && startsWithGraphemeClusterBoundary(metadataAst);
     if (compiled.hasGraphemeSemantics()) {
@@ -1634,10 +1762,12 @@ public final class Pattern implements Serializable {
     }
     int candidate =
         StringStartAccelerator.findNextCandidate(stringStartAccelerator, text, 0, unixLines);
-    while (candidate > 0 && !scanner.isCodePointBoundary(candidate)) {
-      candidate =
-          StringStartAccelerator.findNextCandidate(
-              stringStartAccelerator, text, candidate + 1, unixLines);
+    if (!prog.searchesEveryUtf16Unit()) {
+      while (candidate > 0 && !scanner.isCodePointBoundary(candidate)) {
+        candidate =
+            StringStartAccelerator.findNextCandidate(
+                stringStartAccelerator, text, candidate + 1, unixLines);
+      }
     }
     return candidate;
   }
@@ -1705,6 +1835,7 @@ public final class Pattern implements Serializable {
       return new Matcher.LiteralPreparedRunner(
           literal,
           matchDescriptor.literalFoldCase(),
+          matchDescriptor.literalUnicodeFold(),
           literalSearchPlan,
           literalMatchUtf8,
           literalMatchFailure,
@@ -1905,12 +2036,12 @@ public final class Pattern implements Serializable {
 
   /**
    * Returns the flattened program executed by forward DFAs and {@link StartRegisterSearch},
-   * building it lazily when the pattern has no loop registers. Returns {@code null} when DFA
-   * execution is disabled.
+   * building it lazily when the pattern has no loop registers. Returns {@code null} when the
+   * forward DFA is disabled or cannot run this pattern.
    */
   Prog flatDfaProg() {
     Prog p = flatDfaProg;
-    if (p == null && enginePathOptions.dfa()) {
+    if (p == null && forwardDfaSupported) {
       // Only reached without loop registers, where the DFA program is the flattened program.
       // Unsynchronized publication is benign because flatProg() returns one shared instance.
       p = flatProg();
@@ -1928,7 +2059,7 @@ public final class Pattern implements Serializable {
     return forwardDfaSupported;
   }
 
-  private static boolean supportsForwardDfa(Prog p) {
+  private static boolean supportsDfa(Prog p) {
     return p != null
         && !p.hasGraphemeSemantics()
         && !p.hasPreviousMatchEnd()
@@ -2183,7 +2314,7 @@ public final class Pattern implements Serializable {
 
   /** Returns whether the DFA can model the program's repetition semantics for group zero. */
   boolean dfaGroupZeroReliable() {
-    return prog.numLoopRegs() == 0;
+    return dfaGroupZeroReliable;
   }
 
   /**
@@ -2191,7 +2322,9 @@ public final class Pattern implements Serializable {
    * end-anchored reverse-first rejection).
    */
   boolean canUseReverseDfa() {
-    return !prog.anchorStart() && !prog.hasPreviousMatchEnd() && !matchDescriptor.hasFindFastPath();
+    return !prog.anchorStart()
+        && !prog.hasPreviousMatchEnd()
+        && !matchDescriptor.hasUtf8FindFastPath();
   }
 
   /**
@@ -2216,6 +2349,11 @@ public final class Pattern implements Serializable {
   /** Returns whether the prefix should be matched case-insensitively. */
   boolean prefixFoldCase() {
     return prefixFoldCase;
+  }
+
+  /** Returns whether the prefix requires Unicode simple-fold matching rather than ASCII folding. */
+  boolean prefixUnicodeFold() {
+    return prefixUnicodeFold;
   }
 
   /**
@@ -2459,12 +2597,14 @@ public final class Pattern implements Serializable {
               }
             }
             // The reverse DFA executes only the flattened program.
-            frp = graph.flattenedCopy();
-            // Share the forward program's class table when the classes are the same.
-            reverseDfaSetup = Dfa.buildSetup(frp, forwardDfaSetup());
-            contextFreeReverseLanguage =
-                hasContextFreeLanguage(prog) && hasContextFreeLanguage(frp);
-            flatReverseDfaProg = frp;
+            Prog flattened = graph.flattenedCopy();
+            if (supportsDfa(flattened)) {
+              // Share the class table if the forward program supports the same classes.
+              reverseDfaSetup = Dfa.buildSetup(flattened, forwardDfaSetup());
+              contextFreeReverseLanguage =
+                  hasContextFreeLanguage(prog) && hasContextFreeLanguage(flattened);
+              flatReverseDfaProg = flattened;
+            }
           }
           reverseDfaPrepared = true;
         }
@@ -2475,12 +2615,11 @@ public final class Pattern implements Serializable {
 
   Dfa.Setup forwardDfaSetup() {
     Dfa.Setup setup = forwardDfaSetup;
-    if (setup == null) {
+    if (setup == null && forwardDfaSupported) {
       synchronized (this) {
         setup = forwardDfaSetup;
         if (setup == null) {
-          Prog dfaProg = flatDfaProg();
-          setup = Dfa.buildSetup(dfaProg != null ? dfaProg : prog);
+          setup = Dfa.buildSetup(flatDfaProg());
           forwardDfaSetup = setup;
         }
       }
@@ -2504,6 +2643,10 @@ public final class Pattern implements Serializable {
 
   boolean literalFoldCase() {
     return matchDescriptor.literalFoldCase();
+  }
+
+  boolean literalUnicodeFold() {
+    return matchDescriptor.literalUnicodeFold();
   }
 
   byte[] literalMatchUtf8() {
@@ -2769,7 +2912,7 @@ public final class Pattern implements Serializable {
           | UNICODE_CHARACTER_CLASS;
 
   /** Validates that no unsupported flag bits are set. */
-  private static void validateFlags(int flags) {
+  static void validateFlags(int flags) {
     int unsupported = flags & ~SUPPORTED_FLAGS;
     if (unsupported != 0) {
       throw new IllegalArgumentException(
@@ -2780,7 +2923,7 @@ public final class Pattern implements Serializable {
   }
 
   /** Returns JDK-compatible effective flags after applying implied flags. */
-  private static int effectiveFlags(int flags) {
+  static int effectiveFlags(int flags) {
     if ((flags & UNICODE_CHARACTER_CLASS) != 0) {
       flags |= UNICODE_CASE;
     }
@@ -3215,7 +3358,10 @@ public final class Pattern implements Serializable {
     return node;
   }
 
-  /** Holds precomputed data for the character-class-match fast path. */
+  /**
+   * Holds precomputed data for the character-class-match fast path. {@code ranges} may be shared
+   * with the pattern's leading {@link CharClassScanInfo} and must not be modified.
+   */
   // TODO(#98): Replace int[] with Guava ImmutableIntArray to get proper value semantics.
   @SuppressWarnings("ArrayRecordComponent")
   record CharClassMatchInfo(int[] ranges, long bitmap0, long bitmap1, boolean allowEmpty) {}
@@ -3229,7 +3375,8 @@ public final class Pattern implements Serializable {
    * <p>Sees through the implicit group-0 CAPTURE wrapper. Returns {@code null} if the pattern has
    * any user capture groups (the fast path only produces group 0).
    */
-  private static CharClassMatchInfo extractCharClassMatch(Regexp re, boolean hasUserCaptures) {
+  private static CharClassMatchInfo extractCharClassMatch(
+      Regexp re, boolean hasUserCaptures, CharClassScanInfo leadingClass) {
     Regexp node = re;
 
     // Unwrap implicit group-0 capture.
@@ -3275,6 +3422,10 @@ public final class Pattern implements Serializable {
     if (cc.isEmpty()) {
       return null;
     }
+    if (leadingClass != null && MultiAnchorCompiler.hasRanges(leadingClass, cc)) {
+      return new CharClassMatchInfo(
+          leadingClass.ranges(), leadingClass.bitmap0(), leadingClass.bitmap1(), allowEmpty);
+    }
 
     // Build flat ranges array and precompute ASCII bitmaps.
     int numRanges = cc.numRanges();
@@ -3304,7 +3455,8 @@ public final class Pattern implements Serializable {
    * \p{javaLetter}}. The fast path only produces group 0, so patterns with user capture groups are
    * excluded.
    */
-  private static CharClassScanInfo extractSingleCharClass(Regexp re, boolean hasUserCaptures) {
+  private static CharClassScanInfo extractSingleCharClass(
+      Regexp re, boolean hasUserCaptures, CharClassScanInfo leadingClass) {
     Regexp node = re;
     if (node.op == RegexpOp.CAPTURE && node.cap == 0) {
       node = node.sub();
@@ -3315,6 +3467,9 @@ public final class Pattern implements Serializable {
     CharClass cc = node.charClass;
     if (cc.isEmpty()) {
       return null;
+    }
+    if (leadingClass != null && MultiAnchorCompiler.hasRanges(leadingClass, cc)) {
+      return leadingClass;
     }
     return CharClassScanInfo.fromCharClass(cc);
   }
@@ -3347,8 +3502,8 @@ public final class Pattern implements Serializable {
     return ccb.build();
   }
 
-  private record LiteralResult(String literal, boolean foldCase) {
-    static final LiteralResult NONE = new LiteralResult(null, false);
+  private record LiteralResult(String literal, boolean foldCase, boolean unicodeFold) {
+    static final LiteralResult NONE = new LiteralResult(null, false, false);
   }
 
   /**
@@ -3356,7 +3511,8 @@ public final class Pattern implements Serializable {
    * quantifiers, no alternation). Transparent groups (e.g. non-capturing groups) are unwrapped.
    *
    * <p>Returns {@link LiteralResult#NONE} if the pattern is not fully literal. For case-insensitive
-   * patterns, returns the lowercase version and foldCase=true.
+   * patterns, returns the normalized lowercase version with {@code foldCase=true}, and sets {@code
+   * unicodeFold=true} when Unicode simple-fold matching is required.
    */
   private static LiteralResult extractLiteralMatch(Regexp re) {
     Regexp node = re;
@@ -3371,6 +3527,8 @@ public final class Pattern implements Serializable {
 
     boolean foldCase = false;
     boolean foldCaseInitialized = false;
+    boolean unicodeFold = false;
+    boolean hasAsciiOnlyNonUniformFold = false;
     StringBuilder sb = new StringBuilder();
 
     switch (node.op) {
@@ -3379,7 +3537,7 @@ public final class Pattern implements Serializable {
           return LiteralResult.NONE;
         }
         foldCase = (node.flags & ParseFlags.FOLD_CASE) != 0;
-        sb.appendCodePoint(node.rune);
+        sb.appendCodePoint(foldCase ? Ascii.toLowerCase(node.rune) : node.rune);
       }
       case LITERAL_STRING -> {
         foldCase = (node.flags & ParseFlags.FOLD_CASE) != 0;
@@ -3388,13 +3546,13 @@ public final class Pattern implements Serializable {
             if (!Utils.isValidRune(r)) {
               return LiteralResult.NONE;
             }
-            sb.appendCodePoint(r);
+            sb.appendCodePoint(foldCase ? Ascii.toLowerCase(r) : r);
           }
         }
       }
       case CONCAT -> {
         for (Regexp child : node.subs) {
-          // Each child must be LITERAL or LITERAL_STRING (not wrapped in CAPTURE etc.)
+          // Each child must be LITERAL, LITERAL_STRING, or a Unicode simple-fold CHAR_CLASS.
           Regexp c = child;
           while (c != null && (c.op == RegexpOp.CAPTURE || c.op == RegexpOp.NON_CAPTURE)) {
             c = c.sub();
@@ -3409,6 +3567,7 @@ public final class Pattern implements Serializable {
             continue;
           }
           boolean childFoldCase = (c.flags & ParseFlags.FOLD_CASE) != 0;
+          boolean childUnicodeCase = (c.flags & ParseFlags.UNICODE_CASE) != 0;
           switch (c.op) {
             case LITERAL -> {
               if (!Utils.isValidRune(c.rune)) {
@@ -3421,8 +3580,13 @@ public final class Pattern implements Serializable {
                 } else if (childFoldCase != foldCase) {
                   return LiteralResult.NONE;
                 }
+                if (childFoldCase
+                    && !childUnicodeCase
+                    && !MultiAnchorCompiler.isAsciiOnlyFoldCycle(c.rune)) {
+                  hasAsciiOnlyNonUniformFold = true;
+                }
               }
-              sb.appendCodePoint(c.rune);
+              sb.appendCodePoint(childFoldCase ? Ascii.toLowerCase(c.rune) : c.rune);
             }
             case LITERAL_STRING -> {
               if (c.runes == null) {
@@ -3439,9 +3603,31 @@ public final class Pattern implements Serializable {
                   } else if (childFoldCase != foldCase) {
                     return LiteralResult.NONE;
                   }
+                  if (childFoldCase
+                      && !childUnicodeCase
+                      && !MultiAnchorCompiler.isAsciiOnlyFoldCycle(r)) {
+                    hasAsciiOnlyNonUniformFold = true;
+                  }
                 }
-                sb.appendCodePoint(r);
+                sb.appendCodePoint(childFoldCase ? Ascii.toLowerCase(r) : r);
               }
+            }
+            case CHAR_CLASS -> {
+              int rep = MultiAnchorCompiler.simpleFoldClassRepresentative(c.charClass);
+              if (rep < 0) {
+                return LiteralResult.NONE;
+              }
+              if (!foldCaseInitialized) {
+                foldCase = true;
+                foldCaseInitialized = true;
+              } else if (!foldCase) {
+                return LiteralResult.NONE;
+              }
+              if (!MultiAnchorCompiler.isAsciiOnlyFoldCycle(rep)) {
+                unicodeFold = true;
+              }
+              sb.appendCodePoint(
+                  MultiAnchorCompiler.normalizeSimpleFoldRepresentative(rep, c.charClass));
             }
             default -> {
               return LiteralResult.NONE;
@@ -3451,18 +3637,20 @@ public final class Pattern implements Serializable {
       }
       case EMPTY_MATCH -> {
         // Empty pattern matches empty string.
-        return new LiteralResult("", false);
+        return new LiteralResult("", false, false);
       }
       default -> {
         return LiteralResult.NONE;
       }
     }
 
-    if (sb.isEmpty()) {
-      return new LiteralResult("", false);
+    if (unicodeFold && hasAsciiOnlyNonUniformFold) {
+      return LiteralResult.NONE;
     }
-    return new LiteralResult(
-        foldCase ? sb.toString().toLowerCase(Locale.ROOT) : sb.toString(), foldCase);
+    if (sb.isEmpty()) {
+      return new LiteralResult("", false, false);
+    }
+    return new LiteralResult(sb.toString(), foldCase, unicodeFold);
   }
 
   /** Deserialization: recompile the pattern from the stored string and flags. */

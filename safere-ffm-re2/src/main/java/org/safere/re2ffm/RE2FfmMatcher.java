@@ -5,9 +5,6 @@
 
 package org.safere.re2ffm;
 
-import java.lang.foreign.Arena;
-import java.lang.foreign.MemorySegment;
-import java.lang.foreign.ValueLayout;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
@@ -159,30 +156,16 @@ public final class RE2FfmMatcher {
       matched = false;
       return false;
     }
-    try (Arena arena = Arena.ofConfined()) {
-      MemorySegment textSeg = arena.allocateFrom(ValueLayout.JAVA_BYTE, inputUtf8);
-      MemorySegment matchesSeg = arena.allocate(ValueLayout.JAVA_INT, matchByteOffsets.length);
-      matched =
-          Re2Shim.match(
-              pattern.nativeHandle(),
-              textSeg,
-              inputUtf8.length,
-              regionStartByte,
-              regionEndByte,
-              startByte,
-              anchor,
-              matchesSeg,
-              pattern.numGroups());
-      if (matched) {
-        MemorySegment.copy(
-            matchesSeg, ValueLayout.JAVA_INT, 0, matchByteOffsets, 0, matchByteOffsets.length);
-        searchBytePos =
-            matchByteOffsets[0] == matchByteOffsets[1]
-                ? nextCodePointByteOffset(matchByteOffsets[1])
-                : matchByteOffsets[1];
-      } else if (anchor == UNANCHORED) {
-        searchBytePos = regionEndByte + 1;
-      }
+    matched =
+        pattern.match(
+            inputUtf8, regionStartByte, regionEndByte, startByte, anchor, matchByteOffsets);
+    if (matched) {
+      searchBytePos =
+          matchByteOffsets[0] == matchByteOffsets[1]
+              ? nextCodePointByteOffset(matchByteOffsets[1])
+              : matchByteOffsets[1];
+    } else if (anchor == UNANCHORED) {
+      searchBytePos = regionEndByte + 1;
     }
     return matched;
   }
@@ -283,8 +266,7 @@ public final class RE2FfmMatcher {
     String rewrite = translateToRE2Rewrite(replacement);
     if (rewrite != null) {
       byte[] rewriteBytes = rewrite.getBytes(StandardCharsets.UTF_8);
-      String result =
-          Re2Shim.replaceAll(pattern.nativeHandle(), inputUtf8, inputString, rewriteBytes).result();
+      String result = pattern.replaceAll(inputUtf8, inputString, rewriteBytes);
       this.matched = false;
       this.searchBytePos = inputUtf8.length + 1;
       return result;

@@ -9,6 +9,12 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -110,6 +116,43 @@ class CompilerPreparationTest {
     for (String name : new String[] {"onePassAnalysis", "forwardDfaSetup"}) {
       assertThat(field(pattern, name)).as("%s for %s", name, regex).isNotNull();
     }
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {"\\Gfoo", "\\G\\w+,", "\\G(a?)*b", "\\X", "a\\X+b", "(a?)*\\X", "\\b{g}a+"})
+  void programsTheForwardDfaCannotRunSkipItsSetup(String regex)
+      throws ReflectiveOperationException {
+    Pattern pattern = Pattern.compile(regex);
+    assertThat(pattern.forwardDfaSupported()).isFalse();
+    assertThat(field(pattern, "forwardDfaSetup")).isNull();
+    assertThat(field(pattern, "flatProg")).isNull();
+    assertThat(field(pattern, "flatDfaProg")).isNull();
+  }
+
+  @Test
+  void unsupportedReverseProbeDoesNotPrepareTheForwardDfa() throws ReflectiveOperationException {
+    Pattern pattern = Pattern.compile("\\X\\z");
+    String text = "a".repeat(2048);
+    Matcher matcher = pattern.matcher(text);
+    assertThat(matcher.find()).isTrue();
+    assertThat(matcher.start()).isEqualTo(text.length() - 1);
+    assertThat(matcher.end()).isEqualTo(text.length());
+    assertThat(field(pattern, "forwardDfaSetup")).isNull();
+    assertThat(field(pattern, "flatProg")).isNull();
+    assertThat(field(pattern, "reverseDfaSetup")).isNull();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"(?:[a&&b]\\X)|a+", "a+|(?:[a&&b]\\b{g})"})
+  void unreachableGraphemeInstructionsKeepTheEagerSetup(String regex)
+      throws ReflectiveOperationException {
+    // The source program has grapheme instructions, but flattening removes them.
+    Pattern pattern = Pattern.compile(regex);
+    assertThat(pattern.prog().hasGraphemeSemantics()).isTrue();
+    assertThat(pattern.forwardDfaSupported()).isTrue();
+    assertThat(field(pattern, "forwardDfaSetup")).isNotNull();
+    assertThat(((Prog) field(pattern, "flatProg")).hasGraphemeSemantics()).isFalse();
   }
 
   @ParameterizedTest
@@ -300,5 +343,84 @@ class CompilerPreparationTest {
     assertThat(setup.lowClassMap()).containsExactly(expected.lowClassMap());
     assertThat(setup.numClasses()).isEqualTo(expected.numClasses());
     assertThat(setup.splitUnicodeWordClasses()).isEqualTo(expected.splitUnicodeWordClasses());
+  }
+
+  @Test
+  void loopRegisterPatternsDeferFlatProgAndBuildLazilyConcurrently() throws Exception {
+    String budgetExceededRegex = "(?:".repeat(25) + "a?" + "|b?)*".repeat(25) + "y";
+    List<String> regexes = List.of("(a?)*b", "(?:(a?)*){20}y", budgetExceededRegex);
+    List<Boolean> expectedReliable = List.of(true, true, false);
+    for (int i = 0; i < regexes.size(); i++) {
+      String regex = regexes.get(i);
+      Pattern pattern = Pattern.compile(regex);
+      assertThat(pattern.prog().numLoopRegs()).as(regex).isPositive();
+      assertThat(pattern.dfaGroupZeroReliable()).as(regex).isEqualTo(expectedReliable.get(i));
+      assertThat(field(pattern, "flatProg")).as("deferred flatProg for %s", regex).isNull();
+      assertThat(field(pattern, "flatDfaProg")).as("eager flatDfaProg for %s", regex).isNotNull();
+      assertThat(pattern.flatDfaProg().numLoopRegs()).as(regex).isZero();
+    }
+
+    // Matching, captures, and direct NFA fallback work without forcing flatProg construction.
+    Pattern nfaLoopPattern =
+        Pattern.compile(
+            "(a?)*b", 0, EnginePathOptions.builder().bitState(false).onePass(false).build());
+    assertThat(field(nfaLoopPattern, "flatProg")).isNull();
+    Matcher findMatcher = nfaLoopPattern.matcher("x".repeat(4096) + "aaab");
+    assertThat(findMatcher.find()).isTrue();
+    assertThat(findMatcher.start()).isEqualTo(4096);
+    assertThat(findMatcher.end()).isEqualTo(4100);
+    // Final zero-width iteration of (a?)* updates group 1 to "" before empty-stop exits.
+    java.util.regex.Matcher jdkFind =
+        java.util.regex.Pattern.compile("(a?)*b").matcher("x".repeat(4096) + "aaab");
+    assertThat(jdkFind.find()).isTrue();
+    assertThat(findMatcher.group(1)).isEqualTo(jdkFind.group(1)).isEmpty();
+    assertThat(nfaLoopPattern.matcher("aab").matches()).isTrue();
+    assertThat(field(nfaLoopPattern, "flatProg")).isNull();
+
+    // Concurrent find(), matches(), NFA capture extraction, and lazy flatProg() share one instance.
+    Pattern concurrentPattern = Pattern.compile("(?:(a?)*){20}y");
+    assertThat(field(concurrentPattern, "flatProg")).isNull();
+    int threads = 16;
+    ExecutorService executor = Executors.newFixedThreadPool(threads);
+    CountDownLatch ready = new CountDownLatch(threads);
+    CountDownLatch start = new CountDownLatch(1);
+    try {
+      List<Future<Prog>> futures = new ArrayList<>();
+      for (int i = 0; i < threads; i++) {
+        int id = i;
+        futures.add(
+            executor.submit(() -> {
+              ready.countDown();
+              start.await();
+              Matcher find = concurrentPattern.matcher("x".repeat(300) + "aaay");
+              assertThat(find.find()).isTrue();
+              assertThat(find.start()).isEqualTo(300);
+              assertThat(find.end()).isEqualTo(304);
+              assertThat(find.group(1)).isEqualTo("");
+              assertThat(concurrentPattern.matcher("aaay").matches()).isTrue();
+              assertThat(concurrentPattern.matcher("x".repeat(300)).find()).isFalse();
+              Prog flat = concurrentPattern.flatProg();
+              assertThat(flat).isNotNull();
+              assertThat(flat.didFlatten()).isTrue();
+              assertThat(flat.numLoopRegs()).isPositive();
+              assertThat(flat).isNotSameAs(concurrentPattern.flatDfaProg());
+              if (id % 2 == 0) {
+                assertThat(concurrentPattern.nfaProg(concurrentPattern.prog()))
+                    .isSameAs(concurrentPattern.prog());
+              }
+              return flat;
+            }));
+      }
+      ready.await();
+      start.countDown();
+      Prog shared = futures.getFirst().get();
+      assertThat(field(concurrentPattern, "flatProg")).isSameAs(shared);
+      for (Future<Prog> future : futures) {
+        assertThat(future.get()).isSameAs(shared);
+      }
+    } finally {
+      start.countDown();
+      executor.shutdownNow();
+    }
   }
 }

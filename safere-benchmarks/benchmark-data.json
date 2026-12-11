@@ -5416,6 +5416,164 @@
         "length": 1048576
       },
       "shared": true
+    },
+    {
+      "id": "lineAnchorScan.bracket.lf.65536",
+      "recipe": {
+        "kind": "periodicAlternationToLength",
+        "hitUnit": "[worker-07] 2026-12-01T08:15:42.123Z WARN request timeout after 3000 ms path=/api/v2/orders/9817 user=alice region=eu-west-1   \n",
+        "missUnit": "2026-12-01T08:15:42.123Z INFO worker-07 request handled status=200 in 23 ms path=/api/v2/orders/9817 user=alice region=eu-west \n",
+        "hitInterval": 32,
+        "length": 65536
+      },
+      "shared": true
+    },
+    {
+      "id": "lineAnchorScan.bracket.crlf.65536",
+      "recipe": {
+        "kind": "periodicAlternationToLength",
+        "hitUnit": "[worker-07] 2026-12-01T08:15:42.123Z WARN request timeout after 3000 ms path=/api/v2/orders/9817 user=alice region=eu-west-1  \r\n",
+        "missUnit": "2026-12-01T08:15:42.123Z INFO worker-07 request handled status=200 in 23 ms path=/api/v2/orders/9817 user=alice region=eu-west\r\n",
+        "hitInterval": 32,
+        "length": 65536
+      },
+      "shared": true
+    },
+    {
+      "id": "lineAnchorScan.errorLog.lf.65536",
+      "recipe": {
+        "kind": "periodicAlternationToLength",
+        "hitUnit": "ERROR: 2026-12-01T08:15:42.123Z worker-07 request failed upstream timeout after 3000 ms path=/api/v2/orders/9817 user=alice    \n",
+        "missUnit": "INFO:  2026-12-01T08:15:42.123Z worker-07 request handled status=200 in 23 ms path=/api/v2/orders/9817 user=alice bytes=48213  \n",
+        "hitInterval": 32,
+        "length": 65536
+      },
+      "shared": true
+    },
+    {
+      "id": "lineAnchorScan.errorLog.crlf.65536",
+      "recipe": {
+        "kind": "periodicAlternationToLength",
+        "hitUnit": "ERROR: 2026-12-01T08:15:42.123Z worker-07 request failed upstream timeout after 3000 ms path=/api/v2/orders/9817 user=alice   \r\n",
+        "missUnit": "INFO:  2026-12-01T08:15:42.123Z worker-07 request handled status=200 in 23 ms path=/api/v2/orders/9817 user=alice bytes=48213 \r\n",
+        "hitInterval": 32,
+        "length": 65536
+      },
+      "shared": true
+    },
+    {
+      "id": "lineAnchorScan.errorLog.interiorNoise.lf.65536",
+      "recipe": {
+        "kind": "periodicAlternationToLength",
+        "hitUnit": "ERROR: 2026-12-01T08:15:42.123Z worker-07 request failed upstream timeout after 3000 ms path=/api/v2/orders/9817 user=alice    \n",
+        "missUnit": "INFO:  2026-12-01T08:15:42.123Z worker-07 msg=ERROR:ignored status=200 in 23 ms path=/api/v2/orders/9817 user=alice bytes=482  \n",
+        "hitInterval": 32,
+        "length": 65536
+      },
+      "shared": true
+    },
+    {
+      "id": "lineAnchorScan.commentClass.lf.65536",
+      "recipe": {
+        "kind": "periodicAlternationToLength",
+        "hitUnit": "# section configuration comment for worker-07 upstream timeout policy path=/api/v2/orders/9817 user=alice region=eu-west-1     \n",
+        "missUnit": "setting.worker_07.request_timeout_ms = 3000 path=/api/v2/orders/9817 user=alice region=eu-west-1 status=active enabled=true    \n",
+        "hitInterval": 32,
+        "length": 65536
+      },
+      "shared": true
+    },
+    {
+      "id": "lineAnchorScan.datedLog.lf.65536",
+      "recipe": {
+        "kind": "periodicAlternationToLength",
+        "hitUnit": "2026-12-01T08:15:42.123Z WARN worker-07 request timeout after 3000 ms path=/api/v2/orders/9817 user=alice region=eu-west-1     \n",
+        "missUnit": "INFO worker-07 request handled status=200 in 23 ms path=/api/v2/orders/9817 user=alice region=eu-west-1 bytes=48213 ok=true    \n",
+        "hitInterval": 32,
+        "length": 65536
+      },
+      "shared": true
+    },
+    {
+      "id": "lineAnchorScan.denseLines.lf.8192",
+      "recipe": {
+        "kind": "repeatToLength",
+        "unit": "a\n",
+        "length": 8192
+      },
+      "shared": true
+    },
+    {
+      "id": "lineAnchorScan.denseInterior.lf.8192",
+      "recipe": {
+        "kind": "repeatToLength",
+        "unit": "x[[[[[[[[[[[[[[\n",
+        "length": 8192
+      },
+      "shared": true
+    },
+    {
+      "id": "unicodeCaseFolding.skProse.noMatch.{size}",
+      "axes": {
+        "size": [
+          1024,
+          65536
+        ]
+      },
+      "recipe": {
+        "kind": "repeatToLength",
+        "unit": "The quick brown fox jumps over the lazy sleeping dog near the rocky creek bank. ",
+        "length": "{size}"
+      },
+      "shared": true
+    },
+    {
+      "id": "unicodeCaseFolding.skProse.match.{size}",
+      "axes": {
+        "size": [
+          1024,
+          65536
+        ]
+      },
+      "recipe": {
+        "kind": "suffixToLength",
+        "prefixUnit": "The quick brown fox jumps over the lazy sleeping dog near the rocky creek bank. ",
+        "suffix": "Sherlock",
+        "length": "{size}"
+      },
+      "shared": true
+    },
+    {
+      "id": "unicodeCaseFolding.skProse.sparse.{size}",
+      "axes": {
+        "size": [
+          65536
+        ]
+      },
+      "recipe": {
+        "kind": "periodicAlternationToLength",
+        "hitUnit": "The quick brown fox spotted Sherlock near the rocky creek bank in Baker Street. ",
+        "missUnit": "The quick brown fox jumps over the lazy sleeping dog near the rocky creek bank. ",
+        "hitInterval": 32,
+        "length": "{size}"
+      },
+      "shared": true
+    },
+    {
+      "id": "unicodeCaseFolding.skPrefix.match.{size}",
+      "axes": {
+        "size": [
+          1024,
+          65536
+        ]
+      },
+      "recipe": {
+        "kind": "suffixToLength",
+        "prefixUnit": "The quick brown fox jumps over the lazy sleeping dog near the rocky creek bank. ",
+        "suffix": "Kernel42",
+        "length": "{size}"
+      },
+      "shared": true
     }
   ],
   "workloads": [
@@ -26468,6 +26626,477 @@
         "size": [
           65536
         ]
+      }
+    },
+    {
+      "id": "LineAnchorScanBenchmark.bracket.lf.65536",
+      "operation": "findAllCount",
+      "patterns": [
+        "(?m)^\\[.*\\].*$"
+      ],
+      "inputs": [
+        "lineAnchorScan.bracket.lf.65536"
+      ],
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 16
+      }
+    },
+    {
+      "id": "LineAnchorScanBenchmark.bracket.crlf.65536",
+      "operation": "findAllCount",
+      "patterns": [
+        "(?m)^\\[.*\\].*$"
+      ],
+      "inputs": [
+        "lineAnchorScan.bracket.crlf.65536"
+      ],
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 16
+      }
+    },
+    {
+      "id": "LineAnchorScanBenchmark.bracket.unixLines.65536",
+      "operation": "findAllCount",
+      "patterns": [
+        {
+          "java": "(?dm)^\\[.*\\].*$",
+          "alternates": {
+            "re2": {
+              "pattern": "(?m)^\\[.*\\].*$",
+              "reason": "Only \\n ends a line for `.`, `^` and `$` in this engine, as with Java's UNIX_LINES"
+            },
+            "rust-regex": {
+              "pattern": "(?m)^\\[.*\\].*$",
+              "reason": "Only \\n ends a line for `.`, `^` and `$` in this engine, as with Java's UNIX_LINES"
+            },
+            "pcre2": {
+              "pattern": "(?m)^\\[.*\\].*$",
+              "reason": "Only \\n ends a line for `.`, `^` and `$` in this engine, as with Java's UNIX_LINES"
+            },
+            "dotnet": {
+              "pattern": "(?m)^\\[.*\\].*$",
+              "reason": "Only \\n ends a line for `.`, `^` and `$` in this engine, as with Java's UNIX_LINES"
+            }
+          }
+        }
+      ],
+      "inputs": [
+        "lineAnchorScan.bracket.lf.65536"
+      ],
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 16
+      }
+    },
+    {
+      "id": "LineAnchorScanBenchmark.errorPrefix.lf.65536",
+      "operation": "findAllCount",
+      "patterns": [
+        "(?m)^ERROR:.*$"
+      ],
+      "inputs": [
+        "lineAnchorScan.errorLog.lf.65536"
+      ],
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 16
+      }
+    },
+    {
+      "id": "LineAnchorScanBenchmark.errorPrefix.crlf.65536",
+      "operation": "findAllCount",
+      "patterns": [
+        "(?m)^ERROR:.*$"
+      ],
+      "inputs": [
+        "lineAnchorScan.errorLog.crlf.65536"
+      ],
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 16
+      }
+    },
+    {
+      "id": "LineAnchorScanBenchmark.errorPrefix.interiorNoise.65536",
+      "operation": "findAllCount",
+      "patterns": [
+        "(?m)^ERROR:.*$"
+      ],
+      "inputs": [
+        "lineAnchorScan.errorLog.interiorNoise.lf.65536"
+      ],
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 16
+      }
+    },
+    {
+      "id": "LineAnchorScanBenchmark.commentClass.lf.65536",
+      "operation": "findAllCount",
+      "patterns": [
+        "(?m)^[#;].*$"
+      ],
+      "inputs": [
+        "lineAnchorScan.commentClass.lf.65536"
+      ],
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 16
+      }
+    },
+    {
+      "id": "LineAnchorScanBenchmark.datedLog.{pattern}.65536",
+      "operation": "findAllCount",
+      "patterns": [
+        "{pattern}"
+      ],
+      "inputs": [
+        "lineAnchorScan.datedLog.lf.65536"
+      ],
+      "axes": {
+        "pattern": [
+          {
+            "id": "multiline",
+            "value": "(?m)^\\d{4}-.*$"
+          },
+          {
+            "id": "unixLinesMultiline",
+            "value": {
+              "java": "(?dm)^\\d{4}-.*$",
+              "alternates": {
+                "re2": {
+                  "pattern": "(?m)^\\d{4}-.*$",
+                  "reason": "Only \\n ends a line for `.`, `^` and `$` in this engine, as with Java's UNIX_LINES"
+                },
+                "rust-regex": {
+                  "pattern": "(?m)^\\d{4}-.*$",
+                  "reason": "Only \\n ends a line for `.`, `^` and `$` in this engine, as with Java's UNIX_LINES"
+                },
+                "pcre2": {
+                  "pattern": "(?m)^\\d{4}-.*$",
+                  "reason": "Only \\n ends a line for `.`, `^` and `$` in this engine, as with Java's UNIX_LINES"
+                },
+                "dotnet": {
+                  "pattern": "(?m)^\\d{4}-.*$",
+                  "reason": "Only \\n ends a line for `.`, `^` and `$` in this engine, as with Java's UNIX_LINES"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 16
+      }
+    },
+    {
+      "id": "LineAnchorScanBenchmark.denseLines.lf.8192",
+      "operation": "findAllCount",
+      "patterns": [
+        "(?m)^a"
+      ],
+      "inputs": [
+        "lineAnchorScan.denseLines.lf.8192"
+      ],
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 4096
+      }
+    },
+    {
+      "id": "LineAnchorScanBenchmark.denseInterior.lf.8192",
+      "operation": "find",
+      "patterns": [
+        "(?m)^\\[.*$"
+      ],
+      "inputs": [
+        "lineAnchorScan.denseInterior.lf.8192"
+      ],
+      "resultConsumption": "boolean",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "UnicodeCaseFoldingBenchmark.skLiteralFind.noMatch.{size}",
+      "operation": "find",
+      "patterns": [
+        {
+          "java": "(?iu)sherlock",
+          "alternates": {
+            "re2": {
+              "pattern": "(?i)sherlock",
+              "reason": "RE2 uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
+            },
+            "pcre2": {
+              "pattern": "(?i)sherlock",
+              "reason": "PCRE2 in UTF mode uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
+            }
+          }
+        }
+      ],
+      "inputs": [
+        "unicodeCaseFolding.skProse.noMatch.{size}"
+      ],
+      "axes": {
+        "size": [
+          1024,
+          65536
+        ]
+      },
+      "resultConsumption": "boolean",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "UnicodeCaseFoldingBenchmark.skLiteralFind.match.{size}",
+      "operation": "find",
+      "patterns": [
+        {
+          "java": "(?iu)sherlock",
+          "alternates": {
+            "re2": {
+              "pattern": "(?i)sherlock",
+              "reason": "RE2 uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
+            },
+            "pcre2": {
+              "pattern": "(?i)sherlock",
+              "reason": "PCRE2 in UTF mode uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
+            }
+          }
+        }
+      ],
+      "inputs": [
+        "unicodeCaseFolding.skProse.match.{size}"
+      ],
+      "axes": {
+        "size": [
+          1024,
+          65536
+        ]
+      },
+      "resultConsumption": "boolean",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "UnicodeCaseFoldingBenchmark.skLiteralFindAll.{size}",
+      "operation": "findAllCount",
+      "patterns": [
+        {
+          "java": "(?iu)sherlock",
+          "alternates": {
+            "re2": {
+              "pattern": "(?i)sherlock",
+              "reason": "RE2 uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
+            },
+            "pcre2": {
+              "pattern": "(?i)sherlock",
+              "reason": "PCRE2 in UTF mode uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
+            }
+          }
+        }
+      ],
+      "inputs": [
+        "unicodeCaseFolding.skProse.sparse.{size}"
+      ],
+      "axes": {
+        "size": [
+          65536
+        ]
+      },
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 26
+      }
+    },
+    {
+      "id": "UnicodeCaseFoldingBenchmark.skPrefixFind.noMatch.{size}",
+      "operation": "find",
+      "patterns": [
+        {
+          "java": "(?iu)https://\\S+",
+          "alternates": {
+            "re2": {
+              "pattern": "(?i)https://\\S+",
+              "reason": "RE2 uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
+            },
+            "pcre2": {
+              "pattern": "(?i)https://\\S+",
+              "reason": "PCRE2 in UTF mode uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
+            }
+          }
+        }
+      ],
+      "inputs": [
+        "unicodeCaseFolding.skProse.noMatch.{size}"
+      ],
+      "axes": {
+        "size": [
+          1024,
+          65536
+        ]
+      },
+      "resultConsumption": "boolean",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "UnicodeCaseFoldingBenchmark.skPrefixFind.match.{size}",
+      "operation": "find",
+      "patterns": [
+        {
+          "java": "(?iu)kernel\\d+",
+          "alternates": {
+            "re2": {
+              "pattern": "(?i)kernel\\d+",
+              "reason": "RE2 uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
+            },
+            "pcre2": {
+              "pattern": "(?i)kernel\\d+",
+              "reason": "PCRE2 in UTF mode uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
+            }
+          }
+        }
+      ],
+      "inputs": [
+        "unicodeCaseFolding.skPrefix.match.{size}"
+      ],
+      "axes": {
+        "size": [
+          1024,
+          65536
+        ]
+      },
+      "resultConsumption": "boolean",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "boolean",
+        "value": true
       }
     }
   ]

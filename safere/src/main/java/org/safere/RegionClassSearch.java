@@ -7,7 +7,7 @@ package org.safere;
 
 import java.util.IdentityHashMap;
 
-/** Scalar-class existence checks for opaque grapheme searches, in original-input coordinates. */
+/** Required-class existence checks for opaque grapheme searches, in original-input coordinates. */
 final class RegionClassSearch {
   // At most one entry per required class in the compiled pattern. Region changes retain entries;
   // input and pattern changes discard this object. Ordinary String scanners carry no memo state.
@@ -24,14 +24,14 @@ final class RegionClassSearch {
       return false;
     }
     long first = input.decodeForward(start, end);
-    if (contains(cc, InputScanner.codePoint(first))) {
+    if (matchesEdge(cc, InputScanner.codePoint(first))) {
       return true;
     }
     // Existence does not require the leftmost occurrence. Probe the terminal code point before
     // scanning: an exposed high surrogate is a witness even when an early NFA match uses a low
     // half of a pair. This avoids delaying that first result with a scan of the entire region.
     long last = input.decodeBackward(end, start);
-    if (contains(cc, InputScanner.codePoint(last))) {
+    if (matchesEdge(cc, InputScanner.codePoint(last))) {
       return true;
     }
     int from = InputScanner.position(first);
@@ -49,15 +49,12 @@ final class RegionClassSearch {
     if (scan != null && from < scan.start && limit > scan.start) {
       // Extend an overlapping absent interval leftward before reusing its tail. Both endpoints
       // are full-input scalar boundaries, so region-local surrogate decoding cannot change it.
-      for (int pos = from; pos < scan.start; ) {
-        long decoded = input.decodeForward(pos, scan.start);
-        if (contains(cc, InputScanner.codePoint(decoded))) {
-          scan.start = from;
-          scan.stop = pos;
-          scan.hit = true;
-          return true;
-        }
-        pos = InputScanner.position(decoded);
+      int hit = firstHit(cc, input, from, scan.start);
+      if (hit >= 0) {
+        scan.start = from;
+        scan.stop = hit;
+        scan.hit = true;
+        return true;
       }
       scan.start = from;
     }
@@ -77,18 +74,35 @@ final class RegionClassSearch {
       scans.put(cc, scan);
     }
     scan.start = scanStart;
-    scan.stop = limit;
-    scan.hit = false;
+    int hit = firstHit(cc, input, from, limit);
+    scan.stop = hit >= 0 ? hit : limit;
+    scan.hit = hit >= 0;
+    return scan.hit;
+  }
+
+  private static int firstHit(
+      RejectPrefilter.CharClass cc, InputScanner input, int from, int limit) {
+    if (cc.utf16CodeUnitScan() && input instanceof StringInputScanner stringInput) {
+      if (cc.singleUtf16() >= 0) {
+        return stringInput.indexOfCodeUnit((char) cc.singleUtf16(), from, limit);
+      }
+      return stringInput.indexOfCodeUnitClass(cc.ranges(), cc.bitmap0(), cc.bitmap1(), from, limit);
+    }
     for (int pos = from; pos < limit; ) {
       long decoded = input.decodeForward(pos, limit);
       if (contains(cc, InputScanner.codePoint(decoded))) {
-        scan.stop = pos;
-        scan.hit = true;
-        return true;
+        return pos;
       }
       pos = InputScanner.position(decoded);
     }
-    return false;
+    return -1;
+  }
+
+  private static boolean matchesEdge(RejectPrefilter.CharClass cc, int codePoint) {
+    return contains(cc, codePoint)
+        || (cc.utf16CodeUnitScan()
+            && codePoint >= Character.MIN_SUPPLEMENTARY_CODE_POINT
+            && contains(cc, Character.lowSurrogate(codePoint)));
   }
 
   private static boolean contains(RejectPrefilter.CharClass cc, int codePoint) {

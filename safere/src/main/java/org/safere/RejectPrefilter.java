@@ -137,21 +137,67 @@ sealed interface RejectPrefilter
     return filter;
   }
 
+  /**
+   * Drops any {@link Literal} whose required substring is contained in {@code coveredLiteral}, so
+   * UTF-8 {@code find()} does not scan the whole input twice when a {@link
+   * Utf8StartAccelerator.FixedOffset} accelerator already searches for {@code coveredLiteral}.
+   */
+  static RejectPrefilter withoutLiteral(RejectPrefilter filter, String coveredLiteral) {
+    if (filter instanceof Literal lit && coveredLiteral.contains(lit.literal())) {
+      return null;
+    }
+    if (filter instanceof Composite(RejectPrefilter[] filters)) {
+      List<RejectPrefilter> kept = null;
+      for (int i = 0; i < filters.length; i++) {
+        if (filters[i] instanceof Literal lit && coveredLiteral.contains(lit.literal())) {
+          if (kept == null) {
+            kept = new ArrayList<>(filters.length - 1);
+            for (int j = 0; j < i; j++) {
+              kept.add(filters[j]);
+            }
+          }
+        } else if (kept != null) {
+          kept.add(filters[i]);
+        }
+      }
+      if (kept == null) {
+        return filter;
+      }
+      if (kept.isEmpty()) {
+        return null;
+      }
+      return kept.size() == 1
+          ? kept.getFirst()
+          : new Composite(kept.toArray(RejectPrefilter[]::new));
+    }
+    return filter;
+  }
+
   static RejectPrefilter create(MultiAnchorDescriptor descriptor) {
+    return create(descriptor, false);
+  }
+
+  static RejectPrefilter create(MultiAnchorDescriptor descriptor, boolean searchesEveryUtf16Unit) {
     if (descriptor == null) {
       return null;
     }
-    return create(descriptor.rejectPlan());
+    return create(descriptor.rejectPlan(), searchesEveryUtf16Unit);
   }
 
   static RejectPrefilter create(MultiAnchorDescriptor.RejectPlan plan) {
+    return create(plan, false);
+  }
+
+  static RejectPrefilter create(
+      MultiAnchorDescriptor.RejectPlan plan, boolean searchesEveryUtf16Unit) {
     if (plan == null || plan instanceof MultiAnchorDescriptor.RejectPlan.None) {
       return null;
     }
     return switch (plan) {
       case MultiAnchorDescriptor.RejectPlan.None ignored -> null;
       case MultiAnchorDescriptor.RejectPlan.RequiredLiteral l -> Literal.create(l.literal());
-      case MultiAnchorDescriptor.RejectPlan.RequiredCharClass c -> CharClass.create(c.scanInfo());
+      case MultiAnchorDescriptor.RejectPlan.RequiredCharClass c ->
+          CharClass.create(c.scanInfo(), searchesEveryUtf16Unit);
       case MultiAnchorDescriptor.RejectPlan.DisjointLiterals d ->
           DisjointLiterals.create(d.literals());
       case MultiAnchorDescriptor.RejectPlan.EndAnchoredSuffix s ->
@@ -161,7 +207,7 @@ sealed interface RejectPrefilter
       case MultiAnchorDescriptor.RejectPlan.Composite comp -> {
         List<RejectPrefilter> list = new ArrayList<>();
         for (MultiAnchorDescriptor.RejectPlan p : comp.plans()) {
-          RejectPrefilter filter = create(p);
+          RejectPrefilter filter = create(p, searchesEveryUtf16Unit);
           if (filter != null) {
             if (filter instanceof Composite subComp) {
               list.addAll(List.of(subComp.filters()));
@@ -252,18 +298,47 @@ sealed interface RejectPrefilter
       long bitmap1,
       int singleAscii,
       char[] smallChars,
-      byte[] nonAsciiUtf8)
+      byte[] nonAsciiUtf8,
+      boolean utf16CodeUnitScan,
+      int singleUtf16)
       implements RejectPrefilter {
 
     static CharClass create(CharClassScanInfo scanInfo) {
+      return create(scanInfo, false);
+    }
+
+    static CharClass create(CharClassScanInfo scanInfo, boolean searchesEveryUtf16Unit) {
       char[] small = smallChars(scanInfo);
+      int[] ranges = scanInfo.ranges();
+      boolean utf16CodeUnitScan = searchesEveryUtf16Unit && overlapsLowSurrogate(ranges);
+      int singleUtf16 = utf16CodeUnitScan ? singleBmpChar(ranges) : -1;
       return new CharClass(
-          scanInfo.ranges(),
+          ranges,
           scanInfo.bitmap0(),
           scanInfo.bitmap1(),
           singleAscii(scanInfo),
           small,
-          nonAsciiUtf8OfMixedPair(small));
+          nonAsciiUtf8OfMixedPair(small),
+          utf16CodeUnitScan,
+          singleUtf16);
+    }
+
+    static boolean overlapsLowSurrogate(int[] ranges) {
+      for (int i = 0; i < ranges.length; i += 2) {
+        if (ranges[i] > Character.MAX_LOW_SURROGATE) {
+          break;
+        }
+        if (ranges[i + 1] >= Character.MIN_LOW_SURROGATE) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    static int singleBmpChar(int[] ranges) {
+      return ranges.length == 2 && ranges[0] == ranges[1] && ranges[0] <= Character.MAX_VALUE
+          ? ranges[0]
+          : -1;
     }
 
     /**
@@ -308,6 +383,18 @@ sealed interface RejectPrefilter
     }
 
     @Override
+    @MaxBytecodeSize(
+        value = 240,
+        reason =
+            "HotSpot C2 inlines hot callees up to FreqInlineSize (325) bytes."
+                + " Matcher.rejectFindFrom and Pattern.findWithoutDiagnostics call this on every"
+                + " CharClass-prefiltered find(); crossing 325 bytes prevented inlining and"
+                + " regressed short and long CharClass-reject benchmarks"
+                + " (CaptureDemandBenchmark.nullable.*.reject.128,"
+                + " MatcherApiBenchmark.fixedRegion.requiredLiteralAbsent.32768,"
+                + " UnicodePrefixBenchmark.cjk,"
+                + " RealWorldRegexBenchmark.runBenchmark.mapFieldPath.noMatch). Keep cold UTF-16"
+                + " code-unit scan branches in helpers.")
     public boolean canReject(
         String text, InputScanner scanner, int searchFrom, EnginePathOptions options) {
       if (!options.charClassMatchFastPaths()) {
@@ -318,6 +405,9 @@ sealed interface RejectPrefilter
           return rejectsSmall(text, searchFrom);
         }
         int length = text.length();
+        if (utf16CodeUnitScan) {
+          return canRejectUtf16CodeUnit(text, searchFrom, length);
+        }
         return (singleAscii >= 0
                 ? StringInputScanner.indexOfAscii(text, singleAscii, searchFrom, length)
                 : StringInputScanner.indexOfCodePointClass(
@@ -329,6 +419,9 @@ sealed interface RejectPrefilter
       }
       if (scanner != null) {
         int limit = scanner.length();
+        if (utf16CodeUnitScan) {
+          return canRejectUtf16CodeUnit(scanner, searchFrom, limit);
+        }
         return (singleAscii >= 0
                 ? scanner.indexOfAscii(singleAscii, searchFrom, limit)
                 : scanner.indexOfCodePointClass(ranges, bitmap0, bitmap1, searchFrom, limit))
@@ -337,17 +430,39 @@ sealed interface RejectPrefilter
       return false;
     }
 
+    private boolean canRejectUtf16CodeUnit(String text, int searchFrom, int length) {
+      return (singleUtf16 >= 0
+              ? StringInputScanner.indexOfCodeUnit(text, (char) singleUtf16, searchFrom, length)
+              : StringInputScanner.indexOfCodeUnitClass(
+                  text, ranges, bitmap0, bitmap1, searchFrom, length))
+          < 0;
+    }
+
+    private boolean canRejectUtf16CodeUnit(InputScanner scanner, int searchFrom, int limit) {
+      if (scanner instanceof StringRegionInputScanner regionScanner) {
+        return (singleUtf16 >= 0
+                ? regionScanner.indexOfCodeUnit((char) singleUtf16, searchFrom, limit)
+                : regionScanner.indexOfCodeUnitClass(ranges, bitmap0, bitmap1, searchFrom, limit))
+            < 0;
+      }
+      if (scanner instanceof StringInputScanner stringScanner) {
+        return (singleUtf16 >= 0
+                ? stringScanner.indexOfCodeUnit((char) singleUtf16, searchFrom, limit)
+                : stringScanner.indexOfCodeUnitClass(ranges, bitmap0, bitmap1, searchFrom, limit))
+            < 0;
+      }
+      return false;
+    }
+
     private boolean rejectsRegion(
         InputScanner scanner, int start, int end, RegionClassSearch searches) {
+      if (utf16CodeUnitScan && !(scanner instanceof StringInputScanner)) {
+        return false;
+      }
       // Only low-surrogate membership distinguishes scalar rejection from the grapheme NFA's
       // UTF-16 candidate policy. Leave unrelated classes on the existing engine path.
-      for (int i = 0; i < ranges.length; i += 2) {
-        if (ranges[i] > Character.MAX_LOW_SURROGATE) {
-          break;
-        }
-        if (ranges[i + 1] >= Character.MIN_LOW_SURROGATE) {
-          return !searches.contains(this, scanner, start, end);
-        }
+      if (overlapsLowSurrogate(ranges)) {
+        return !searches.contains(this, scanner, start, end);
       }
       return false;
     }

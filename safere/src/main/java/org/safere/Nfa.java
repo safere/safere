@@ -682,9 +682,12 @@ final class Nfa {
    * Search variant for programs consuming grapheme clusters.
    *
    * <p>Active threads consume Unicode code points. Unanchored String searches start candidates at
-   * every Java character offset to match {@link java.util.regex.Matcher}'s character-index search
-   * contract for grapheme constructs. A boundary assertion alone does not introduce new candidate
-   * starts. Programs containing only scalar consumers and {@code \b{g}} use {@link #doSearch}.
+   * every Java character offset when {@link Prog#searchesEveryUtf16Unit()} is true (matching {@link
+   * java.util.regex.Matcher}'s {@code Start} loop), and at code-point boundaries (plus the initial
+   * {@code start} cursor) otherwise (matching {@link java.util.regex.Matcher}'s {@code StartS} loop
+   * and SafeRE's code-point reject prefilters). A boundary assertion alone does not introduce new
+   * candidate starts. Programs containing only scalar consumers and {@code \b{g}} use {@link
+   * #doSearch}.
    */
   private void doSearchEveryCharPosition(boolean anchored, FindTailMemo tailMemo) {
     InputScanner text = context.text();
@@ -706,6 +709,7 @@ final class Nfa {
 
     int endPos = context.endPos();
     boolean isUtf8 = text instanceof Utf8InputScanner;
+    boolean skipMidSurrogateStarts = !isUtf8 && !prog.searchesEveryUtf16Unit();
     int pos = start;
     while (pos < endPos + 2) {
       if (WorkCounterConfig.ENABLED) {
@@ -716,7 +720,9 @@ final class Nfa {
       } else {
         mergeDelayedQueue(delayedBuffer, pos, runq);
       }
-      if (!matched && pos <= lastStartPos) {
+      if (!matched
+          && pos <= lastStartPos
+          && (!skipMidSurrogateStarts || pos == start || text.isCodePointBoundary(pos))) {
         Arrays.fill(initialCap, -1);
         initialCap[0] = pos;
         addToThreadq(runq, prog.start(), text, pos, initialCap, false);

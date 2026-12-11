@@ -441,6 +441,44 @@ public final class FindSequenceFuzzer {
     }
   }
 
+  @FuzzTest(maxDuration = "30s")
+  void anchoredFindBeforeTrailingTerminator(FuzzedDataProvider data) {
+    String start = data.pickValue(List.of("^", "\\A"));
+    String body =
+        data.pickValue(
+            List.of("[^\\n]+", "([^\\n]+)", "[^\\r\\n]+\\r?", "([^\\r\\n]+)(\\r)?", "a\\s?"));
+    String end = data.pickValue(List.of("$", "\\Z", "\\z"));
+    int flags = data.consumeBoolean() ? java.util.regex.Pattern.UNIX_LINES : 0;
+    String content = data.pickValue(List.of("a", "a a", "é", "😀", ""));
+    String terminator =
+        data.pickValue(List.of("\r\n", "\n", "\r", "\u0085", "\u2028", "\u2029", ""));
+    String suffix = data.pickValue(List.of("", "\n", "x"));
+    var pattern = FuzzSupport.compileRequired(start + body + end, flags);
+    String input = content + terminator + suffix;
+    var matcher = pattern.matcher(input);
+    while (matcher.find()) {}
+    pattern.matcher(input).matches();
+    pattern.matcher(input).replaceAll("<$0>");
+  }
+
+  @FuzzTest(maxDuration = "30s")
+  void foldedClassGraphemeCandidateStarts(FuzzedDataProvider data) {
+    String member =
+        data.pickValue(List.of("A", "a", "I", "i", "K", "k", "S", "s", "\u00B5", "ß", "ÿ"));
+    String characterClass = data.pickValue(List.of("[" + member + "]", "[[" + member + "]&&[q]]"));
+    String branch = "(?iu:" + characterClass + data.pickValue(List.of("", "{0}", "?z")) + ")";
+    String clusters = data.pickValue(List.of("\\X\\X", "(\\X)(\\X)", "(?:\\X){2}"));
+    String regex = data.consumeBoolean() ? clusters + "|" + branch : branch + "|" + clusters;
+    String input =
+        data.pickValue(List.of("🇺🇸", "🇨🇦", "🇫🇷")) + data.pickValue(List.of("", "z"));
+    var matcher = FuzzSupport.compileRequired(regex, 0).matcher(input);
+    while (matcher.find()) {
+      matcher.start();
+      matcher.end();
+    }
+    matcher.find(1);
+  }
+
   /**
    * Alternates a branch that can end after CRLF with a branch that has an internal {@code \b{g}}
    * and, optionally, an empty branch, then compares find, replacement and split with the JDK and

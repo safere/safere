@@ -162,10 +162,10 @@ final class Ascii {
       }
       char current = text.charAt(position);
       char lower = toLowerCase(current);
-      while (matched > 0 && lower != prefix.charAt(matched)) {
+      while (matched > 0 && lower != toLowerCase(prefix.charAt(matched))) {
         matched = failure[matched - 1];
       }
-      if (lower == prefix.charAt(matched)) {
+      if (lower == toLowerCase(prefix.charAt(matched))) {
         matched++;
         if (matched == prefixLen) {
           return position - prefixLen + 1;

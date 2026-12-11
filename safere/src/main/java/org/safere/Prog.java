@@ -46,6 +46,7 @@ final class Prog {
   private int numLoopRegs;
   private boolean hasGraphemeSemantics;
   private boolean hasGraphemeClusterInstruction;
+  private boolean hasSupplementary;
   private boolean hasWordBoundary;
   private boolean hasTextAnchor;
   private boolean hasEmptyWidth;
@@ -86,6 +87,7 @@ final class Prog {
     this.numLoopRegs = other.numLoopRegs;
     this.hasGraphemeSemantics = other.hasGraphemeSemantics;
     this.hasGraphemeClusterInstruction = other.hasGraphemeClusterInstruction;
+    this.hasSupplementary = other.hasSupplementary;
     this.hasWordBoundary = other.hasWordBoundary;
     this.hasTextAnchor = other.hasTextAnchor;
     this.hasEmptyWidth = other.hasEmptyWidth;
@@ -346,6 +348,22 @@ final class Prog {
   /** Returns true if this program contains a consuming {@code \X} instruction. */
   boolean hasGraphemeClusterInstruction() {
     return hasGraphemeClusterInstruction;
+  }
+
+  /**
+   * Records whether the source pattern uses supplementary/surrogate code-point candidate stepping,
+   * matching {@link java.util.regex.Pattern}'s search policy.
+   */
+  void setHasSupplementary(boolean hasSupplementary) {
+    this.hasSupplementary = hasSupplementary;
+  }
+
+  /**
+   * Returns true if unanchored UTF-16 searches step candidate starts by every UTF-16 code unit,
+   * including the low half of an intact surrogate pair.
+   */
+  boolean searchesEveryUtf16Unit() {
+    return hasGraphemeClusterInstruction && !hasSupplementary;
   }
 
   private boolean computeHasGraphemeSemantics() {

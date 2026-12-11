@@ -9,6 +9,7 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.lang.ref.Cleaner;
+import java.lang.ref.Reference;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -27,6 +28,7 @@ public final class RE2FfmPattern {
 
   private final String patternString;
   private final int flags;
+  // The cleaner can free this handle as soon as its owning pattern becomes unreachable.
   private final MemorySegment nativeHandle;
   private final int numGroups;
 
@@ -133,6 +135,8 @@ public final class RE2FfmPattern {
         }
         maxMatches *= 2;
       }
+    } finally {
+      Reference.reachabilityFence(this);
     }
 
     List<String> parts = new ArrayList<>();
@@ -180,9 +184,37 @@ public final class RE2FfmPattern {
     return flags;
   }
 
-  /** Returns the native RE2 handle. Package-private for use by {@link RE2FfmMatcher}. */
-  MemorySegment nativeHandle() {
-    return nativeHandle;
+  boolean match(
+      byte[] inputUtf8, int regionStart, int regionEnd, int start, int anchor, int[] byteOffsets) {
+    try (Arena arena = Arena.ofConfined()) {
+      MemorySegment textSeg = arena.allocateFrom(ValueLayout.JAVA_BYTE, inputUtf8);
+      MemorySegment matchesSeg = arena.allocate(ValueLayout.JAVA_INT, byteOffsets.length);
+      boolean matched =
+          Re2Shim.match(
+              nativeHandle,
+              textSeg,
+              inputUtf8.length,
+              regionStart,
+              regionEnd,
+              start,
+              anchor,
+              matchesSeg,
+              numGroups);
+      if (matched) {
+        MemorySegment.copy(matchesSeg, ValueLayout.JAVA_INT, 0, byteOffsets, 0, byteOffsets.length);
+      }
+      return matched;
+    } finally {
+      Reference.reachabilityFence(this);
+    }
+  }
+
+  String replaceAll(byte[] inputUtf8, String input, byte[] rewriteBytes) {
+    try {
+      return Re2Shim.replaceAll(nativeHandle, inputUtf8, input, rewriteBytes).result();
+    } finally {
+      Reference.reachabilityFence(this);
+    }
   }
 
   /** Returns the number of capturing groups. */

@@ -39,8 +39,14 @@ final class MultiAnchorCompiler {
 
   private static final int MAX_LEADING_CLASS_RUNES = 150_000;
 
-  record PrefixResult(String prefix, boolean foldCase) {
-    static final PrefixResult NO_PREFIX = new PrefixResult(null, false);
+  record PrefixResult(
+      String prefix, boolean foldCase, boolean unicodeFold, boolean utf8Compatible) {
+    static final PrefixResult NO_PREFIX = new PrefixResult(null, false, false, true);
+
+    /** Convenience constructor for ASCII-only or uniform-UTF-8-width folded prefixes. */
+    PrefixResult(String prefix, boolean foldCase) {
+      this(prefix, foldCase, foldCase && prefix != null && !Ascii.isAscii(prefix), true);
+    }
   }
 
   @SuppressWarnings("ArrayRecordComponent")
@@ -152,6 +158,10 @@ final class MultiAnchorCompiler {
   }
 
   static MultiAnchorDescriptor compile(Regexp re, int flags) {
+    return compile(re, flags, false);
+  }
+
+  static MultiAnchorDescriptor compile(Regexp re, int flags, boolean hasWordBoundary) {
     if (re == null) {
       return null;
     }
@@ -168,7 +178,8 @@ final class MultiAnchorCompiler {
             && node.subs.get(0).op == RegexpOp.BEGIN_TEXT;
 
     Analysis analysis = analyze(factored, flags);
-    MultiAnchorDescriptor.StartPlan startPlan = extractStartPlan(factored, true, analysis.root());
+    MultiAnchorDescriptor.StartPlan startPlan =
+        extractStartPlan(factored, true, analysis.root(), hasWordBoundary);
     MultiAnchorDescriptor.RejectPlan rejectPlan =
         extractRejectPlan(factored, startPlan, anchorStart, analysis);
 
@@ -192,11 +203,14 @@ final class MultiAnchorCompiler {
     if (metadataAst == null) {
       return MultiAnchorDescriptor.StartPlan.None.INSTANCE;
     }
-    return extractStartPlan(metadataAst, allowLeadingExpansion, analyze(metadataAst));
+    return extractStartPlan(metadataAst, allowLeadingExpansion, analyze(metadataAst), false);
   }
 
   private static MultiAnchorDescriptor.StartPlan extractStartPlan(
-      Regexp metadataAst, boolean allowLeadingExpansion, NodeAnalysis analysis) {
+      Regexp metadataAst,
+      boolean allowLeadingExpansion,
+      NodeAnalysis analysis,
+      boolean hasWordBoundary) {
     StartFacets start = analysis.start();
 
     if (start.startAcceleration() != null) {
@@ -207,11 +221,14 @@ final class MultiAnchorCompiler {
           return leadingExpansion;
         }
       }
-      return new MultiAnchorDescriptor.StartPlan.LineAnchor(start.startAcceleration());
+      return new MultiAnchorDescriptor.StartPlan.LineAnchor(
+          start.startAcceleration(), extractLineAnchorInnerPlan(start, hasWordBoundary));
     }
 
     String prefix = start.prefix().prefix();
     boolean prefixFoldCase = start.prefix().foldCase();
+    boolean prefixUnicodeFold = start.prefix().unicodeFold();
+    boolean prefixUtf8Compatible = start.prefix().utf8Compatible();
     FixedOffsetLiteral fol = start.fixedOffsetLiteral();
 
     boolean prefixPoisonous =
@@ -265,7 +282,13 @@ final class MultiAnchorCompiler {
     }
 
     if (prefix != null && !prefixPoisonous) {
-      return new MultiAnchorDescriptor.StartPlan.Literal(prefix, prefixFoldCase);
+      StartPlan utf8Fallback =
+          prefixUtf8Compatible
+              ? null
+              : extractUtf8FallbackPlan(
+                  prefix, fol, folPoisonous, start.charClassPrefix(), leadingLiteral);
+      return new MultiAnchorDescriptor.StartPlan.Literal(
+          prefix, prefixFoldCase, prefixUnicodeFold, prefixUtf8Compatible, utf8Fallback);
     }
 
     ClassAnchor classAnchor = analysis.classAnchor();
@@ -346,7 +369,14 @@ final class MultiAnchorCompiler {
     CharClassScanInfo requiredMatchClass = null;
     if (!anchorStart && !skipRequiredCharClass && endAnchoredCharClass == null) {
       CharClass reqClass = reject.bestRequiredClass();
-      if (reqClass != null) {
+      // Line-anchor fallback checks only the first unit of an exact literal. Drop a class
+      // already required at that position, and keep independent filters for the rest of the match.
+      boolean lineAnchorLiteralStartsInRequiredClass =
+          reqClass != null
+              && startPlan instanceof StartPlan.LineAnchor
+              && drivingLiteral != null
+              && reqClass.contains(drivingLiteral.codePointAt(0));
+      if (reqClass != null && !lineAnchorLiteralStartsInRequiredClass) {
         if (ccPrefix == null) {
           requiredMatchClass = CharClassScanInfo.fromCharClass(reqClass);
         } else {
@@ -417,6 +447,82 @@ final class MultiAnchorCompiler {
   }
 
   /**
+   * Computes the UTF-8 start plan for a folded {@link StartPlan.Literal} whose String prefix spans
+   * characters with non-uniform UTF-8 fold widths (such as {@code s}/{@code S}/{@code U+017F} or
+   * {@code k}/{@code K}/{@code U+212A}).
+   *
+   * <p>Re-evaluates the trimmed UTF-8-uniform leading prefix against any non-poisonous fixed-offset
+   * exact literal so UTF-8 keeps the exact fixed-offset filter whenever the trimmed prefix shrinks
+   * to a character class, becomes poisonous, or loses selectivity to the fixed-offset literal.
+   */
+  private static MultiAnchorDescriptor.StartPlan extractUtf8FallbackPlan(
+      String prefix,
+      FixedOffsetLiteral fol,
+      boolean folPoisonous,
+      CharClassScanInfo charClassPrefix,
+      String leadingLiteral) {
+    String utf8Prefix = utf8UniformFoldPrefix(prefix);
+    boolean utf8PrefixEmpty = utf8Prefix.isEmpty();
+    boolean utf8PrefixPoisonous =
+        !utf8PrefixEmpty && RarityOracle.isPoisonousAnchor(utf8Prefix, true);
+    if (fol != null && !folPoisonous) {
+      if (utf8PrefixEmpty
+          || utf8PrefixPoisonous
+          || RarityOracle.literalSelectivityScore(fol.literal())
+              > RarityOracle.literalSelectivityScore(utf8Prefix, true)) {
+        return new MultiAnchorDescriptor.StartPlan.FixedOffset(
+            new Pattern.FixedOffsetLiteral(
+                fol.literal(), fol.minOffset(), fol.maxOffset(), fol.discreteOffsets()),
+            charClassPrefix,
+            leadingLiteral);
+      }
+    }
+    if (!utf8PrefixEmpty) {
+      if (utf8PrefixPoisonous) {
+        return MultiAnchorDescriptor.StartPlan.None.INSTANCE;
+      }
+      return new MultiAnchorDescriptor.StartPlan.Literal(utf8Prefix, true);
+    }
+    return charClassPrefix != null
+        ? new MultiAnchorDescriptor.StartPlan.CharClass(charClassPrefix)
+        : MultiAnchorDescriptor.StartPlan.None.INSTANCE;
+  }
+
+  /**
+   * Returns a selective literal or character-class plan that must match immediately at a required
+   * line start, or {@code null} when scanning should step between line starts directly.
+   *
+   * <p>Exact-case literals of any script and ASCII case-insensitive literals are eligible when not
+   * poisonous. Non-ASCII case-insensitive literals fall through to {@code charClassPrefix} so both
+   * String and UTF-8 line-anchor accelerators stay stateless and symmetric.
+   */
+  private static StartPlan extractLineAnchorInnerPlan(StartFacets start, boolean hasWordBoundary) {
+    if (!start.startAcceleration().requireLineStart) {
+      return null;
+    }
+    String prefix = start.prefix().prefix();
+    boolean prefixFoldCase = start.prefix().foldCase();
+    if (prefix != null && !prefix.isEmpty()) {
+      if (prefixFoldCase && start.prefix().unicodeFold()) {
+        // Only characters whose simple-fold cycle stays inside ASCII are safe for ASCII
+        // CaseInsensitiveLiteral. Uniform UTF-8 width on ASCII implies an ASCII-only fold cycle.
+        prefix = utf8UniformFoldPrefix(prefix);
+      }
+      if (!prefix.isEmpty()
+          && (!prefixFoldCase || Ascii.isAscii(prefix))
+          && !RarityOracle.isPoisonousAnchor(prefix, prefixFoldCase)) {
+        return new StartPlan.Literal(prefix, prefixFoldCase);
+      }
+    }
+    CharClassScanInfo cc = start.charClassPrefix();
+    // Both substrates disable line-anchor class scans for word-boundary programs.
+    if (!hasWordBoundary && cc != null && cc.isSelective()) {
+      return new StartPlan.CharClass(cc);
+    }
+    return null;
+  }
+
+  /**
    * Returns the literal the start accelerator will scan for, unwrapping a leading expansion, or
    * {@code null} if the start plan is not literal-driven.
    */
@@ -432,7 +538,8 @@ final class MultiAnchorCompiler {
           isWideLeadingClass(le.leadingClass()) ? null : drivingLiteral(le.innerPlan());
       case StartPlan.CharClass unusedCc -> null;
       case StartPlan.MultiLiteral unusedMl -> null;
-      case StartPlan.LineAnchor unusedLa -> null;
+      case StartPlan.LineAnchor la ->
+          la.innerPlan() instanceof StartPlan.Literal lit && !lit.foldCase() ? lit.prefix() : null;
       case StartPlan.None unusedNone -> null;
     };
   }
@@ -454,7 +561,8 @@ final class MultiAnchorCompiler {
       case StartPlan.MultiLiteral ml -> ml.fallbackClass();
       case StartPlan.LeadingExpansion le -> leadingExpansionDrivingClass(le);
       case StartPlan.Literal unusedLit -> null;
-      case StartPlan.LineAnchor unusedLa -> null;
+      case StartPlan.LineAnchor la ->
+          la.innerPlan() instanceof StartPlan.CharClass cc ? cc.scanInfo() : null;
       case StartPlan.None unusedNone -> null;
     };
   }
@@ -794,7 +902,11 @@ final class MultiAnchorCompiler {
       int rep = simpleFoldClassRepresentative(cc);
       PrefixResult prefix =
           rep >= 0
-              ? new PrefixResult(Character.toString(rep).toLowerCase(Locale.ROOT), true)
+              ? new PrefixResult(
+                  Character.toString(normalizeSimpleFoldRepresentative(rep, cc)),
+                  true,
+                  !isAsciiOnlyFoldCycle(rep),
+                  hasUniformUtf8FoldWidth(rep))
               : PrefixResult.NO_PREFIX;
       return new NodeAnalysis(
           width,
@@ -882,7 +994,7 @@ final class MultiAnchorCompiler {
       CharClassScanInfo anchoredCc =
           anchoredCandidate != null ? extractCharClassPrefix(anchoredCandidate) : null;
 
-      CharClassScanInfo ccPrefix = extractCharClassPrefix(node);
+      CharClassScanInfo ccPrefix = extractCharClassPrefix(node, anchoredCc);
       StartFacets start =
           new StartFacets(prefix, ccPrefix, fol, startAcc, anchoredPrefix, anchoredCc, null);
       RejectFacets reject =
@@ -974,10 +1086,14 @@ final class MultiAnchorCompiler {
 
     private static NodeAnalysis withRootCharClassPrefix(Regexp node, NodeAnalysis analysis) {
       StartFacets start = analysis.start();
+      CharClassScanInfo known =
+          start.charClassPrefix() != null
+              ? start.charClassPrefix()
+              : start.anchoredCharClassPrefix();
       StartFacets completed =
           new StartFacets(
               start.prefix(),
-              extractCharClassPrefix(node),
+              extractCharClassPrefix(node, known),
               start.fixedOffsetLiteral(),
               start.startAcceleration(),
               start.anchoredPrefix(),
@@ -1668,6 +1784,8 @@ final class MultiAnchorCompiler {
     work.add(re);
     StringBuilder prefix = new StringBuilder();
     boolean sawFoldClass = false;
+    boolean unicodeFold = false;
+    boolean utf8Compatible = true;
 
     while (!work.isEmpty()) {
       Regexp node = unwrapCaptures(work.removeFirst());
@@ -1689,7 +1807,13 @@ final class MultiAnchorCompiler {
         if (representative < 0) {
           break;
         }
-        prefix.appendCodePoint(representative);
+        prefix.appendCodePoint(normalizeSimpleFoldRepresentative(representative, node.charClass));
+        if (!isAsciiOnlyFoldCycle(representative)) {
+          unicodeFold = true;
+        }
+        if (!hasUniformUtf8FoldWidth(representative)) {
+          utf8Compatible = false;
+        }
         sawFoldClass = true;
         continue;
       }
@@ -1716,29 +1840,37 @@ final class MultiAnchorCompiler {
     }
 
     return sawFoldClass && !prefix.isEmpty()
-        ? new PrefixResult(prefix.toString().toLowerCase(Locale.ROOT), true)
-        : new PrefixResult(null, false);
+        ? new PrefixResult(prefix.toString(), true, unicodeFold, utf8Compatible)
+        : PrefixResult.NO_PREFIX;
   }
 
   private static boolean appendFoldCompatibleLiteral(StringBuilder prefix, int rune, int flags) {
     if (!Utils.isValidRune(rune)) {
       return false;
     }
-    if ((flags & ParseFlags.FOLD_CASE) == 0 && Inst.simpleFold(rune) != rune) {
-      return false;
+    if (Inst.simpleFold(rune) != rune) {
+      if ((flags & ParseFlags.FOLD_CASE) == 0 || !isAsciiOnlyFoldCycle(rune)) {
+        return false;
+      }
+      prefix.appendCodePoint(Ascii.toLowerCase(rune));
+      return true;
     }
     prefix.appendCodePoint(rune);
     return true;
   }
 
-  private static int simpleFoldClassRepresentative(CharClass charClass) {
+  /**
+   * Returns the least code point of {@code charClass} when it is an exact UTF-16-width-preserving
+   * Unicode simple-fold cycle (matching {@link Inst#simpleFold(int)}), or {@code -1} otherwise.
+   */
+  static int simpleFoldClassRepresentative(CharClass charClass) {
     if (charClass == null
         || charClass.isEmpty()
         || charClass.numRunes() > MAX_UNICODE_FOLD_CLASS_RUNES) {
       return -1;
     }
     int representative = charClass.lo(0);
-    int utf8Width = utf8Width(representative);
+    int charCount = Character.charCount(representative);
     int folded = Inst.simpleFold(representative);
     if (folded == representative) {
       return -1;
@@ -1747,7 +1879,7 @@ final class MultiAnchorCompiler {
     // asking for the full Unicode closure, whose index is expensive to initialize.
     int cycleLength = 1;
     while (folded != representative) {
-      if (!charClass.contains(folded) || utf8Width(folded) != utf8Width) {
+      if (!charClass.contains(folded) || Character.charCount(folded) != charCount) {
         return -1;
       }
       cycleLength++;
@@ -1770,6 +1902,70 @@ final class MultiAnchorCompiler {
       }
     }
     return representative;
+  }
+
+  /**
+   * Normalizes a simple-fold representative to lowercase when single-code-point lowercasing stays
+   * in the same fold class and UTF-16 width.
+   */
+  static int normalizeSimpleFoldRepresentative(int representative, CharClass charClass) {
+    int lower = Character.toLowerCase(representative);
+    if (lower != representative
+        && Character.charCount(lower) == Character.charCount(representative)
+        && charClass.contains(lower)) {
+      return lower;
+    }
+    return representative;
+  }
+
+  /**
+   * Returns whether every member of {@code codePoint}'s {@link Inst#simpleFold(int)} cycle is
+   * ASCII, so ASCII-only case folding matches the exact same set as Unicode simple folding.
+   */
+  static boolean isAsciiOnlyFoldCycle(int codePoint) {
+    if (codePoint >= 128) {
+      return false;
+    }
+    int folded = Inst.simpleFold(codePoint);
+    while (folded != codePoint) {
+      if (folded >= 128) {
+        return false;
+      }
+      folded = Inst.simpleFold(folded);
+    }
+    return true;
+  }
+
+  /**
+   * Returns whether every member of {@code codePoint}'s {@link Inst#simpleFold(int)} cycle has the
+   * same UTF-8 encoded byte width.
+   */
+  static boolean hasUniformUtf8FoldWidth(int codePoint) {
+    int width = utf8Width(codePoint);
+    int folded = Inst.simpleFold(codePoint);
+    while (folded != codePoint) {
+      if (utf8Width(folded) != width) {
+        return false;
+      }
+      folded = Inst.simpleFold(folded);
+    }
+    return true;
+  }
+
+  /**
+   * Returns the longest leading substring of {@code prefix} whose code points all have uniform
+   * UTF-8 byte width across their {@link Inst#simpleFold(int)} cycles.
+   */
+  static String utf8UniformFoldPrefix(String prefix) {
+    int i = 0;
+    while (i < prefix.length()) {
+      int cp = prefix.codePointAt(i);
+      if (!hasUniformUtf8FoldWidth(cp)) {
+        break;
+      }
+      i += Character.charCount(cp);
+    }
+    return i == prefix.length() ? prefix : prefix.substring(0, i);
   }
 
   private static int utf8Width(int codePoint) {
@@ -1934,7 +2130,52 @@ final class MultiAnchorCompiler {
   }
 
   static CharClassScanInfo extractCharClassPrefix(Regexp re) {
-    CharClassBuilder builder = new CharClassBuilder();
+    return extractCharClassPrefix(re, null);
+  }
+
+  /**
+   * Like {@link #extractCharClassPrefix(Regexp)}, but returns {@code known} when it already
+   * describes the same class, so that equal prefixes share one scan table.
+   */
+  static CharClassScanInfo extractCharClassPrefix(Regexp re, CharClassScanInfo known) {
+    CharClass cc = extractLeadingCharClass(re);
+    if (cc == null) {
+      return null;
+    }
+    if (known != null && hasRanges(known, cc)) {
+      return known;
+    }
+    return CharClassScanInfo.fromCharClass(cc);
+  }
+
+  /**
+   * Returns whether {@code scanInfo} has the same ranges as {@code cc}. Every scan table is built
+   * by {@link CharClassScanInfo#fromCharClass} from a normalized class, so equal ranges mean that
+   * {@code fromCharClass(cc)} would build an equal table.
+   */
+  static boolean hasRanges(CharClassScanInfo scanInfo, CharClass cc) {
+    int[] ranges = scanInfo.ranges();
+    int numRanges = cc.numRanges();
+    if (ranges.length != numRanges * 2) {
+      return false;
+    }
+    for (int i = 0; i < numRanges; i++) {
+      if (ranges[i * 2] != cc.lo(i) || ranges[i * 2 + 1] != cc.hi(i)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Returns the union of the classes that can match the first character of {@code re}, or {@code
+   * null} if there is none or it is too large to scan for.
+   */
+  private static CharClass extractLeadingCharClass(Regexp re) {
+    // Most patterns start with a single class: use it directly rather than copying it into a
+    // builder. Start a builder only when an alternation contributes a second class.
+    CharClass first = null;
+    CharClassBuilder builder = null;
     Deque<Regexp> work = new ArrayDeque<>();
     work.add(re);
 
@@ -1964,21 +2205,20 @@ final class MultiAnchorCompiler {
         break;
       }
 
+      CharClass leaf = null;
       switch (node.op) {
-        case LITERAL -> {
-          builder.addCharClass(literalCharClass(node.rune, node.flags));
-        }
+        case LITERAL -> leaf = literalCharClass(node.rune, node.flags);
         case LITERAL_STRING -> {
           if (node.runes == null || node.runes.length == 0) {
             return null;
           }
-          builder.addCharClass(literalCharClass(node.runes[0], node.flags));
+          leaf = literalCharClass(node.runes[0], node.flags);
         }
         case CHAR_CLASS -> {
           if (node.charClass == null || node.charClass.isEmpty()) {
             return null;
           }
-          builder.addCharClass(node.charClass);
+          leaf = node.charClass;
         }
         case ALTERNATE -> {
           if (node.nsub() == 0) {
@@ -1992,16 +2232,28 @@ final class MultiAnchorCompiler {
           return null;
         }
       }
+      if (leaf == null) {
+        continue;
+      }
+      if (first == null) {
+        first = leaf;
+      } else {
+        if (builder == null) {
+          builder = new CharClassBuilder();
+          builder.addCharClass(first);
+        }
+        builder.addCharClass(leaf);
+      }
     }
 
-    CharClass cc = builder.build();
-    if (cc.isEmpty()) {
+    CharClass cc = builder != null ? builder.build() : first;
+    if (cc == null || cc.isEmpty()) {
       return null;
     }
     if (cc.numRunes() > 0x80000) {
       return null;
     }
-    return CharClassScanInfo.fromCharClass(cc);
+    return cc;
   }
 
   static FixedOffsetLiteral extractFixedOffsetLiteral(Regexp re) {

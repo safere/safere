@@ -21,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -37,6 +38,16 @@ public final class UnicodeTableGenerator {
   private static final int MAX_CODE_POINT = Character.MAX_CODE_POINT;
   static final int EVEN_ODD = 1;
   static final int ODD_EVEN = -1;
+  private static final int VARINT_BASE = 45;
+  private static final char FIRST_CHAR = '#';
+  private static final char SKIPPED_CHAR = '\\';
+  private static final int MAX_CLASSFILE_UTF8_BYTES = 65_535;
+  private static final int STRING_CHUNK_LENGTH = 80;
+  private static final Set<String> DERIVED_CATEGORIES =
+      Set.of("L", "M", "N", "P", "S", "Z", "C", "Cn");
+  private static final Set<String> DERIVED_BINARY_PROPERTIES =
+      Set.of("Letter", "Titlecase", "Punctuation", "Control", "Digit", "Assigned");
+  private static final String DERIVED_SCRIPT = "Unknown";
   private static final String DEFAULT_OUTPUT =
       "safere/src/main/java/org/safere/UnicodeGeneratedTables.java";
   private static final Path DEFAULT_UNICODE_LICENSE =
@@ -550,6 +561,29 @@ public final class UnicodeTableGenerator {
   }
 
   private static void writeJava(PrintWriter out, GeneratedTables tables) {
+    verifyDerivedTables(tables);
+
+    Map<String, int[][]> leafCategories = filterOut(tables.categories(), DERIVED_CATEGORIES);
+    Map<String, int[][]> nonUnknownScripts = filterOut(tables.scripts(), Set.of(DERIVED_SCRIPT));
+    Map<String, int[][]> storedBinaryProperties =
+        filterOut(tables.binaryProperties(), DERIVED_BINARY_PROPERTIES);
+
+    EncodedSection categorySection = encodeTableSection(leafCategories);
+    EncodedSection scriptSection = encodeTableSection(nonUnknownScripts);
+    EncodedSection blockSection = encodeBlockSection(tables.blocks());
+    EncodedSection binarySection = encodeTableSection(storedBinaryProperties);
+    EncodedSection graphemeSection = encodeTableSection(tables.graphemeProperties());
+    EncodedSection javaClassSection = encodeTableSection(tables.javaClasses());
+    String caseFoldData = encodeCaseFoldTable(tables.caseFold());
+
+    verifyTableSectionRoundTrip("categories", leafCategories, categorySection);
+    verifyTableSectionRoundTrip("scripts", nonUnknownScripts, scriptSection);
+    verifyBlockSectionRoundTrip(tables.blocks(), blockSection);
+    verifyTableSectionRoundTrip("binaryProperties", storedBinaryProperties, binarySection);
+    verifyTableSectionRoundTrip("graphemeProperties", tables.graphemeProperties(), graphemeSection);
+    verifyTableSectionRoundTrip("javaClasses", tables.javaClasses(), javaClassSection);
+    verifyCaseFoldEncodingRoundTrip(tables.caseFold(), caseFoldData);
+
     String header =
         """
         // This file is part of a Java port of RE2 (https://github.com/google/re2).
@@ -588,23 +622,109 @@ public final class UnicodeTableGenerator {
     out.println(declaration);
     out.println();
 
-    writeCaseFoldHolder(out, tables.caseFold(), tables.extraCaseLinks());
+    writeCaseFoldHolder(out, caseFoldData, tables.extraCaseLinks());
 
-    writeInlineMap(out, "CATEGORIES", tables.categories(), "category");
-    writeInlineMap(out, "SCRIPTS", tables.scripts(), "script");
-    writeInlineMap(out, "BLOCKS", tables.blocks(), "block");
-    writeInlineMap(out, "BINARY_PROPERTIES", tables.binaryProperties(), "property");
-    out.println(
-        "  // Grapheme segmentation classes; internal only, not exposed as \\p{...} names.");
-    writeInlineMap(out, "GRAPHEME_PROPERTIES", tables.graphemeProperties(), "grapheme");
-    out.println(
-        "  // java* classes that can't be composed from the tables above; internal only, looked up"
-            + " by JavaCharacterClasses.");
-    writeInlineMap(out, "JAVA_CHARACTER_CLASSES", tables.javaClasses(), "javaClass");
+    writeNamesConstant(out, "  ", "LEAF_CATEGORY_NAMES", categorySection.names());
+    writeStringConstant(out, "  ", "LEAF_CATEGORY_DATA", categorySection.data());
+    writeNamesConstant(out, "  ", "SCRIPT_NAMES", scriptSection.names());
+    writeStringConstant(out, "  ", "SCRIPT_DATA", scriptSection.data());
+    writeNamesConstant(out, "  ", "BLOCK_NAMES", blockSection.names());
+    writeStringConstant(out, "  ", "BLOCK_DATA", blockSection.data());
+    writeNamesConstant(out, "  ", "BINARY_PROPERTY_NAMES", binarySection.names());
+    writeStringConstant(out, "  ", "BINARY_PROPERTY_DATA", binarySection.data());
+    writeNamesConstant(out, "  ", "GRAPHEME_NAMES", graphemeSection.names());
+    writeStringConstant(out, "  ", "GRAPHEME_DATA", graphemeSection.data());
+    writeNamesConstant(out, "  ", "JAVA_CLASS_NAMES", javaClassSection.names());
+    writeStringConstant(out, "  ", "JAVA_CLASS_DATA", javaClassSection.data());
 
-    String middle =
+    String body =
         """
+          static final Map<String, int[][]> CATEGORIES;
+          static final Map<String, int[][]> SCRIPTS = initScripts();
+          static final Map<String, int[][]> BLOCKS =
+              UnicodeTableDecoder.decodeBlockMap(BLOCK_NAMES, BLOCK_DATA);
+          static final Map<String, int[][]> BINARY_PROPERTIES;
+          // Grapheme segmentation classes; internal only, not exposed as \\p{...} names.
+          static final Map<String, int[][]> GRAPHEME_PROPERTIES =
+              Map.copyOf(UnicodeTableDecoder.decodeTableMap(GRAPHEME_NAMES, GRAPHEME_DATA));
+          // java* classes that can't be composed from the tables above; internal only, looked up
+          // by JavaCharacterClasses.
+          static final Map<String, int[][]> JAVA_CHARACTER_CLASSES =
+              Map.copyOf(UnicodeTableDecoder.decodeTableMap(JAVA_CLASS_NAMES, JAVA_CLASS_DATA));
+
+          static {
+            Map<String, int[][]> categories =
+                UnicodeTableDecoder.decodeTableMap(LEAF_CATEGORY_NAMES, LEAF_CATEGORY_DATA);
+            int[][] letter =
+                UnicodeTableDecoder.mergeRanges(
+                    categories.get("Lu"),
+                    categories.get("Ll"),
+                    categories.get("Lt"),
+                    categories.get("Lm"),
+                    categories.get("Lo"));
+            int[][] mark =
+                UnicodeTableDecoder.mergeRanges(
+                    categories.get("Mn"), categories.get("Me"), categories.get("Mc"));
+            int[][] number =
+                UnicodeTableDecoder.mergeRanges(
+                    categories.get("Nd"), categories.get("Nl"), categories.get("No"));
+            int[][] punctuation =
+                UnicodeTableDecoder.mergeRanges(
+                    categories.get("Pc"),
+                    categories.get("Pd"),
+                    categories.get("Ps"),
+                    categories.get("Pe"),
+                    categories.get("Po"),
+                    categories.get("Pi"),
+                    categories.get("Pf"));
+            int[][] symbol =
+                UnicodeTableDecoder.mergeRanges(
+                    categories.get("Sm"),
+                    categories.get("Sc"),
+                    categories.get("Sk"),
+                    categories.get("So"));
+            int[][] separator =
+                UnicodeTableDecoder.mergeRanges(
+                    categories.get("Zs"), categories.get("Zl"), categories.get("Zp"));
+            int[][] cc = categories.get("Cc");
+            int[][] cf = categories.get("Cf");
+            int[][] co = categories.get("Co");
+            int[][] cs = categories.get("Cs");
+            int[][] assigned =
+                UnicodeTableDecoder.mergeRanges(
+                    letter, mark, number, punctuation, symbol, separator, cc, cf, co, cs);
+            int[][] unassigned = UnicodeTableDecoder.complement(assigned);
+            int[][] other = UnicodeTableDecoder.mergeRanges(unassigned, cc, cf, co, cs);
+            categories.put("L", letter);
+            categories.put("M", mark);
+            categories.put("N", number);
+            categories.put("P", punctuation);
+            categories.put("S", symbol);
+            categories.put("Z", separator);
+            categories.put("Cn", unassigned);
+            categories.put("C", other);
+            CATEGORIES = Map.copyOf(categories);
+
+            Map<String, int[][]> binaryProperties =
+                UnicodeTableDecoder.decodeTableMap(BINARY_PROPERTY_NAMES, BINARY_PROPERTY_DATA);
+            binaryProperties.put("Letter", letter);
+            binaryProperties.put("Titlecase", categories.get("Lt"));
+            binaryProperties.put("Punctuation", punctuation);
+            binaryProperties.put("Control", cc);
+            binaryProperties.put("Digit", categories.get("Nd"));
+            binaryProperties.put("Assigned", assigned);
+            BINARY_PROPERTIES = Map.copyOf(binaryProperties);
+          }
+
           private UnicodeGeneratedTables() {}
+
+          private static Map<String, int[][]> initScripts() {
+            Map<String, int[][]> scripts =
+                UnicodeTableDecoder.decodeTableMap(SCRIPT_NAMES, SCRIPT_DATA);
+            int[][] known = UnicodeTableDecoder.mergeRanges(scripts.values().toArray(new int[0][][]));
+            scripts.put("Unknown", UnicodeTableDecoder.complement(known));
+            return Map.copyOf(scripts);
+          }
 
           static Map<String, int[][]> unicodeGroups() {
             Map<String, int[][]> groups = new LinkedHashMap<>();
@@ -613,20 +733,12 @@ public final class UnicodeTableGenerator {
             return Collections.unmodifiableMap(groups);
           }
         """;
-    out.println(middle);
-    out.println();
-
-    writeTableMethods(out, "category", tables.categories());
-    writeTableMethods(out, "script", tables.scripts());
-    writeTableMethods(out, "property", tables.binaryProperties());
-    writeTableMethods(out, "grapheme", tables.graphemeProperties());
-    writeTableMethods(out, "javaClass", tables.javaClasses());
-
+    out.println(body);
     out.println("}");
   }
 
   private static void writeCaseFoldHolder(
-      PrintWriter out, List<int[]> caseFold, List<int[]> extraCaseLinks) {
+      PrintWriter out, String caseFoldData, List<int[]> extraCaseLinks) {
     out.println("  /**");
     out.println(
         "   * Case-folding tables in a separate holder class so case-insensitive patterns that do");
@@ -637,7 +749,9 @@ public final class UnicodeTableGenerator {
     out.println("    static final int EVEN_ODD = 1;");
     out.println("    static final int ODD_EVEN = -1;");
     out.println();
-    out.println("    static final int[][] TABLE = initTable();");
+    writeStringConstant(out, "    ", "TABLE_DATA", caseFoldData);
+    out.println(
+        "    static final int[][] TABLE = UnicodeTableDecoder.decodeCaseFoldTable(TABLE_DATA);");
     out.println();
     out.println(
         "    // Single-code-point upper/lower/title casing links outside default simple-fold"
@@ -649,75 +763,516 @@ public final class UnicodeTableGenerator {
     out.println("    };");
     out.println();
     out.println("    private CaseFold() {}");
-    out.println();
-    out.println("    private static int[][] initTable() {");
-    out.println("      return new int[][] {");
-    for (int[] entry : caseFold) {
-      String delta =
-          switch (entry[2]) {
-            case EVEN_ODD -> "EVEN_ODD";
-            case ODD_EVEN -> "ODD_EVEN";
-            default -> Integer.toString(entry[2]);
-          };
-      out.println(
-          String.format(Locale.ROOT, "        {0x%x, 0x%x, %s},", entry[0], entry[1], delta));
-    }
-    out.println("      };");
-    out.println("    }");
     out.println("  }");
     out.println();
   }
 
-  private static void writeInlineMap(
-      PrintWriter out, String name, Map<String, int[][]> tables, String prefix) {
-    out.println("  // Include explicit type arguments to ofEntries to avoid JDK-8221301");
-    out.println(
-        "  static final Map<String, int[][]> " + name + " = Map.<String, int[][]>ofEntries(");
-    int count = 0;
-    for (Map.Entry<String, int[][]> entry : tables.entrySet()) {
-      String key = entry.getKey();
-      String entryStr;
-      if (prefix.equals("block")) {
-        int[][] ranges = entry.getValue();
-        entryStr =
-            String.format(
-                Locale.ROOT,
-                "    Map.entry(\"%s\", new int[][] {{0x%x, 0x%x}})",
-                key,
-                ranges[0][0],
-                ranges[0][1]);
-      } else {
-        entryStr = "    Map.entry(\"%s\", %s_%s())".formatted(key, prefix, safeIdentifier(key));
-      }
-      out.print(entryStr);
-      if (++count < tables.size()) {
-        out.println(",");
-      } else {
-        out.println();
+  private static void verifyDerivedTables(GeneratedTables tables) {
+    Map<String, int[][]> categories = tables.categories();
+    for (CategorySpec spec : LEAF_CATEGORIES) {
+      if (!categories.containsKey(spec.abbrev())) {
+        throw new IllegalStateException("Missing leaf category: " + spec.abbrev());
       }
     }
-    out.println("  );");
+    int[][] letter =
+        mergeTables(
+            categories.get("Lu"),
+            categories.get("Ll"),
+            categories.get("Lt"),
+            categories.get("Lm"),
+            categories.get("Lo"));
+    int[][] mark = mergeTables(categories.get("Mn"), categories.get("Me"), categories.get("Mc"));
+    int[][] number = mergeTables(categories.get("Nd"), categories.get("Nl"), categories.get("No"));
+    int[][] punctuation =
+        mergeTables(
+            categories.get("Pc"),
+            categories.get("Pd"),
+            categories.get("Ps"),
+            categories.get("Pe"),
+            categories.get("Po"),
+            categories.get("Pi"),
+            categories.get("Pf"));
+    int[][] symbol =
+        mergeTables(
+            categories.get("Sm"), categories.get("Sc"), categories.get("Sk"), categories.get("So"));
+    int[][] separator =
+        mergeTables(categories.get("Zs"), categories.get("Zl"), categories.get("Zp"));
+    assertRangesEqual("CATEGORIES.L", categories.get("L"), letter);
+    assertRangesEqual("CATEGORIES.M", categories.get("M"), mark);
+    assertRangesEqual("CATEGORIES.N", categories.get("N"), number);
+    assertRangesEqual("CATEGORIES.P", categories.get("P"), punctuation);
+    assertRangesEqual("CATEGORIES.S", categories.get("S"), symbol);
+    assertRangesEqual("CATEGORIES.Z", categories.get("Z"), separator);
+
+    int[][] assigned =
+        mergeTables(
+            letter,
+            mark,
+            number,
+            punctuation,
+            symbol,
+            separator,
+            categories.get("Cc"),
+            categories.get("Cf"),
+            categories.get("Co"),
+            categories.get("Cs"));
+    int[][] unassigned = complementRanges(assigned);
+    assertRangesEqual("CATEGORIES.Cn", categories.get("Cn"), unassigned);
+    assertRangesEqual(
+        "CATEGORIES.C",
+        categories.get("C"),
+        mergeTables(
+            unassigned,
+            categories.get("Cc"),
+            categories.get("Cf"),
+            categories.get("Co"),
+            categories.get("Cs")));
+    assertRangesEqual(
+        "BINARY_PROPERTIES.Assigned", tables.binaryProperties().get("Assigned"), assigned);
+    assertRangesEqual("BINARY_PROPERTIES.Letter", tables.binaryProperties().get("Letter"), letter);
+    assertRangesEqual(
+        "BINARY_PROPERTIES.Titlecase",
+        tables.binaryProperties().get("Titlecase"),
+        categories.get("Lt"));
+    assertRangesEqual(
+        "BINARY_PROPERTIES.Punctuation", tables.binaryProperties().get("Punctuation"), punctuation);
+    assertRangesEqual(
+        "BINARY_PROPERTIES.Control",
+        tables.binaryProperties().get("Control"),
+        categories.get("Cc"));
+    assertRangesEqual(
+        "BINARY_PROPERTIES.Digit", tables.binaryProperties().get("Digit"), categories.get("Nd"));
+
+    Map<String, int[][]> nonUnknownScripts = filterOut(tables.scripts(), Set.of(DERIVED_SCRIPT));
+    int[][] knownScripts = mergeTables(nonUnknownScripts.values().toArray(new int[0][][]));
+    assertRangesEqual(
+        "SCRIPTS.Unknown", tables.scripts().get(DERIVED_SCRIPT), complementRanges(knownScripts));
+  }
+
+  private static Map<String, int[][]> filterOut(Map<String, int[][]> source, Set<String> excluded) {
+    Map<String, int[][]> filtered = new LinkedHashMap<>();
+    for (Map.Entry<String, int[][]> entry : source.entrySet()) {
+      if (!excluded.contains(entry.getKey())) {
+        filtered.put(entry.getKey(), entry.getValue());
+      }
+    }
+    return filtered;
+  }
+
+  private record EncodedSection(String names, String data) {}
+
+  private static EncodedSection encodeTableSection(Map<String, int[][]> tables) {
+    StringBuilder names = new StringBuilder();
+    StringBuilder data = new StringBuilder();
+    boolean first = true;
+    for (Map.Entry<String, int[][]> entry : tables.entrySet()) {
+      if (!first) {
+        names.append(',');
+      }
+      first = false;
+      String name = entry.getKey();
+      if (name.indexOf(',') >= 0) {
+        throw new IllegalStateException("Table name contains comma: " + name);
+      }
+      names.append(name);
+      encodeRangeTable(data, entry.getValue());
+    }
+    checkClassfileUtf8Limit("names", names.toString());
+    checkClassfileUtf8Limit("data", data.toString());
+    return new EncodedSection(names.toString(), data.toString());
+  }
+
+  private static EncodedSection encodeBlockSection(Map<String, int[][]> blocks) {
+    List<Map.Entry<String, int[][]>> sorted = new ArrayList<>(blocks.entrySet());
+    sorted.sort(Comparator.comparingInt(entry -> entry.getValue()[0][0]));
+    StringBuilder names = new StringBuilder();
+    StringBuilder data = new StringBuilder();
+    int prevHi = -1;
+    for (int i = 0; i < sorted.size(); i++) {
+      Map.Entry<String, int[][]> entry = sorted.get(i);
+      int[][] ranges = entry.getValue();
+      if (ranges.length != 1) {
+        throw new IllegalStateException("Expected single range for block " + entry.getKey());
+      }
+      if (i > 0) {
+        names.append(',');
+      }
+      if (entry.getKey().indexOf(',') >= 0) {
+        throw new IllegalStateException("Block name contains comma: " + entry.getKey());
+      }
+      names.append(entry.getKey());
+      int lo = ranges[0][0];
+      int hi = ranges[0][1];
+      int gap = prevHi < 0 ? lo : lo - prevHi - 1;
+      if (gap < 0) {
+        throw new IllegalStateException("Overlapping blocks at " + entry.getKey());
+      }
+      writeVarInt(data, gap);
+      writeVarInt(data, hi - lo);
+      prevHi = hi;
+    }
+    checkClassfileUtf8Limit("block names", names.toString());
+    checkClassfileUtf8Limit("block data", data.toString());
+    return new EncodedSection(names.toString(), data.toString());
+  }
+
+  static String encodeRangeTable(int[][] ranges) {
+    StringBuilder sb = new StringBuilder();
+    encodeRangeTable(sb, ranges);
+    return sb.toString();
+  }
+
+  private static void encodeRangeTable(StringBuilder out, int[][] ranges) {
+    writeVarInt(out, ranges.length);
+    if (ranges.length == 0) {
+      return;
+    }
+    int i = 0;
+    int prevHi = -1;
+    while (i < ranges.length) {
+      int lo = ranges[i][0];
+      int hi = ranges[i][1];
+      int len = hi - lo;
+      if (i == 0) {
+        writeVarInt(out, (lo << 1) | (len == 0 ? 0 : 1));
+        if (len > 0) {
+          writeVarInt(out, len - 1);
+        }
+        prevHi = hi;
+        i++;
+      } else {
+        int gap = lo - prevHi - 1;
+        if (gap <= 0) {
+          throw new IllegalStateException(
+              String.format(Locale.ROOT, "Non-separated ranges at U+%04X..U+%04X", lo, hi));
+        }
+        writeVarInt(out, ((gap - 1) << 1) + 1 + (len == 0 ? 0 : 1));
+        if (len > 0) {
+          writeVarInt(out, len - 1);
+        }
+        prevHi = hi;
+        i++;
+        int repeat = 0;
+        while (i < ranges.length
+            && ranges[i][0] - prevHi - 1 == gap
+            && ranges[i][1] - ranges[i][0] == len) {
+          prevHi = ranges[i][1];
+          i++;
+          repeat++;
+        }
+        if (repeat > 0) {
+          if (len == 0 && repeat == 1) {
+            writeVarInt(out, ((gap - 1) << 1) + 1);
+          } else {
+            writeVarInt(out, 0);
+            writeVarInt(out, repeat);
+          }
+        }
+      }
+    }
+  }
+
+  static String encodeCaseFoldTable(List<int[]> caseFold) {
+    StringBuilder out = new StringBuilder();
+    writeVarInt(out, caseFold.size());
+    int prevHi = -1;
+    for (int[] entry : caseFold) {
+      int lo = entry[0];
+      int hi = entry[1];
+      int delta = entry[2];
+      int gap = prevHi < 0 ? lo : lo - prevHi - 1;
+      int len = hi - lo;
+      if (gap < 0 || len < 0) {
+        throw new IllegalStateException(
+            String.format(Locale.ROOT, "Invalid CaseFold range U+%04X..U+%04X", lo, hi));
+      }
+      writeVarInt(out, (gap << 1) | (len == 0 ? 0 : 1));
+      if (len > 0) {
+        writeVarInt(out, len - 1);
+      }
+      int zigzag = (delta << 1) ^ (delta >> 31);
+      writeVarInt(out, zigzag);
+      prevHi = hi;
+    }
+    String encoded = out.toString();
+    checkClassfileUtf8Limit("CaseFold data", encoded);
+    return encoded;
+  }
+
+  private static void writeVarInt(StringBuilder out, int value) {
+    if (value < 0) {
+      throw new IllegalArgumentException("Negative varint value: " + value);
+    }
+    int[] digits = new int[6];
+    int count = 0;
+    int remaining = value;
+    do {
+      digits[count++] = remaining % VARINT_BASE;
+      remaining /= VARINT_BASE;
+    } while (remaining > 0);
+    for (int i = count - 1; i > 0; i--) {
+      out.append(encodeDigit(VARINT_BASE + digits[i]));
+    }
+    out.append(encodeDigit(digits[0]));
+  }
+
+  private static char encodeDigit(int digit) {
+    char c = (char) (FIRST_CHAR + digit);
+    return c >= SKIPPED_CHAR ? (char) (c + 1) : c;
+  }
+
+  private static void writeNamesConstant(
+      PrintWriter out, String indent, String name, String value) {
+    out.println(indent + "private static final String " + name + " =");
+    if (value.isEmpty()) {
+      out.println(indent + "    \"\";");
+      out.println();
+      return;
+    }
+    int pos = 0;
+    while (pos < value.length()) {
+      int targetEnd = Math.min(pos + STRING_CHUNK_LENGTH, value.length());
+      int end;
+      if (targetEnd == value.length()) {
+        end = targetEnd;
+      } else {
+        int lastComma = value.lastIndexOf(',', targetEnd - 1);
+        if (lastComma >= pos) {
+          end = lastComma + 1;
+        } else {
+          int nextComma = value.indexOf(',', targetEnd);
+          end = nextComma < 0 ? value.length() : nextComma + 1;
+        }
+      }
+      String chunk = value.substring(pos, end);
+      boolean last = end == value.length();
+      out.println(indent + "    \"" + escapeJavaString(chunk) + "\"" + (last ? ";" : " +"));
+      pos = end;
+    }
     out.println();
   }
 
-  private static void writeTableMethods(
-      PrintWriter out, String prefix, Map<String, int[][]> tables) {
-    for (Map.Entry<String, int[][]> entry : tables.entrySet()) {
-      String name = entry.getKey();
-      int[][] ranges = entry.getValue();
-      out.println("  private static int[][] %s_%s() {".formatted(prefix, safeIdentifier(name)));
-      out.println("    return new int[][] {");
-      for (int[] range : ranges) {
-        out.println(String.format(Locale.ROOT, "      {0x%x, 0x%x},", range[0], range[1]));
+  private static void writeStringConstant(
+      PrintWriter out, String indent, String name, String value) {
+    out.println(indent + "private static final String " + name + " =");
+    int pos = 0;
+    while (pos < value.length()) {
+      int end = Math.min(pos + STRING_CHUNK_LENGTH, value.length());
+      String chunk = value.substring(pos, end);
+      String escaped = escapeJavaString(chunk);
+      boolean last = end == value.length();
+      out.println(indent + "    \"" + escaped + "\"" + (last ? ";" : " +"));
+      pos = end;
+    }
+    if (value.isEmpty()) {
+      out.println(indent + "    \"\";");
+    }
+    out.println();
+  }
+
+  private static String escapeJavaString(String s) {
+    StringBuilder sb = new StringBuilder(s.length());
+    for (int i = 0; i < s.length(); i++) {
+      char c = s.charAt(i);
+      switch (c) {
+        case '\n' -> sb.append("\\n");
+        case '\\' -> sb.append("\\\\");
+        case '"' -> sb.append("\\\"");
+        default -> sb.append(c);
       }
-      out.println("    };");
-      out.println("  }");
-      out.println();
+    }
+    return sb.toString();
+  }
+
+  private static void checkClassfileUtf8Limit(String label, String value) {
+    // Names and encoded data are strictly printable ASCII (no NUL or non-ASCII), so standard UTF-8
+    // byte length equals JVM Modified UTF-8 byte length.
+    int utf8Bytes = value.getBytes(StandardCharsets.UTF_8).length;
+    if (utf8Bytes > MAX_CLASSFILE_UTF8_BYTES) {
+      throw new IllegalStateException(
+          String.format(
+              Locale.ROOT,
+              "Encoded %s exceeds JVM CONSTANT_Utf8 limit: %d > %d bytes",
+              label,
+              utf8Bytes,
+              MAX_CLASSFILE_UTF8_BYTES));
     }
   }
 
-  private static String safeIdentifier(String name) {
-    return name.replaceAll("[^a-zA-Z0-9_]", "_");
+  private static void verifyTableSectionRoundTrip(
+      String sectionName, Map<String, int[][]> expected, EncodedSection section) {
+    String[] names = section.names().isEmpty() ? new String[0] : section.names().split(",", -1);
+    if (names.length != expected.size()) {
+      throw new IllegalStateException(
+          String.format(
+              Locale.ROOT,
+              "Encoded section %s name count mismatch: expected %d, got %d",
+              sectionName,
+              expected.size(),
+              names.length));
+    }
+    int[] pos = {0};
+    for (String name : names) {
+      int[][] actual = decodeRangeTableForVerification(section.data(), pos);
+      assertRangesEqual(sectionName + "." + name, expected.get(name), actual);
+    }
+    if (pos[0] != section.data().length()) {
+      throw new IllegalStateException(
+          String.format(
+              Locale.ROOT,
+              "Trailing data in encoded section %s: pos=%d, len=%d",
+              sectionName,
+              pos[0],
+              section.data().length()));
+    }
+  }
+
+  private static void verifyBlockSectionRoundTrip(
+      Map<String, int[][]> expected, EncodedSection section) {
+    String[] names = section.names().isEmpty() ? new String[0] : section.names().split(",", -1);
+    if (names.length != expected.size()) {
+      throw new IllegalStateException(
+          String.format(
+              Locale.ROOT,
+              "Encoded block count mismatch: expected %d, got %d",
+              expected.size(),
+              names.length));
+    }
+    int[] pos = {0};
+    int prevHi = -1;
+    for (String name : names) {
+      int gap = readVarIntForVerification(section.data(), pos);
+      int len = readVarIntForVerification(section.data(), pos);
+      int lo = prevHi < 0 ? gap : prevHi + 1 + gap;
+      int hi = lo + len;
+      assertRangesEqual("BLOCKS." + name, expected.get(name), new int[][] {{lo, hi}});
+      prevHi = hi;
+    }
+    if (pos[0] != section.data().length()) {
+      throw new IllegalStateException("Trailing data in encoded block section");
+    }
+  }
+
+  private static void verifyCaseFoldEncodingRoundTrip(List<int[]> expected, String encoded) {
+    int[] pos = {0};
+    int count = readVarIntForVerification(encoded, pos);
+    int[][] actual = new int[count][];
+    int prevHi = -1;
+    for (int i = 0; i < count; i++) {
+      int code = readVarIntForVerification(encoded, pos);
+      int gap = code >>> 1;
+      int len = (code & 1) == 0 ? 0 : readVarIntForVerification(encoded, pos) + 1;
+      int zigzag = readVarIntForVerification(encoded, pos);
+      int delta = (zigzag >>> 1) ^ -(zigzag & 1);
+      int lo = prevHi < 0 ? gap : prevHi + 1 + gap;
+      int hi = lo + len;
+      actual[i] = new int[] {lo, hi, delta};
+      prevHi = hi;
+    }
+    if (pos[0] != encoded.length()) {
+      throw new IllegalStateException("Trailing data in encoded CaseFold table");
+    }
+    assertRangesEqual("CaseFold.TABLE", expected.toArray(new int[0][]), actual);
+  }
+
+  private static int[][] decodeRangeTableForVerification(String data, int[] pos) {
+    int count = readVarIntForVerification(data, pos);
+    if (count == 0) {
+      return new int[0][];
+    }
+    int[][] ranges = new int[count][];
+    int firstCode = readVarIntForVerification(data, pos);
+    int firstLo = firstCode >>> 1;
+    int firstLen = (firstCode & 1) == 0 ? 0 : readVarIntForVerification(data, pos) + 1;
+    int prevHi = firstLo + firstLen;
+    ranges[0] = new int[] {firstLo, prevHi};
+    int prevGap = 0;
+    int prevLen = firstLen;
+    int index = 1;
+    while (index < count) {
+      int code = readVarIntForVerification(data, pos);
+      if (code == 0) {
+        int repeat = readVarIntForVerification(data, pos);
+        for (int r = 0; r < repeat; r++) {
+          int lo = prevHi + 1 + prevGap;
+          int hi = lo + prevLen;
+          ranges[index++] = new int[] {lo, hi};
+          prevHi = hi;
+        }
+      } else {
+        int adjusted = code - 1;
+        int gap = (adjusted >>> 1) + 1;
+        int len = (adjusted & 1) == 0 ? 0 : readVarIntForVerification(data, pos) + 1;
+        int lo = prevHi + 1 + gap;
+        int hi = lo + len;
+        ranges[index++] = new int[] {lo, hi};
+        prevHi = hi;
+        prevGap = gap;
+        prevLen = len;
+      }
+    }
+    return ranges;
+  }
+
+  private static int readVarIntForVerification(String data, int[] pos) {
+    int value = 0;
+    while (true) {
+      char c = data.charAt(pos[0]++);
+      int digit = c - FIRST_CHAR - (c > SKIPPED_CHAR ? 1 : 0);
+      if (digit < VARINT_BASE) {
+        return value * VARINT_BASE + digit;
+      }
+      value = value * VARINT_BASE + (digit - VARINT_BASE);
+    }
+  }
+
+  private static int[][] mergeTables(int[][]... tables) {
+    List<int[]> ranges = new ArrayList<>();
+    for (int[][] table : tables) {
+      Collections.addAll(ranges, table);
+    }
+    ranges.sort((a, b) -> a[0] != b[0] ? Integer.compare(a[0], b[0]) : Integer.compare(a[1], b[1]));
+    RangeBuilder builder = new RangeBuilder();
+    for (int[] range : ranges) {
+      builder.addRange(range[0], range[1]);
+    }
+    return builder.build();
+  }
+
+  private static int[][] complementRanges(int[][] ranges) {
+    RangeBuilder builder = new RangeBuilder();
+    int current = 0;
+    for (int[] range : ranges) {
+      if (current < range[0]) {
+        builder.addRange(current, range[0] - 1);
+      }
+      current = range[1] + 1;
+    }
+    if (current <= MAX_CODE_POINT) {
+      builder.addRange(current, MAX_CODE_POINT);
+    }
+    return builder.build();
+  }
+
+  private static void assertRangesEqual(String name, int[][] expected, int[][] actual) {
+    if (!Arrays.deepEquals(expected, actual)) {
+      int minLen = Math.min(expected.length, actual.length);
+      int firstDiff = minLen;
+      for (int i = 0; i < minLen; i++) {
+        if (!Arrays.equals(expected[i], actual[i])) {
+          firstDiff = i;
+          break;
+        }
+      }
+      throw new IllegalStateException(
+          String.format(
+              Locale.ROOT,
+              "Table %s mismatch at index %d: expected %d ranges, got %d",
+              name,
+              firstDiff,
+              expected.length,
+              actual.length));
+    }
   }
 
   private static int[][] buildRanges(IntPredicate predicate) {

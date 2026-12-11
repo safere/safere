@@ -203,12 +203,22 @@ class RegionAssertionCompositionTest {
   @Test
   void findPreservesItsCandidateStartsAndTerminalProgress() {
     Matcher ordinary = Pattern.compile("\\p{Cs}").matcher(EMOJI);
-    Matcher grapheme = Pattern.compile("(?:\\p{Cs})|(?:\\Xz)").matcher(EMOJI);
+    Matcher graphemeAfter = Pattern.compile("(?:\\p{Cs})|(?:\\Xz)").matcher(EMOJI);
+    Matcher graphemeBefore = Pattern.compile("(?:\\Xz)|(?:\\p{Cs})").matcher(EMOJI);
     assertThat(ordinary.find()).isFalse();
-    assertThat(grapheme.find()).isTrue();
-    assertThat(grapheme.start()).isEqualTo(1);
-    assertThat(grapheme.end()).isEqualTo(2);
-    assertThat(grapheme.find()).isFalse();
+    assertThat(graphemeAfter.find()).isFalse();
+    assertThat(graphemeBefore.find()).isFalse();
+    // Explicit UTF-16 cursors still start at an interior low surrogate.
+    assertThat(graphemeAfter.find(1)).isTrue();
+    assertThat(graphemeAfter.start()).isEqualTo(1);
+    assertThat(graphemeAfter.end()).isEqualTo(2);
+    assertThat(graphemeAfter.find()).isFalse();
+    // BMP-only consuming grapheme programs still search every UTF-16 offset.
+    Matcher graphemeChain = Pattern.compile("\\X\\X").matcher(RI + RI);
+    assertThat(graphemeChain.find()).isTrue();
+    assertThat(graphemeChain.start()).isEqualTo(1);
+    assertThat(graphemeChain.end()).isEqualTo(4);
+    assertThat(graphemeChain.find()).isFalse();
 
     for (boolean transparent : new boolean[] {false, true}) {
       for (Map.Entry<String, Integer> row :

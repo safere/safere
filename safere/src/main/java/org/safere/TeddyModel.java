@@ -5,6 +5,8 @@
 
 package org.safere;
 
+import static java.nio.charset.StandardCharsets.US_ASCII;
+
 import java.io.Serializable;
 import java.util.Arrays;
 
@@ -31,8 +33,11 @@ final class TeddyModel implements Serializable {
   private final String[] literals;
   private final int[] literalBuckets;
   private final int minLength;
+  private final int maxLength;
+  private final boolean risksDfaCacheExhaustion;
   private final boolean is2Byte;
   private final boolean is3Byte;
+  private transient volatile ExactFallback exactFallback;
 
   private TeddyModel(
       byte[] lutLo,
@@ -44,6 +49,8 @@ final class TeddyModel implements Serializable {
       String[] literals,
       int[] literalBuckets,
       int minLength,
+      int maxLength,
+      boolean risksDfaCacheExhaustion,
       boolean is2Byte,
       boolean is3Byte) {
     this.lutLo = lutLo;
@@ -55,6 +62,8 @@ final class TeddyModel implements Serializable {
     this.literals = literals;
     this.literalBuckets = literalBuckets;
     this.minLength = minLength;
+    this.maxLength = maxLength;
+    this.risksDfaCacheExhaustion = risksDfaCacheExhaustion;
     this.is2Byte = is2Byte;
     this.is3Byte = is3Byte;
   }
@@ -103,6 +112,46 @@ final class TeddyModel implements Serializable {
     return is3Byte;
   }
 
+  /**
+   * Resumes at the earliest unchecked position. Use exact literal search when the DFA may exhaust
+   * its cache or when the caller needs to reject individual inner candidates without repeatedly
+   * restarting a declined vector scan.
+   */
+  int findAfterDecline(Utf8InputScanner scanner, int start, int result, boolean exactOnDecline) {
+    int resume =
+        VectorScanProvider.isFallback(result) ? VectorScanProvider.fallbackPosition(result) : start;
+    if (!exactOnDecline && !risksDfaCacheExhaustion) {
+      return resume;
+    }
+    ExactFallback fallback = exactFallback;
+    if (fallback == null) {
+      synchronized (this) {
+        fallback = exactFallback;
+        if (fallback == null) {
+          fallback = new ExactFallback(literals);
+          exactFallback = fallback;
+        }
+      }
+    }
+    return InnerLiteralSet.indexOfUtf8(
+        scanner, resume, fallback.literals, fallback.failures, maxLength);
+  }
+
+  /** Build the immutable fallback tables only when a scan needs them. */
+  private static final class ExactFallback {
+    private final byte[][] literals;
+    private final int[][] failures;
+
+    ExactFallback(String[] keywords) {
+      literals = new byte[keywords.length][];
+      failures = new int[keywords.length][];
+      for (int i = 0; i < keywords.length; i++) {
+        literals[i] = keywords[i].getBytes(US_ASCII);
+        failures[i] = Pattern.literalFailure(literals[i]);
+      }
+    }
+  }
+
   /** Compiles a Teddy model only when the optional vector provider is active. */
   static TeddyModel compileForSelectedProvider(String[] literals) {
     return VectorScanProviders.vectorProviderAvailable() ? compile(literals, 64) : null;
@@ -120,6 +169,8 @@ final class TeddyModel implements Serializable {
       return null;
     }
     int minLen = Integer.MAX_VALUE;
+    int maxLen = 0;
+    long totalLen = 0;
     for (String lit : literals) {
       if (lit == null || lit.isEmpty()) {
         return null;
@@ -130,6 +181,8 @@ final class TeddyModel implements Serializable {
         }
       }
       minLen = Math.min(minLen, lit.length());
+      maxLen = Math.max(maxLen, lit.length());
+      totalLen += lit.length();
     }
 
     int numBuckets = Math.min(literals.length, MAX_BUCKETS);
@@ -191,6 +244,11 @@ final class TeddyModel implements Serializable {
     byte[] repeatedLo2 = is3Byte ? repeatTable(baseLutLo2, tableSize) : null;
     byte[] repeatedHi2 = is3Byte ? repeatTable(baseLutHi2, tableSize) : null;
 
+    // Long overlapping prefixes can produce many DFA states with large active frontiers.
+    // Use the budget for cached instruction IDs to screen for that risk. Treat maxLen as a
+    // state-count estimate and totalLen as the number of possible live literal prefixes.
+    boolean risksDfaCacheExhaustion =
+        totalLen > DfaCacheBudget.CACHE_BYTE_BUDGET / Integer.BYTES / maxLen;
     return new TeddyModel(
         repeatedLo0,
         repeatedHi0,
@@ -201,6 +259,8 @@ final class TeddyModel implements Serializable {
         Arrays.copyOf(literals, literals.length),
         literalBuckets,
         minLen,
+        maxLen,
+        risksDfaCacheExhaustion,
         is2Byte,
         is3Byte);
   }

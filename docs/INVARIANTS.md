@@ -95,10 +95,16 @@ Finite and unbounded nullable repetitions accept an empty iteration and stop the
 current invocation once its minimum is satisfied. Required empty iterations
 still count toward that minimum. General nullable finite lowering retains
 invocation-local progress state; unguarded copy expansion requires a proof of
-contextual equivalence for the authority being claimed. Engines that ignore
-progress registers may establish whole-region `matches()` success, with captures
-resolved by the guarded program on demand. They must not choose prioritized
-prefix/search bounds or captures for progress-bearing programs.
+contextual equivalence for the authority being claimed. Forward DFA compilation
+enforces empty-stop without loop registers by splitting epsilon-reachable nodes
+of each nullable loop body so zero-width exits leave the loop while consuming
+exits continue; when within the instruction budget, this makes the DFA
+authoritative for prioritized group-zero bounds across `matches()`,
+`lookingAt()`, `find()`, replacement, and `split()`, with inner captures
+resolved on demand by the guarded program on the selected match slice. If
+empty-stop expansion exceeds the instruction budget, compilation falls back to
+an unguarded existence DFA that may only establish whole-region `matches()`
+success and reject non-matches.
 
 Empty-stop preserves full-match existence in the supported dialect. In any
 finite successful execution, an empty iteration with later iterations can be
@@ -210,8 +216,13 @@ candidate starts by code point. A boundary assertion does not make the low
 surrogate of an intact pair a new scalar candidate. The initial Java-index cursor
 can still explicitly designate a low surrogate, including at a region start or
 after empty-match progress. Start acceleration must preserve this distinction.
-Programs consuming `\X` retain their UTF-16-position search policy so they can
-find suffix-local grapheme clusters.
+Consuming `\X` programs choose their UTF-16 candidate-start stepping from the
+source pattern, matching `java.util.regex`: patterns without supplementary
+stepping constructs try every UTF-16 offset so they can find suffix-local
+grapheme clusters, while patterns with supplementary stepping constructs step
+unanchored candidates (including at a region end) by code point, keeping only
+the initial search cursor eligible inside a surrogate pair. String reject
+prefilters and start accelerators follow the same candidate-start policy.
 
 ## Matcher operations are state transitions
 
