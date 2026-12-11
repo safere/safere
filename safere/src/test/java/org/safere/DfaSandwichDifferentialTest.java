@@ -21,12 +21,12 @@ import org.junit.jupiter.api.Test;
  * use to compute group-0 bounds.
  *
  * <p>All three run an unanchored forward DFA to the leftmost-first match end {@code E}, then a
- * reverse DFA anchored at {@code E} to the match start {@code S}. They differ in whether they then
- * run a third, anchored forward DFA pass from {@code S}: {@code find()} runs it for programs with
- * text anchors, {@code split} always runs it, and {@code replaceAll} never does. The reverse DFA's
- * start state at {@code E} reads its assertion context from the real text, so the third pass should
- * always end at {@code E}. These tests check that claim directly on the DFAs, and check that the
- * public operations agree with the NFA and with {@code java.util.regex}.
+ * reverse DFA anchored at {@code E} to the match start {@code S}, and stop there: they share {@code
+ * Matcher.groupZeroFromEnd}, which runs no third, anchored forward pass from {@code S}. That is
+ * sound only because the reverse DFA reads its assertion context from the real text at both ends,
+ * so {@code S} is exact and a third pass would always end at {@code E}. These tests check both
+ * claims directly on the DFAs, and check that the public operations agree with the NFA and with
+ * {@code java.util.regex}.
  *
  * <p>The random grammar mixes line and text anchors, word boundaries, {@code MULTILINE}, {@code
  * UNIX_LINES}, {@code DOTALL}, CRLF and the Unicode line terminators. Inputs often end in line
@@ -83,7 +83,7 @@ class DfaSandwichDifferentialTest {
 
   private static final String[] TERMINATORS = {"\n", "\r", "\r\n", "\u0085", "\u2028", "\u2029"};
 
-  /** Hand-picked text-anchor programs that motivated the third pass. */
+  /** Hand-picked text-anchor programs that once needed a third, anchored forward pass. */
   private static final String[] FIXED_PATTERNS = {
     "(?m)^\\w+$",
     "\\w+\\b$|x",
@@ -189,8 +189,7 @@ class DfaSandwichDifferentialTest {
    * <p>In {@code MULTILINE} mode, {@code ^} does not match at the end of the input after a final
    * line terminator, and {@code \A} matches only at position 0, even after an earlier reverse scan
    * reached position 0. If the reverse DFA accepted either, the start of the longer branch would be
-   * reported. {@code find()} would reject it with its anchored forward pass, but {@code replaceAll}
-   * has no such pass.
+   * reported, and no later pass would reject it.
    */
   @Test
   void replaceAllTextAnchorBranches() {
