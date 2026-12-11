@@ -31,6 +31,15 @@ On a shared development machine, prefix Maven commands with
 Optional native benchmark engines have additional prerequisites; see
 [benchmark runners](../safere-benchmarks/README.md).
 
+## Docker development environment
+
+Build the [development image](../Dockerfile.dev) and mount your checkout from the repository root.
+
+```bash
+docker build -t safere-dev - < Dockerfile.dev
+docker run --rm -it --mount "type=bind,source=$PWD,target=/workspace" safere-dev
+```
+
 ## Exclusive machine access
 
 Tests, builds, profiling, fuzzing, and benchmarks share one exclusive reservation

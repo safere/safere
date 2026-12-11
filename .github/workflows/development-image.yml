@@ -1,0 +1,43 @@
+name: Development image
+
+on:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - Dockerfile.dev
+      - .github/workflows/development-image.yml
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and check the development image
+        run: |
+          docker build --pull -t safere-dev:check - < Dockerfile.dev
+          docker run --rm safere-dev:check sh -ec '
+            test "$(id -u)" -ne 0
+            java -version
+            mvn --version
+            python3 --version
+            cmake --version
+            c++ --version
+            git --version
+          '
+
+      - name: Run MatcherTest inside the image
+        shell: bash
+        run: |
+          git archive HEAD .mvn pom.xml safere tools/machine-run |
+            docker run --rm -i safere-dev:check sh -ec '
+              tar -xf -
+              ./tools/machine-run -- mvn -f safere/pom.xml -Dtest=MatcherTest \
+                --batch-mode --no-transfer-progress test
+            '

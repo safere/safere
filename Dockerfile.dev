@@ -1,0 +1,13 @@
+FROM maven:3.9.16-eclipse-temurin-26
+
+# Python runs tools/machine-run. CMake and a compiler build the native RE2 shim.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential cmake python3 \
+    && rm -rf /var/lib/apt/lists/* \
+    && install -d -o ubuntu -g ubuntu /workspace
+
+ENV MAVEN_CONFIG=/home/ubuntu/.m2
+USER ubuntu
+WORKDIR /workspace
+
+CMD ["bash"]

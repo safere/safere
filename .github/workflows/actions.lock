@@ -14,6 +14,8 @@ workflows:
         - 'astral-sh/setup-uv@v10.4.0'
         - 'dtolnay/rust-toolchain@v1'
         - 're-actors/alls-green@v1.3.0'
+    '.github/workflows/development-image.yml':
+        - 'actions/checkout@v7.0.1'
     '.github/workflows/fuzz-exploratory.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-java@v6.3.0'
