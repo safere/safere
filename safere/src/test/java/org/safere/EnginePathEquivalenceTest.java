@@ -489,9 +489,13 @@ class EnginePathEquivalenceTest {
     assertThat(warmFallbackMatcher.find()).isTrue();
     assertThat(warmFallbackMatcher.capturesResolved()).isTrue();
 
-    // Warm small-maxStates run actually hits DFA cache resets (recreating state id 1).
+    // Warm small-maxStates run actually hits DFA cache resets (recreating state id 1). Without
+    // the start-register search, split runs the forward DFA.
     Pattern smallBudget =
-        withSmallDfaCacheBudget(Pattern.compile("\\b[a-z]+ing\\b"), SMALL_DFA_MAX_STATES);
+        withSmallDfaCacheBudget(
+            Pattern.compile(
+                "\\b[a-z]+ing\\b", 0, EnginePathOptions.builder().startRegister(false).build()),
+            SMALL_DFA_MAX_STATES);
     Dfa forwardFirst = smallBudget.getOrCreateThreadCache().forwardFirstMatchDfa;
     assertThat(forwardFirst).isNotNull();
     assertThat(smallBudget.matcher("x1ing").lookingAt()).isFalse();
@@ -501,6 +505,11 @@ class EnginePathEquivalenceTest {
     assertThat(smallBudget.split(prose)).containsExactly("", " past a ", " while ", " and ");
     Object afterResetStateOne = firstCachedDfaState(forwardFirst);
     assertThat(afterResetStateOne).isNotNull().isNotSameAs(initialStateOne);
+    // With default options, the start-register search answers the same split.
+    assertThat(
+            withSmallDfaCacheBudget(Pattern.compile("\\b[a-z]+ing\\b"), SMALL_DFA_MAX_STATES)
+                .split(prose))
+        .containsExactly("", " past a ", " while ", " and ");
   }
 
   private static void assertEquivalent(String regex, String input, EnginePathOptions options) {

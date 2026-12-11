@@ -317,9 +317,11 @@ class DiagnosticsTest {
     assertThat(pattern.matcher(input).replaceAll("x")).isEqualTo("x".repeat(16) + tail);
     OperationDiagnostics replacement = operationsFor(pattern).getLast();
     assertThat(replacement.boundaryStrategy()).isEqualTo(MatchStrategy.DFA);
-    // The first boundary strategy misses later handoffs. Expect one DFA search per match
-    // and one final search that rejects the rest of the input.
-    assertThat(replacement.forwardDfaSearchCount()).isEqualTo(17);
+    // The first boundary strategy misses later handoffs. As in the find() loop, expect one
+    // start-register search per match, and a final start-register search that hands the rest of
+    // the input to the forward DFA, which rejects it.
+    assertThat(replacement.forwardDfaSearchCount()).isEqualTo(18);
+    assertThat(replacement.reverseDfaSearchCount()).isZero();
   }
 
   @ParameterizedTest
@@ -787,7 +789,9 @@ class DiagnosticsTest {
   @Test
   void dfaReplacementReportsOneEventAndAllMatches() {
     Pattern.setDiagnostics(diagnostics);
-    Pattern pattern = Pattern.compile("a+b");
+    // Without the start-register search, which would find each match in one forward pass.
+    Pattern pattern =
+        Pattern.compile("a+b", 0, EnginePathOptions.builder().startRegister(false).build());
 
     assertThat(pattern.matcher("aaab xx ab").replaceAll("z")).isEqualTo("z xx z");
 
@@ -804,6 +808,44 @@ class DiagnosticsTest {
               .contains(
                   new StrategyParticipation(
                       MatchStrategy.DFA, StrategyRole.CANDIDATE_VERIFICATION));
+        });
+  }
+
+  @Test
+  void replacementUsesTheStartRegisterSearchLikeFind() {
+    Pattern.setDiagnostics(diagnostics);
+    Pattern pattern = Pattern.compile("a+b");
+
+    assertThat(pattern.matcher("aaab xx ab").replaceAll("z")).isEqualTo("z xx z");
+
+    assertThat(operationsFor(pattern))
+        .singleElement()
+        .satisfies(event -> {
+          assertThat(event.operation()).isEqualTo(MatchOperation.REPLACE_ALL);
+          assertThat(event.boundaryStrategy()).isEqualTo(MatchStrategy.DFA);
+          assertThat(event.matchCount()).isEqualTo(2);
+          // One forward pass per match finds both bounds; no reverse DFA search is needed.
+          assertThat(event.forwardDfaSearchCount()).isEqualTo(2);
+          assertThat(event.reverseDfaSearchCount()).isZero();
+        });
+  }
+
+  @Test
+  void replacementVerifiesExactStartCandidatesWithoutTheReverseDfa() {
+    Pattern.setDiagnostics(diagnostics);
+    // The literal prefix nominates exact match starts, so an anchored forward search at each
+    // candidate finds the end, as in find().
+    Pattern pattern = Pattern.compile("\\{([^}]+)\\}");
+    String input = "{ab} x ".repeat(8);
+
+    assertThat(pattern.matcher(input).replaceAll("z")).isEqualTo("z x ".repeat(8));
+
+    assertThat(operationsFor(pattern))
+        .singleElement()
+        .satisfies(event -> {
+          assertThat(event.matchCount()).isEqualTo(8);
+          assertThat(event.reverseDfaSearchCount()).isZero();
+          assertThat(event.forwardDfaSearchCount()).isEqualTo(16);
         });
   }
 
