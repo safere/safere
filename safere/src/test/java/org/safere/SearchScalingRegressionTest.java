@@ -806,11 +806,14 @@ class SearchScalingRegressionTest {
         "2026-08-27 12:00:00 error:[x] code:500 msg:ok\n".repeat(9)
             + "2026-08-27 12:00:00 error:[C] code:500 msg:crash\n";
 
-    Pattern withoutDemand = Pattern.compile(regex);
+    // Disable fixed-offset derivation so priming flips innerCapturesObserved for this test.
+    EnginePathOptions noFixedOffset =
+        EnginePathOptions.builder().fixedOffsetCaptures(false).build();
+    Pattern withoutDemand = Pattern.compile(regex, 0, noFixedOffset);
     long deferredWork =
         WorkCounter.countForTesting(() -> assertThat(withoutDemand.matcher(input).find()).isTrue());
 
-    Pattern withDemand = Pattern.compile(regex);
+    Pattern withDemand = Pattern.compile(regex, 0, noFixedOffset);
     Matcher priming = withDemand.matcher(input);
     assertThat(priming.find()).isTrue();
     assertThat(priming.group(1)).isEqualTo("error:[");

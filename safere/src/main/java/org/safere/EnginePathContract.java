@@ -109,7 +109,13 @@ record EnginePathContract(
               EnginePath.LAZY_CAPTURE_EXTRACTION,
               EnginePathRole.PARTIAL_PRODUCER,
               EnumSet.of(ResultAuthority.GROUP_ZERO, ResultAuthority.DEFERRED_CAPTURES),
-              EnumSet.of(SemanticGuard.CAPTURE_DEFERABLE)));
+              EnumSet.of(SemanticGuard.CAPTURE_DEFERABLE)),
+          new EnginePathContract(
+              EnginePath.FIXED_OFFSET_CAPTURES,
+              EnginePathRole.GUARDED_OPTIMIZATION,
+              EnumSet.of(ResultAuthority.CAPTURES),
+              EnumSet.of(
+                  SemanticGuard.GROUP_ZERO_EQUIVALENT, SemanticGuard.FIXED_OFFSET_CAPTURES)));
 
   static List<EnginePathContract> all() {
     return ALL;

@@ -23,7 +23,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 @DisabledForCrosscheck("asserts SafeRE's internal adaptive capture policy")
 class CaptureDemandTest {
   private static final EnginePathOptions EXACT =
-      EnginePathOptions.builder().onePass(false).dfa(false).build();
+      EnginePathOptions.builder().onePass(false).dfa(false).fixedOffsetCaptures(false).build();
 
   static Stream<Arguments> captureReads() {
     return Stream.<Consumer<Matcher>>of(
@@ -94,8 +94,8 @@ class CaptureDemandTest {
   @ParameterizedTest
   @ValueSource(strings = {"$1", "${value}"})
   void anchoredReplacementRecordsAlreadyResolvedCaptureConsumption(String replacement) {
-    Pattern pattern = Pattern.compile("^(?<value>a+)$");
-    assertThat(pattern.matcher("aaa").replaceAll(replacement)).isEqualTo("aaa");
+    Pattern pattern = Pattern.compile("^(?<value>a+)b+$");
+    assertThat(pattern.matcher("aaab").replaceAll(replacement)).isEqualTo("aaa");
     assertThat(pattern.innerCapturesObserved()).isTrue();
   }
 
@@ -106,7 +106,11 @@ class CaptureDemandTest {
         Pattern.compile(
             "(?<value>a+)",
             0,
-            EnginePathOptions.builder().dfa(false).lazyCaptureExtraction(false).build());
+            EnginePathOptions.builder()
+                .dfa(false)
+                .lazyCaptureExtraction(false)
+                .fixedOffsetCaptures(false)
+                .build());
     Utf8Matcher matcher = pattern.matcher(Utf8Input.trusted("aaa".getBytes(UTF_8)));
     assertThat(matcher.find()).isTrue();
     matcher.appendReplacement(
@@ -167,14 +171,14 @@ class CaptureDemandTest {
 
   @Test
   void invalidAccessAndSnapshotsWithoutSuccessfulCapturesDoNotCreateDemand() {
-    Pattern pattern = Pattern.compile("(a+)");
+    Pattern pattern = Pattern.compile("(a+)b+");
     Matcher matcher = pattern.matcher("bbb");
     matcher.toMatchResult();
     assertThat(matcher.find()).isFalse();
     matcher.toMatchResult();
     assertThatThrownBy(() -> matcher.group(1)).isInstanceOf(IllegalStateException.class);
     assertThat(pattern.innerCapturesObserved()).isFalse();
-    matcher.reset("aaa");
+    matcher.reset("aaab");
     assertThat(matcher.find()).isTrue();
     assertThatThrownBy(() -> matcher.group(2)).isInstanceOf(IndexOutOfBoundsException.class);
     assertThatThrownBy(() -> matcher.group("missing")).isInstanceOf(IllegalArgumentException.class);
@@ -208,15 +212,16 @@ class CaptureDemandTest {
 
   @Test
   void snapshotsAndStreamsRecordConsumptionOfEagerCaptures() {
-    Pattern snapshot = Pattern.compile("(a+)");
-    Matcher matcher = snapshot.matcher("aaa");
+    Pattern snapshot = Pattern.compile("(a+)b+");
+    Matcher matcher = snapshot.matcher("aaab");
     assertThat(matcher.matches()).isTrue();
     assertThat(matcher.toMatchResult().group(1)).isEqualTo("aaa");
     assertThat(snapshot.innerCapturesObserved()).isTrue();
     Pattern stream =
         Pattern.compile(
-            "(a+)", 0, EnginePathOptions.builder().lazyCaptureExtraction(false).build());
-    assertThat(stream.matcher("aaa").results().findFirst().orElseThrow().group(1)).isEqualTo("aaa");
+            "(a+)b+", 0, EnginePathOptions.builder().lazyCaptureExtraction(false).build());
+    assertThat(stream.matcher("aaab").results().findFirst().orElseThrow().group(1))
+        .isEqualTo("aaa");
     assertThat(stream.innerCapturesObserved()).isTrue();
   }
 
@@ -224,9 +229,39 @@ class CaptureDemandTest {
   void functionalReplacementPromisesSnapshotCapturesEvenForLiteralOutput() {
     Pattern pattern =
         Pattern.compile(
-            "(a+)", 0, EnginePathOptions.builder().lazyCaptureExtraction(false).build());
-    assertThat(pattern.matcher("aaa").replaceAll(result -> "x")).isEqualTo("x");
+            "(a+)b+", 0, EnginePathOptions.builder().lazyCaptureExtraction(false).build());
+    assertThat(pattern.matcher("aaab").replaceAll(result -> "x")).isEqualTo("x");
     assertThat(pattern.innerCapturesObserved()).isTrue();
+  }
+
+  @Test
+  void derivableCapturesSuppressInnerCaptureDemand() {
+    Pattern word = Pattern.compile("\\b(\\w+)\\b");
+    Matcher wordMatcher = word.matcher("hello world");
+    assertThat(wordMatcher.find()).isTrue();
+    assertThat(wordMatcher.group(1)).isEqualTo("hello");
+    assertThat(wordMatcher.toMatchResult().group(1)).isEqualTo("hello");
+    assertThat(word.matcher("hello world").replaceAll("[$1]")).isEqualTo("[hello] [world]");
+    assertThat(word.innerCapturesObserved()).isFalse();
+
+    Utf8Matcher utf8Word = word.matcher(Utf8Input.validated("hello world".getBytes(UTF_8)));
+    assertThat(utf8Word.find()).isTrue();
+    assertThat(utf8Word.start(1)).isEqualTo(0);
+    assertThat(utf8Word.end(1)).isEqualTo(5);
+    assertThat(word.innerCapturesObserved()).isFalse();
+
+    // (?iu)k(a)k is derivable in UTF-16 (k/K/U+212A are all BMP, width 1) but not UTF-8 (1 vs 3).
+    Pattern kelvin = Pattern.compile("(?iu)k(a)k");
+    Matcher stringKelvin = kelvin.matcher("Ka\u212A");
+    assertThat(stringKelvin.find()).isTrue();
+    assertThat(stringKelvin.group(1)).isEqualTo("a");
+    assertThat(kelvin.innerCapturesObserved()).isFalse();
+
+    Utf8Matcher utf8Kelvin = kelvin.matcher(Utf8Input.validated("Ka\u212A".getBytes(UTF_8)));
+    assertThat(utf8Kelvin.find()).isTrue();
+    assertThat(utf8Kelvin.start(1)).isEqualTo(1);
+    assertThat(utf8Kelvin.end(1)).isEqualTo(2);
+    assertThat(kelvin.innerCapturesObserved()).isTrue();
   }
 
   @Test

@@ -16,5 +16,10 @@ public enum PatternCapability {
   DFA_BOUNDARY_SEARCH,
   DFA_REJECT_PREFILTER,
   BIT_STATE,
-  NFA
+  NFA,
+  /**
+   * Inner captures can be derived arithmetically from exact group-zero bounds for at least one
+   * input representation (UTF-16 or UTF-8).
+   */
+  FIXED_OFFSET_CAPTURE_EXTRACTION
 }

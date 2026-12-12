@@ -810,7 +810,16 @@ public final class Matcher implements MatchResult {
   }
 
   private void recordInnerCaptureDemand() {
-    parentPattern.recordInnerCaptureAccess();
+    if (!parentPattern.innerCapturesObserved()) {
+      recordInnerCaptureDemandSlow();
+    }
+  }
+
+  private void recordInnerCaptureDemandSlow() {
+    // Derivation makes captures free, so do not steer later searches to capture engines.
+    if (!parentPattern.fixedOffsetCaptures().derivable(textScanner instanceof Utf8InputScanner)) {
+      parentPattern.recordInnerCaptureAccess();
+    }
   }
 
   private boolean shouldPreferCaptureEngine(Prog prog, InputScanner scanner) {
@@ -3792,7 +3801,9 @@ public final class Matcher implements MatchResult {
     checkGroup(group);
     if (group != 0) {
       recordInnerCaptureDemand();
-      resolveCaptures();
+      if (!capturesResolved) {
+        resolveCaptures();
+      }
     } else if (!groupZeroResolved) {
       resolveMatchBounds();
     }
@@ -3827,7 +3838,9 @@ public final class Matcher implements MatchResult {
     checkGroup(group);
     if (group != 0) {
       recordInnerCaptureDemand();
-      resolveCaptures();
+      if (!capturesResolved) {
+        resolveCaptures();
+      }
     } else if (!groupZeroResolved) {
       resolveMatchBounds();
     }
@@ -4161,7 +4174,10 @@ public final class Matcher implements MatchResult {
     if (needsCaptures) {
       recordInnerCaptureDemand();
     }
-    boolean useOnePass = needsCaptures && parentPattern.canOnePassSubmatch();
+    FixedOffsetCaptures fixed =
+        needsCaptures ? parentPattern.fixedOffsetCaptures() : FixedOffsetCaptures.NONE;
+    boolean useOnePass =
+        needsCaptures && !fixed.derivable(false) && parentPattern.canOnePassSubmatch();
 
     int textLen = text.length();
     StringBuilder sb = new StringBuilder(textLen);
@@ -4181,37 +4197,42 @@ public final class Matcher implements MatchResult {
       groups[0] = matchStart;
       groups[1] = matchEnd;
       if (needsCaptures) {
-        Arrays.fill(groups, 2, groups.length, -1);
-        int[] resultGroups;
-        if (useOnePass) {
-          diagnosticCapture(MatchStrategy.ONE_PASS);
-          resultGroups =
-              parentPattern
-                  .onePass()
-                  .search(text, matchStart, matchEnd, false, numCaptures, groups);
+        if (fixed != FixedOffsetCaptures.NONE
+            && fixed.derive(false, matchStart, matchEnd, groups)) {
+          diagnosticCapture(MatchStrategy.FIXED_OFFSET);
         } else {
-          boolean savedCaptureSearch = diagnosticCaptureSearch;
-          diagnosticCaptureSearch = true;
-          try {
+          Arrays.fill(groups, 2, groups.length, -1);
+          int[] resultGroups;
+          if (useOnePass) {
+            diagnosticCapture(MatchStrategy.ONE_PASS);
             resultGroups =
-                searchWithBitStateOrNfa(
-                    prog,
-                    text,
-                    matchStart,
-                    matchEnd,
-                    matchEnd,
-                    true,
-                    false,
-                    false,
-                    numCaptures,
-                    true,
-                    groups);
-          } finally {
-            diagnosticCaptureSearch = savedCaptureSearch;
+                parentPattern
+                    .onePass()
+                    .search(text, matchStart, matchEnd, false, numCaptures, groups);
+          } else {
+            boolean savedCaptureSearch = diagnosticCaptureSearch;
+            diagnosticCaptureSearch = true;
+            try {
+              resultGroups =
+                  searchWithBitStateOrNfa(
+                      prog,
+                      text,
+                      matchStart,
+                      matchEnd,
+                      matchEnd,
+                      true,
+                      false,
+                      false,
+                      numCaptures,
+                      true,
+                      groups);
+            } finally {
+              diagnosticCaptureSearch = savedCaptureSearch;
+            }
           }
-        }
-        if (resultGroups != null) {
-          System.arraycopy(resultGroups, 0, groups, 0, groups.length);
+          if (resultGroups != null) {
+            System.arraycopy(resultGroups, 0, groups, 0, groups.length);
+          }
         }
         capturesResolved = true;
         groupZeroResolved = true;
@@ -5362,13 +5383,17 @@ public final class Matcher implements MatchResult {
   }
 
   /**
-   * Resolves deferred capture groups. Called lazily when the user accesses any group (e.g., {@code
-   * group(0)}, {@code start(1)}) or when a full snapshot is needed ({@code toMatchResult()}). Runs
-   * the submatch engine (OnePass or BitState/NFA) anchored at the DFA-determined match start,
-   * bounded by the DFA's match end. For {@code find()}, it does not force the match to extend to
-   * that end; this allows alternation priority to determine the actual match length (e.g., {@code
-   * (fo|foo)} matching "fo" rather than "foo"). For {@code matches()}, the deferred search must
-   * still cover the whole input.
+   * Resolves deferred capture groups. Called lazily when the user accesses any inner group (e.g.,
+   * {@code group(1)}, {@code start(1)}), needs a full snapshot ({@code toMatchResult()}), or
+   * applies a replacement template referencing inner groups.
+   *
+   * <p>Both fixed-offset derivation and the engine fallback rely on exact deferred group-zero
+   * bounds (the same leftmost-first bounds {@code start(0)} and {@code end(0)} already report).
+   * When {@link FixedOffsetCaptures} applies for the active representation, all registers are
+   * derived arithmetically from those bounds without reading the input or running a capture engine
+   * (charging zero work). Otherwise, runs the submatch engine (OnePass or BitState/NFA) anchored at
+   * the match start and bounded by the match end, requiring a full-input match only when {@code
+   * deferredEndMatch} is set (e.g., {@code matches()}).
    */
   private void resolveCaptures() {
     if (capturesResolved) {
@@ -5381,15 +5406,23 @@ public final class Matcher implements MatchResult {
       }
     }
     if (deferredRegionScanner == null) {
-      resolveCapturesOnInput(activeScanner());
+      resolveCapturesOnActiveInput();
     } else {
       resolveRegionCaptures();
     }
   }
 
+  private void resolveCapturesOnActiveInput() {
+    if (!tryDeriveFixedOffsetCaptures(textScanner instanceof Utf8InputScanner)) {
+      resolveCapturesOnInput(activeScanner());
+    }
+  }
+
   private void resolveRegionCaptures() {
     int offset = deferredRegionOffset;
-    resolveCapturesOnInput(deferredRegionScanner);
+    if (!tryDeriveFixedOffsetCaptures(deferredRegionScanner instanceof Utf8InputScanner)) {
+      resolveCapturesOnInput(deferredRegionScanner);
+    }
     for (int i = 0; i < groups.length; i++) {
       if (groups[i] >= 0) {
         groups[i] += offset;
@@ -5397,6 +5430,19 @@ public final class Matcher implements MatchResult {
     }
     deferredRegionScanner = null;
     deferredRegionOffset = 0;
+  }
+
+  private boolean tryDeriveFixedOffsetCaptures(boolean utf8) {
+    // Fixed-offset captures follow from exact group-zero bounds; no engine pass or input reads.
+    FixedOffsetCaptures fixed = parentPattern.fixedOffsetCaptures();
+    if (fixed != FixedOffsetCaptures.NONE
+        && groupZeroResolved
+        && fixed.derive(utf8, deferredMatchStart, deferredMatchEnd, groups)) {
+      diagnosticCapture(MatchStrategy.FIXED_OFFSET);
+      capturesResolved = true;
+      return true;
+    }
+    return false;
   }
 
   @SuppressWarnings("ReferenceEquality")
