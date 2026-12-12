@@ -2064,6 +2064,196 @@ class DiagnosticsTest {
         Arguments.of("([a-z]+):(\\d+)", onePassDisabled, "abc:123", false, false));
   }
 
+  @Test
+  void anchoredFastPathMatchesAndLookingAtReportDiagnosticsInFullAndRegionModes() {
+    Pattern.setDiagnostics(diagnostics);
+
+    Pattern lit = Pattern.compile("hello_world");
+    assertThat(lit.matcher("hello_world").matches()).isTrue();
+    assertThat(lit.matcher("hello_worlX").matches()).isFalse();
+    assertThat(lit.matcher("hello_world_tail").lookingAt()).isTrue();
+    assertThat(lit.matcher("xxhello_worldyy").region(2, 13).matches()).isTrue();
+    assertThat(lit.matcher("xxhello_world_tail").region(2, 18).lookingAt()).isTrue();
+    assertThat(lit.matcher("short").matches()).isFalse();
+    assertThat(lit.matcher(Utf8Input.validated("hello_world".getBytes(UTF_8))).matches()).isTrue();
+    assertThat(lit.matcher(Utf8Input.validated("hello_worlX".getBytes(UTF_8))).matches()).isFalse();
+    assertThat(operationsFor(lit))
+        .extracting(
+            OperationDiagnostics::operation,
+            OperationDiagnostics::outcome,
+            OperationDiagnostics::boundaryStrategy,
+            OperationDiagnostics::captureMode)
+        .containsExactly(
+            tuple(
+                MatchOperation.MATCHES,
+                MatchOutcome.MATCH,
+                MatchStrategy.LITERAL,
+                CaptureMode.NONE),
+            tuple(
+                MatchOperation.MATCHES,
+                MatchOutcome.NO_MATCH,
+                MatchStrategy.LITERAL,
+                CaptureMode.NONE),
+            tuple(
+                MatchOperation.LOOKING_AT,
+                MatchOutcome.MATCH,
+                MatchStrategy.LITERAL,
+                CaptureMode.NONE),
+            tuple(
+                MatchOperation.MATCHES,
+                MatchOutcome.MATCH,
+                MatchStrategy.LITERAL,
+                CaptureMode.NONE),
+            tuple(
+                MatchOperation.LOOKING_AT,
+                MatchOutcome.MATCH,
+                MatchStrategy.LITERAL,
+                CaptureMode.NONE),
+            tuple(
+                MatchOperation.MATCHES,
+                MatchOutcome.NO_MATCH,
+                MatchStrategy.LENGTH,
+                CaptureMode.NONE),
+            tuple(
+                MatchOperation.MATCHES,
+                MatchOutcome.MATCH,
+                MatchStrategy.LITERAL,
+                CaptureMode.NONE),
+            tuple(
+                MatchOperation.MATCHES,
+                MatchOutcome.NO_MATCH,
+                MatchStrategy.LITERAL,
+                CaptureMode.NONE));
+
+    // Delegated Unicode-fold literal length failure (>3 non-ASCII code points)
+    Pattern unicodeFoldLit = Pattern.compile("(?iu)äöüéà");
+    assertThat(unicodeFoldLit.matcher("ÄÖÜÉÀ_extra").matches()).isFalse();
+    assertThat(unicodeFoldLit.matcher("ÄÖÜ").matches()).isFalse();
+    assertThat(operationsFor(unicodeFoldLit))
+        .extracting(
+            OperationDiagnostics::operation,
+            OperationDiagnostics::outcome,
+            OperationDiagnostics::boundaryStrategy,
+            OperationDiagnostics::captureMode)
+        .containsExactly(
+            tuple(
+                MatchOperation.MATCHES,
+                MatchOutcome.NO_MATCH,
+                MatchStrategy.LITERAL,
+                CaptureMode.NONE),
+            tuple(
+                MatchOperation.MATCHES,
+                MatchOutcome.NO_MATCH,
+                MatchStrategy.LENGTH,
+                CaptureMode.NONE));
+
+    // Fold-case literal on UTF-8 delegates to fallback rather than LITERAL
+    Pattern foldUtf8 = Pattern.compile("(?i)Hello_World");
+    assertThat(foldUtf8.matcher(Utf8Input.validated("hello_world".getBytes(UTF_8))).matches())
+        .isTrue();
+    assertThat(operationsFor(foldUtf8))
+        .singleElement()
+        .satisfies(event -> {
+          assertThat(event.operation()).isEqualTo(MatchOperation.MATCHES);
+          assertThat(event.outcome()).isEqualTo(MatchOutcome.MATCH);
+          assertThat(event.boundaryStrategy()).isNotEqualTo(MatchStrategy.LITERAL);
+          assertThat(event.captureMode()).isEqualTo(CaptureMode.NONE);
+        });
+
+    Pattern quant = Pattern.compile("[a-z]+");
+    assertThat(quant.matcher("abcdef").matches()).isTrue();
+    assertThat(quant.matcher("abc9ef").matches()).isFalse();
+    assertThat(quant.matcher(Utf8Input.validated("abcdef".getBytes(UTF_8))).matches()).isTrue();
+    assertThat(operationsFor(quant))
+        .extracting(
+            OperationDiagnostics::operation,
+            OperationDiagnostics::outcome,
+            OperationDiagnostics::boundaryStrategy,
+            OperationDiagnostics::captureMode)
+        .containsExactly(
+            tuple(
+                MatchOperation.MATCHES,
+                MatchOutcome.MATCH,
+                MatchStrategy.CHARACTER_CLASS,
+                CaptureMode.NONE),
+            tuple(
+                MatchOperation.MATCHES,
+                MatchOutcome.NO_MATCH,
+                MatchStrategy.CHARACTER_CLASS,
+                CaptureMode.NONE),
+            tuple(
+                MatchOperation.MATCHES,
+                MatchOutcome.MATCH,
+                MatchStrategy.CHARACTER_CLASS,
+                CaptureMode.NONE));
+
+    Pattern single = Pattern.compile("[a-z]");
+    assertThat(single.matcher("k").matches()).isTrue();
+    assertThat(single.matcher("k_extra").lookingAt()).isTrue();
+    assertThat(single.matcher("9_extra").lookingAt()).isFalse();
+    assertThat(operationsFor(single))
+        .extracting(
+            OperationDiagnostics::operation,
+            OperationDiagnostics::outcome,
+            OperationDiagnostics::boundaryStrategy,
+            OperationDiagnostics::captureMode)
+        .containsExactly(
+            tuple(
+                MatchOperation.MATCHES,
+                MatchOutcome.MATCH,
+                MatchStrategy.CHARACTER_CLASS,
+                CaptureMode.NONE),
+            tuple(
+                MatchOperation.LOOKING_AT,
+                MatchOutcome.MATCH,
+                MatchStrategy.CHARACTER_CLASS,
+                CaptureMode.NONE),
+            tuple(
+                MatchOperation.LOOKING_AT,
+                MatchOutcome.NO_MATCH,
+                MatchStrategy.CHARACTER_CLASS,
+                CaptureMode.NONE));
+
+    Pattern shiftDfa = Pattern.compile("\\d{3}-\\d{4}");
+    assertThat(shiftDfa.matcher("123-4567").matches()).isTrue();
+    assertThat(shiftDfa.matcher("123-456x").matches()).isFalse();
+    assertThat(shiftDfa.matcher(Utf8Input.validated("123-4567".getBytes(UTF_8))).matches())
+        .isTrue();
+    assertThat(shiftDfa.matcher("xx123-4567yy").region(2, 10).matches()).isTrue();
+    assertThat(shiftDfa.matcher("123-4567").useAnchoringBounds(false).matches()).isTrue();
+    List<OperationDiagnostics> shiftEvents = operationsFor(shiftDfa);
+    assertThat(shiftEvents).hasSize(5);
+    assertThat(shiftEvents.subList(0, 3))
+        .extracting(
+            OperationDiagnostics::operation,
+            OperationDiagnostics::outcome,
+            OperationDiagnostics::boundaryStrategy,
+            OperationDiagnostics::captureMode)
+        .containsExactly(
+            tuple(
+                MatchOperation.MATCHES,
+                MatchOutcome.MATCH,
+                MatchStrategy.SHIFT_DFA,
+                CaptureMode.NONE),
+            tuple(
+                MatchOperation.MATCHES,
+                MatchOutcome.NO_MATCH,
+                MatchStrategy.SHIFT_DFA,
+                CaptureMode.NONE),
+            tuple(
+                MatchOperation.MATCHES,
+                MatchOutcome.MATCH,
+                MatchStrategy.SHIFT_DFA,
+                CaptureMode.NONE));
+    assertThat(shiftEvents.subList(3, 5))
+        .allSatisfy(event -> {
+          assertThat(event.operation()).isEqualTo(MatchOperation.MATCHES);
+          assertThat(event.outcome()).isEqualTo(MatchOutcome.MATCH);
+          assertThat(event.boundaryStrategy()).isNotEqualTo(MatchStrategy.SHIFT_DFA);
+          assertThat(event.captureMode()).isEqualTo(CaptureMode.NONE);
+        });
+  }
+
   private List<OperationDiagnostics> operationsFor(Pattern pattern) {
     long patternId = pattern.patternId();
     return diagnostics.operations.stream()
