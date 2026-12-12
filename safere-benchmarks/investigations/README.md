@@ -58,3 +58,7 @@ promoted.
 
 - [Capture recovery and anchored eligibility](capture-recovery/README.md): focused replay
   optimization and the anchored capture-demand cutoff (#1075).
+
+- [Polluted-profile dispatch overhead](polluted-profile/README.md): clean vs.
+  multi-substrate polluted JIT profile comparisons for DFA and start-accelerator
+  dispatch (#1354).

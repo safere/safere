@@ -399,7 +399,9 @@ final class Dfa {
   private int nextStateId;
 
   private final Utf8StartAccelerator utf8StartAccelerator;
+  private final AcceleratorPolicy utf8StartPolicy;
   private final StringStartAccelerator stringStartAccelerator;
+  private final AcceleratorPolicy stringStartPolicy;
   private final LeadingExpansionCursor leadingExpansionCursor;
   private final InnerLiteralSearch innerLiteralSearch;
   private final boolean hasStartAcceleration;
@@ -538,7 +540,10 @@ final class Dfa {
     this.maxStates = maxStates;
     this.longest = longest;
     this.utf8StartAccelerator = utf8StartAccelerator;
+    this.utf8StartPolicy = utf8StartAccelerator != null ? utf8StartAccelerator.policy() : null;
     this.stringStartAccelerator = stringStartAccelerator;
+    this.stringStartPolicy =
+        stringStartAccelerator != null ? stringStartAccelerator.policy() : null;
     this.leadingExpansionCursor =
         utf8StartAccelerator instanceof Utf8StartAccelerator.LeadingExpansion
                 || stringStartAccelerator instanceof StringStartAccelerator.LeadingExpansion
@@ -1190,6 +1195,7 @@ final class Dfa {
   /** Returns the cursor position in the high word and cached state offset in the low word. */
   private long scanCachedReverseLow(
       InputScanner text,
+      String stringText,
       int pos,
       int limit,
       int stateOffset,
@@ -1198,7 +1204,7 @@ final class Dfa {
     int[] transitions = this.transitions;
     int[] lowClassMap = this.lowClassMap;
     while (pos > limit) {
-      int ch = text.lowAt(pos - 1);
+      int ch = lowAt(stringText, text, pos - 1);
       if (ch < 0 || reverseTransitionDependsOnPosition(text, ch, pos - 1, posDepThreshold)) {
         break;
       }
@@ -1220,8 +1226,14 @@ final class Dfa {
    * Continues a cached scan that needs the earliest or anchored start. The limit is at least
    * startLimit, so every consumed cached transition stays inside the search bounds.
    */
+  @MaxBytecodeSize(
+      value = 325,
+      reason =
+          "hot reverse cached-match loop; must stay within -XX:FreqInlineSize so clean profiles"
+              + " keep inlining it into doSearchReverse")
   private CachedReverseScan scanCachedReverseMatches(
       InputScanner text,
+      String stringText,
       int pos,
       int limit,
       int stateOffset,
@@ -1243,7 +1255,7 @@ final class Dfa {
       if (WorkCounterConfig.ENABLED && maxInputUnits != Integer.MAX_VALUE) {
         WorkCounter.record();
       }
-      int ch = text.lowAt(pos - 1);
+      int ch = lowAt(stringText, text, pos - 1);
       if (ch < 0 || reverseTransitionDependsOnPosition(text, ch, pos - 1, posDepThreshold)) {
         break;
       }
@@ -1559,16 +1571,19 @@ final class Dfa {
     return startAccelerationPolicy(text, null) != null;
   }
 
+  /** Visible for testing. */
+  AcceleratorPolicy utf8StartPolicy() {
+    return utf8StartPolicy;
+  }
+
+  /** Visible for testing. */
+  AcceleratorPolicy stringStartPolicy() {
+    return stringStartPolicy;
+  }
+
   private AcceleratorPolicy startAccelerationPolicy(InputScanner text, State startState) {
     AcceleratorPolicy policy =
-        switch (text) {
-          case Utf8InputScanner unusedUtf8 ->
-              utf8StartAccelerator != null ? utf8StartAccelerator.policy() : null;
-          case StringInputScanner unusedString ->
-              stringStartAccelerator != null ? stringStartAccelerator.policy() : null;
-          case StringRegionInputScanner unusedRegion ->
-              stringStartAccelerator != null ? stringStartAccelerator.policy() : null;
-        };
+        text instanceof Utf8InputScanner ? utf8StartPolicy : stringStartPolicy;
     if (policy != null) {
       return policy;
     }
@@ -2398,6 +2413,8 @@ final class Dfa {
     nativeScanUnits = 0;
     int pos = startPos;
     int textLen = text.length();
+    String stringText =
+        text instanceof StringInputScanner stringScanner ? stringScanner.text() : null;
     // If the compiled program requires end-of-text matching (stripped $ or \z), enforce it.
     boolean needEndMatch = checkMatchEndAfterExpansion;
     boolean dollarEnd = needEndMatch && prog.dollarAnchorEnd();
@@ -2569,7 +2586,7 @@ final class Dfa {
       int sId = s.id * numClasses;
       if (breakOnAcceleratedState) {
         while (pos < limit) {
-          int ch = text.lowAt(pos);
+          int ch = lowAt(stringText, text, pos);
           if (ch < 0 || transitionDependsOnPosition(ch, pos + 1, posDepThreshold)) {
             break;
           }
@@ -2616,7 +2633,7 @@ final class Dfa {
         }
       } else {
         while (pos < limit) {
-          int ch = text.lowAt(pos);
+          int ch = lowAt(stringText, text, pos);
           if (ch < 0 || transitionDependsOnPosition(ch, pos + 1, posDepThreshold)) {
             break;
           }
@@ -2663,7 +2680,7 @@ final class Dfa {
         break; // fall back to general loop for position-dependent flags
       }
 
-      int ch = text.lowAt(pos);
+      int ch = lowAt(stringText, text, pos);
       if (ch < 0 || transitionDependsOnPosition(ch, pos + 1, posDepThreshold)) {
         break; // fall back to general loop
       }
@@ -2778,7 +2795,7 @@ final class Dfa {
         int nextPos;
         int cls;
         if (pos < textLen) {
-          int singleUnitCodePoint = text.singleUnitCodePointAt(pos);
+          int singleUnitCodePoint = singleUnitCodePointAt(stringText, text, pos);
           if (singleUnitCodePoint >= 0) {
             cp = singleUnitCodePoint;
             nextPos = pos + 1;
@@ -2787,7 +2804,7 @@ final class Dfa {
                     ? lowClassMap[singleUnitCodePoint]
                     : classOf(singleUnitCodePoint);
           } else {
-            long decoded = text.decodeForward(pos);
+            long decoded = decodeForward(stringText, text, pos);
             cp = InputScanner.codePoint(decoded);
             nextPos = InputScanner.position(decoded);
             cls = classOf(cp);
@@ -2919,6 +2936,8 @@ final class Dfa {
     }
     beginSearch(endPos);
     int pos = endPos;
+    String stringText =
+        text instanceof StringInputScanner stringScanner ? stringScanner.text() : null;
     // The reversed program's "start of text" corresponds to endPos (the right edge of the match
     // region), and its "end of text" corresponds to startLimit (the left edge). We scan from
     // endPos backward to startLimit, feeding characters in reverse order.
@@ -2965,6 +2984,7 @@ final class Dfa {
           CachedReverseScan cursor =
               scanCachedReverseMatches(
                   text,
+                  stringText,
                   pos,
                   scanLimit,
                   s.id * numClasses,
@@ -2985,7 +3005,13 @@ final class Dfa {
         } else {
           long cursor =
               scanCachedReverseLow(
-                  text, pos, scanLimit, s.id * numClasses, posDepThreshold, maxInputUnits);
+                  text,
+                  stringText,
+                  pos,
+                  scanLimit,
+                  s.id * numClasses,
+                  posDepThreshold,
+                  maxInputUnits);
           pos = (int) (cursor >>> 32);
           s = statesById[stateId((int) cursor)];
         }
@@ -3001,7 +3027,7 @@ final class Dfa {
       if (WorkCounterConfig.ENABLED && maxInputUnits != Integer.MAX_VALUE) {
         WorkCounter.record();
       }
-      int ch = text.lowAt(pos - 1);
+      int ch = lowAt(stringText, text, pos - 1);
       if (ch < 0 || reverseTransitionDependsOnPosition(text, ch, pos - 1, posDepThreshold)) {
         break; // fall back
       }
@@ -3069,7 +3095,7 @@ final class Dfa {
       int cls;
       if (pos > 0) {
         // Read the code point just before pos (scanning backward).
-        int singleUnitCodePoint = text.singleUnitCodePointBefore(pos);
+        int singleUnitCodePoint = singleUnitCodePointBefore(stringText, text, pos);
         if (singleUnitCodePoint >= 0) {
           cp = singleUnitCodePoint;
           prevPos = pos - 1;
@@ -3078,7 +3104,7 @@ final class Dfa {
                   ? lowClassMap[singleUnitCodePoint]
                   : classOf(singleUnitCodePoint);
         } else {
-          long decoded = text.decodeBackward(pos);
+          long decoded = decodeBackward(stringText, text, pos);
           cp = InputScanner.codePoint(decoded);
           prevPos = InputScanner.position(decoded);
           if (pos > startLimit && prevPos < startLimit) {
@@ -3440,6 +3466,67 @@ final class Dfa {
       }
     }
     return false;
+  }
+
+  // Reads one input position. A StringInputScanner's text is read directly; other scanners go
+  // through the interface. Callers pass stringText == ((StringInputScanner) text).text() when
+  // text is a StringInputScanner, and null otherwise. The interface call below then never sees
+  // StringInputScanner and stays inlineable even after all three scanners have run (see
+  // OnePass.search). Watch C2's DesiredMethodLimit (8000 B) in doSearchInternal when editing
+  // these helpers or their callees: under UTF-8 pollution, bimorphic inlining of
+  // Utf8InputScanner.decodeForward brings doSearchInternal to ~5.8 KB of inlined bytecode.
+  @MaxBytecodeSize(
+      value = 35,
+      reason =
+          "per-character Dfa read; must stay within -XX:MaxInlineSize so C2 inlines it at hot and"
+              + " cold sites without exposing StringInputScanner to invokeinterface")
+  private static int lowAt(String stringText, InputScanner text, int pos) {
+    return stringText != null ? StringInputScanner.lowAt(stringText, pos) : text.lowAt(pos);
+  }
+
+  @MaxBytecodeSize(
+      value = 35,
+      reason =
+          "per-character Dfa read; must stay within -XX:MaxInlineSize so C2 inlines it at hot and"
+              + " cold sites without exposing StringInputScanner to invokeinterface")
+  private static int singleUnitCodePointAt(String stringText, InputScanner text, int pos) {
+    return stringText != null
+        ? StringInputScanner.singleUnitCodePointAt(stringText, pos)
+        : text.singleUnitCodePointAt(pos);
+  }
+
+  @MaxBytecodeSize(
+      value = 35,
+      reason =
+          "per-character Dfa read; must stay within -XX:MaxInlineSize so C2 inlines it at hot and"
+              + " cold sites without exposing StringInputScanner to invokeinterface")
+  private static int singleUnitCodePointBefore(String stringText, InputScanner text, int pos) {
+    return stringText != null
+        ? StringInputScanner.singleUnitCodePointBefore(stringText, pos)
+        : text.singleUnitCodePointBefore(pos);
+  }
+
+  @MaxBytecodeSize(
+      value = 35,
+      reason =
+          "per-character Dfa read; must stay within -XX:MaxInlineSize without pushing"
+              + " doSearchInternal past -XX:DesiredMethodLimit (8000 B; ~5.8 KB inlined under"
+              + " UTF-8 pollution)")
+  private static long decodeForward(String stringText, InputScanner text, int pos) {
+    return stringText != null
+        ? StringInputScanner.decodeForward(stringText, pos)
+        : text.decodeForward(pos);
+  }
+
+  @MaxBytecodeSize(
+      value = 35,
+      reason =
+          "per-character Dfa read; must stay within -XX:MaxInlineSize so C2 inlines it at hot and"
+              + " cold sites without exposing StringInputScanner to invokeinterface")
+  private static long decodeBackward(String stringText, InputScanner text, int pos) {
+    return stringText != null
+        ? StringInputScanner.decodeBackward(stringText, pos)
+        : text.decodeBackward(pos);
   }
 
   private static int codePointAt(InputScanner text, int pos) {

@@ -2269,7 +2269,8 @@ public final class Matcher implements MatchResult {
       if (options.startAcceleration()
           && !prog.anchorStart()
           && usesScalarClassStartScan(accelerator)
-          && startAccelerationAllowed(searchFrom - regionStart, accelerator.policy())) {
+          && startAccelerationAllowed(
+              searchFrom - regionStart, parentPattern.stringStartPolicy())) {
         diagnosticParticipation(MatchStrategy.CHARACTER_CLASS, StrategyRole.START_ACCELERATION);
         StringRegionInputScanner region =
             new StringRegionInputScanner(text, regionStart, regionEnd);
@@ -2281,7 +2282,10 @@ public final class Matcher implements MatchResult {
           return applyFailedMatchResult();
         }
         chargeStartAcceleration(
-            searchFrom - regionStart, candidate, region.length(), accelerator.policy());
+            searchFrom - regionStart,
+            candidate,
+            region.length(),
+            parentPattern.stringStartPolicy());
         effectiveStart = regionStart + candidate;
       }
     }
@@ -2448,8 +2452,9 @@ public final class Matcher implements MatchResult {
     if (options.startAcceleration() && !prog.anchorStart()) {
       if (scanner instanceof Utf8InputScanner utf8Scanner) {
         Utf8StartAccelerator accelerator = parentPattern.utf8StartAccelerator();
-        if (accelerator != null && startAccelerationAllowed(searchFrom, accelerator.policy())) {
-          AcceleratorPolicy policy = accelerator.policy();
+        if (accelerator != null
+            && startAccelerationAllowed(searchFrom, parentPattern.utf8StartPolicy())) {
+          AcceleratorPolicy policy = parentPattern.utf8StartPolicy();
           int idx = findNextUtf8StartCandidate(accelerator, utf8Scanner, searchFrom);
           if (idx < 0) {
             return applyFailedMatchResult();
@@ -2460,8 +2465,9 @@ public final class Matcher implements MatchResult {
         }
       } else if (text != null || scanner instanceof StringRegionInputScanner) {
         StringStartAccelerator accelerator = parentPattern.stringStartAccelerator();
-        if (accelerator != null && startAccelerationAllowed(searchFrom, accelerator.policy())) {
-          AcceleratorPolicy policy = accelerator.policy();
+        if (accelerator != null
+            && startAccelerationAllowed(searchFrom, parentPattern.stringStartPolicy())) {
+          AcceleratorPolicy policy = parentPattern.stringStartPolicy();
           int idx = findNextStringStartCandidate(accelerator, searchFrom);
           if (idx < 0) {
             return applyFailedMatchResult();
@@ -2721,10 +2727,14 @@ public final class Matcher implements MatchResult {
         && le.canVerifyAtInner();
   }
 
-  /** The UTF-8 counterpart of {@link #findNextStringStartCandidate}. */
+  /**
+   * The UTF-8 counterpart of {@link #findNextStringStartCandidate}.
+   *
+   * <p>Precondition: {@code accelerator == parentPattern.utf8StartAccelerator()}.
+   */
   private int findNextUtf8StartCandidate(
       Utf8StartAccelerator accelerator, Utf8InputScanner scanner, int fromIndex) {
-    AcceleratorPolicy policy = accelerator.policy();
+    AcceleratorPolicy policy = parentPattern.utf8StartPolicy();
     MatchStrategy strategy = policy.strategy();
     if (strategy != null) {
       diagnosticParticipation(strategy, StrategyRole.START_ACCELERATION);
@@ -2773,12 +2783,16 @@ public final class Matcher implements MatchResult {
     return candidate;
   }
 
-  /** Selects a start, rejecting nullable leading expansions at the inner candidate first. */
+  /**
+   * Selects a start, rejecting nullable leading expansions at the inner candidate first.
+   *
+   * <p>Precondition: {@code accelerator == parentPattern.stringStartAccelerator()}.
+   */
   private int findNextStringStartCandidate(StringStartAccelerator accelerator, int fromIndex) {
     Prog prog = parentPattern.prog();
     InputScanner scanner = activeScanner();
     CharSequence startText = text != null ? text : (StringRegionInputScanner) scanner;
-    AcceleratorPolicy policy = accelerator.policy();
+    AcceleratorPolicy policy = parentPattern.stringStartPolicy();
     MatchStrategy strategy = policy.strategy();
     if (strategy != null) {
       diagnosticParticipation(strategy, StrategyRole.START_ACCELERATION);
@@ -4287,7 +4301,7 @@ public final class Matcher implements MatchResult {
         StringStartAccelerator accelerator = parentPattern.stringStartAccelerator();
         if (accelerator != null
             && (!hasStartAcceleration || canVerifyLeadingExpansion(accelerator))
-            && startAccelerationAllowed(pos, accelerator.policy())) {
+            && startAccelerationAllowed(pos, parentPattern.stringStartPolicy())) {
           int candidate = findNextStringStartCandidate(accelerator, pos);
           if (candidate < 0) {
             break;
@@ -6186,7 +6200,8 @@ public final class Matcher implements MatchResult {
     boolean startPositionPreselected = false;
     if (options.startAcceleration() && text != null && !prog.anchorStart()) {
       StringStartAccelerator accelerator = parentPattern.stringStartAccelerator();
-      if (accelerator != null && startAccelerationAllowed(fromIndex, accelerator.policy())) {
+      if (accelerator != null
+          && startAccelerationAllowed(fromIndex, parentPattern.stringStartPolicy())) {
         int idx = findNextStringStartCandidate(accelerator, fromIndex);
         if (idx < 0) {
           return -1L;
