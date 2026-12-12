@@ -229,8 +229,18 @@ sealed interface RejectPrefilter
 
   @SuppressWarnings("ArrayRecordComponent")
   record Literal(
-      String literal, byte[] utf8, int[] failure, int[] shifts, int anchorOffset, char anchor)
+      String literal,
+      byte[] utf8,
+      int[] failure,
+      int[] shifts,
+      int utf8AnchorOffset,
+      int anchorOffset,
+      char anchor)
       implements RejectPrefilter {
+
+    // Minimum exact-case rarity advantage over both end bytes required to switch the UTF-8
+    // literal scan from its first-and-last-byte filter to the String search's interior anchor.
+    private static final int MIN_UTF8_ANCHOR_RARITY_MARGIN = 4;
 
     static Literal create(String literal) {
       byte[] utf8 = literal.getBytes(StandardCharsets.UTF_8);
@@ -242,8 +252,42 @@ sealed interface RejectPrefilter
           utf8,
           failure,
           shifts,
+          utf8AnchorOffset(literal, utf8, anchorOffset),
           anchorOffset,
           StringLiteralSearch.anchorAt(literal, anchorOffset));
+    }
+
+    /**
+     * Returns the byte offset of the String search's anchor character for the UTF-8 search, or the
+     * offset of a rare byte, or {@code -1} to search with the first and last bytes.
+     *
+     * <p>The UTF-8 search otherwise filters candidates on the literal's first and last bytes. That
+     * pair is usually more selective than any single byte, but in structured text it can recur at
+     * the literal's length apart: {@code " took="} matches the first and last bytes of every {@code
+     * " path="} in a log line. The String search keys on the rarest character instead, {@code 'k'}
+     * there. Use that character when it is an interior byte rarer than both ends by at least {@link
+     * #MIN_UTF8_ANCHOR_RARITY_MARGIN}, so the two representations scan for the same character where
+     * the pair has no advantage.
+     */
+    private static int utf8AnchorOffset(String literal, byte[] utf8, int anchorOffset) {
+      if (anchorOffset != StringLiteralSearch.NO_ANCHOR) {
+        // The anchor is ASCII, so it is one byte at the UTF-8 length of the text before it.
+        int byteOffset =
+            anchorOffset == 0
+                ? 0
+                : literal.substring(0, anchorOffset).getBytes(StandardCharsets.UTF_8).length;
+        int last = utf8.length - 1;
+        if (byteOffset > 0
+            && byteOffset < last
+            && RarityOracle.exactByteRarity(utf8[byteOffset] & 0xFF)
+                >= Math.max(
+                        RarityOracle.exactByteRarity(utf8[0] & 0xFF),
+                        RarityOracle.exactByteRarity(utf8[last] & 0xFF))
+                    + MIN_UTF8_ANCHOR_RARITY_MARGIN) {
+          return byteOffset;
+        }
+      }
+      return RarityOracle.rarestUtf8LiteralByteOffset(utf8);
     }
 
     @Override
@@ -277,7 +321,7 @@ sealed interface RejectPrefilter
 
     private boolean canReject(InputScanner scanner, int searchFrom) {
       if (scanner instanceof Utf8InputScanner utf8Scanner) {
-        return utf8Scanner.indexOf(this.utf8, failure, shifts, searchFrom) < 0;
+        return utf8Scanner.indexOf(this.utf8, failure, shifts, searchFrom, utf8AnchorOffset) < 0;
       }
       if (scanner instanceof StringRegionInputScanner regionScanner) {
         return regionScanner.indexOf(literal, searchFrom, regionScanner.length()) < 0;

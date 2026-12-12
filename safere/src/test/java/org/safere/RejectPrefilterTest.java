@@ -80,6 +80,51 @@ class RejectPrefilterTest {
   }
 
   @Test
+  void utf8LiteralScanUsesTheStringAnchorWhenItIsRarerThanBothEnds() {
+    // ' ' and '=' recur five bytes apart in key=value text (" path="), while 'k' is rarer.
+    assertThat(RejectPrefilter.Literal.create(" took=").utf8AnchorOffset()).isEqualTo(4);
+    assertThat(RejectPrefilter.Literal.create("<<!nav>>").utf8AnchorOffset()).isEqualTo(2);
+    // Multi-byte UTF-8 prefixes shift the byte offset relative to the UTF-16 char offset.
+    assertThat(RejectPrefilter.Literal.create("é took=").utf8AnchorOffset()).isEqualTo(6);
+    assertThat(RejectPrefilter.Literal.create("😀 took=").utf8AnchorOffset()).isEqualTo(8);
+    // An anchor at either end or below the rarity margin keeps the first-and-last-byte filter.
+    assertThat(RejectPrefilter.Literal.create("</block>").utf8AnchorOffset()).isEqualTo(-1);
+    assertThat(RejectPrefilter.Literal.create("ms").utf8AnchorOffset()).isEqualTo(-1);
+    assertThat(RejectPrefilter.Literal.create("exists").utf8AnchorOffset()).isEqualTo(-1);
+    // Without an ASCII interior anchor, the UTF-8 rarity oracle decides, as for start literals.
+    byte[] clef = "clé:".getBytes(UTF_8);
+    assertThat(RejectPrefilter.Literal.create("clé:").utf8AnchorOffset())
+        .isEqualTo(RarityOracle.rarestUtf8LiteralByteOffset(clef));
+  }
+
+  @Test
+  void utf8LiteralRejectionWithAnInteriorAnchorAgreesWithStringRejection() {
+    EnginePathOptions options = EnginePathOptions.allEnabled();
+    String line = "2026-10-31T12:00:00Z INFO  request id=42 path=/api/v1/items status=200\n";
+    for (String literal : List.of(" took=", "<<!nav>>", "é took=", "😀 took=", " tooké")) {
+      RejectPrefilter prefilter = RejectPrefilter.Literal.create(literal);
+      for (String text :
+          List.of(
+              line.repeat(300),
+              line.repeat(300) + literal,
+              literal + line.repeat(300),
+              line.repeat(150) + literal + line.repeat(150),
+              line.repeat(300) + literal.substring(0, literal.length() - 1))) {
+        for (int searchFrom : new int[] {0, 1, text.length() / 2, text.length()}) {
+          boolean expected = text.indexOf(literal, searchFrom) < 0;
+          assertThat(prefilter.canReject(text, null, searchFrom, options))
+              .as("String /%s/ from %d", literal, searchFrom)
+              .isEqualTo(expected);
+          int byteFrom = text.substring(0, searchFrom).getBytes(UTF_8).length;
+          assertThat(prefilter.canReject(null, utf8Scanner(text), byteFrom, options))
+              .as("UTF-8 /%s/ from %d", literal, searchFrom)
+              .isEqualTo(expected);
+        }
+      }
+    }
+  }
+
+  @Test
   void literalRejectPrefilterRejectsMissingLiteral() {
     MultiAnchorDescriptor.RejectPlan plan =
         new MultiAnchorDescriptor.RejectPlan.RequiredLiteral("needle");

@@ -55,12 +55,12 @@ class InnerLiteralActivationWorkTest {
       "line:[^\\r\\n]*done",
       "pre:[^;]*;done",
       "clé:[^;]*fin",
-      "😀[^;]*終"
+      "😀[^;]*終終"
     };
     String[] prefixes = {"record:", "line:", "pre:", "clé:", "😀"};
     String[] failures = {";", "\n", ";bad;", ";", ";"};
     String[] tails = {
-      "record:target_val=200", "line:target_done", "pre:target;done", "clé:é😀fin", "😀é終"
+      "record:target_val=200", "line:target_done", "pre:target;done", "clé:é😀fin", "😀é終終"
     };
     for (int i = 0; i < regexes.length; i++) {
       Pattern pattern = Pattern.compile(regexes[i]);
@@ -148,12 +148,12 @@ class InnerLiteralActivationWorkTest {
   @Test
   void repeatedSearchesRearmOnlyVisitedFailureNotifications() {
     String prefix = "abcdefghijklmnopqrst:";
-    Pattern pattern = Pattern.compile(prefix + "[^;]*Z");
+    Pattern pattern = Pattern.compile(prefix + "[^;]*ZZ");
     StringBuilder noise = new StringBuilder((prefix + "x;").repeat(4));
     for (int length = 1; length < prefix.length(); length++) {
       noise.append(prefix, 0, length).append('!');
     }
-    String input = noise + prefix + "x".repeat(512) + "Z";
+    String input = noise + prefix + "x".repeat(512) + "ZZ";
     long backoff = AdaptiveBackoff.NEUTRAL;
     for (int i = 0; i < AcceleratorPolicy.LITERAL.strikeBudget(); i++) {
       backoff =
