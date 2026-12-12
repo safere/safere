@@ -142,6 +142,129 @@ class EntryPointWorkParityTest {
     assertThat(failures).isEmpty();
   }
 
+  /**
+   * A pattern and the unit repeated to build an input in which a match starts every few characters.
+   */
+  private record DenseScenario(String regex, String unit) {
+    String input(int size) {
+      return unit.repeat(size / unit.length());
+    }
+
+    @Override
+    public String toString() {
+      return "/" + regex + "/ dense '" + unit.replace("\r", "\\r").replace("\n", "\\n") + "'";
+    }
+  }
+
+  /**
+   * Scenarios with a match every 4 to 9 characters. The per-match cost dominates them, so they show
+   * an entry point that runs more DFA passes per match than {@link Matcher#find()}, which the
+   * sparse scenarios above cannot see.
+   */
+  private static final List<DenseScenario> DENSE_SCENARIOS =
+      List.of(
+          new DenseScenario("(?m)^\\w+$", "abcdefg\n"),
+          new DenseScenario("(?m)^[a-z]+", "abcdefg\n"),
+          new DenseScenario("(?m)\\w+$", "abcdefg\n"),
+          new DenseScenario("\\b\\w+\\b", "the quick brown fox jumps over the lazy dog "),
+          new DenseScenario("[a-z]+\\b", "the quick brown fox jumps over the lazy dog "),
+          new DenseScenario("\\w+=\\w+", "k1=v12, "),
+          new DenseScenario("[,;]\\s*", "k1=v12, "));
+
+  /** The loops over every match in a dense input, including the lazy split stream. */
+  private static final Map<String, BiConsumer<Pattern, String>> DENSE_LOOPS =
+      Map.of(
+          "find loop",
+          EntryPointWorkParityTest::findAll,
+          "replaceAll",
+          (p, s) -> consume(p.matcher(s).replaceAll("X")),
+          "split",
+          (p, s) -> consume(p.split(s)),
+          "splitAsStream",
+          (p, s) -> consume(p.splitAsStream(s).count()));
+
+  /**
+   * A forward DFA pass reads each character about once, as does a reverse pass over the matches.
+   * Two passes per match therefore stay under this many units per input character, and a third pass
+   * over the matches exceeds it.
+   */
+  private static final double TWO_PASS_UNITS_PER_CHAR = 2.5;
+
+  @Test
+  void denseMatchLoopsRunAtMostTwoDfaPassesPerMatch() {
+    List<String> failures = new ArrayList<>();
+    for (DenseScenario scenario : DENSE_SCENARIOS) {
+      Pattern pattern = Pattern.compile(scenario.regex());
+      for (int size : SIZES) {
+        String input = scenario.input(size);
+        DENSE_LOOPS.forEach((name, op) -> {
+          long actual = work(() -> op.accept(pattern, input));
+          if (actual > TWO_PASS_UNITS_PER_CHAR * input.length() + SLACK) {
+            failures.add(
+                String.format(
+                    "%s %s at %d chars: %d units, more than two passes per match",
+                    scenario, name, input.length(), actual));
+          }
+        });
+      }
+    }
+    assertThat(failures).isEmpty();
+  }
+
+  @Test
+  void denseMatchLoopsDoNoMoreWorkThanFind() {
+    List<String> failures = new ArrayList<>();
+    for (DenseScenario scenario : DENSE_SCENARIOS) {
+      Pattern pattern = Pattern.compile(scenario.regex());
+      for (int size : SIZES) {
+        String input = scenario.input(size);
+        long findAll = work(() -> findAll(pattern, input));
+        DENSE_LOOPS.forEach((name, op) -> {
+          long actual = work(() -> op.accept(pattern, input));
+          if (actual > FACTOR * findAll + SLACK) {
+            failures.add(
+                String.format(
+                    "%s %s at %d chars: %d units against %d for the find() loop",
+                    scenario, name, input.length(), actual, findAll));
+          }
+        });
+      }
+    }
+    assertThat(failures).isEmpty();
+  }
+
+  /**
+   * {@code replaceAll} and {@code split} choose start candidates with the same String start
+   * accelerator as {@link Matcher#find()}, including literal prefixes, whose dedicated scan is much
+   * faster than {@link String#indexOf(String, int)} for a single character.
+   */
+  @Test
+  void loopsUseTheFindStartAccelerator() {
+    String[][] cases = {
+      {"\\{([^}]+)\\}", "{ab} x "},
+      {"<[^>]*>", "<p>value</p> "},
+      {"(?i)fox\\w+", "the quick brown FOXES jumps "},
+      {"\\s*# noqa[0-9]", "x = 1  # noqa1\n"},
+    };
+    for (String[] c : cases) {
+      Pattern pattern = Pattern.compile(c[0]);
+      String input = c[1].repeat(SIZES[0] / c[1].length());
+      long find = startScans(() -> findAll(pattern, input));
+      assertThat(find).as("%s: find() must use a start accelerator", c[0]).isPositive();
+      assertThat(startScans(() -> consume(pattern.matcher(input).replaceAll("X"))))
+          .as("%s replaceAll", c[0])
+          .isEqualTo(find);
+      assertThat(startScans(() -> consume(pattern.split(input))))
+          .as("%s split", c[0])
+          .isEqualTo(find);
+    }
+  }
+
+  private static long startScans(Runnable task) {
+    task.run(); // Prepare lazy engines outside the counted operation.
+    return WorkCounter.countStartAccelerationForTesting(task).calls();
+  }
+
   @Test
   void referenceWorkIncludesForwardDfaTraversal() {
     Pattern pattern =

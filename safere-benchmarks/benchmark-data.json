@@ -20982,6 +20982,52 @@
       }
     },
     {
+      "id": "DenseDelimitedBenchmark.split.{shape}.{size}",
+      "axes": {
+        "shape": [
+          {
+            "id": "html",
+            "value": "<[^>]*>"
+          },
+          {
+            "id": "quotedClass",
+            "value": "\"([^\"]*)\""
+          },
+          {
+            "id": "digits",
+            "value": "\\[\\d+\\]"
+          },
+          {
+            "id": "quotedLazy",
+            "value": "\"(.*?)\""
+          },
+          {
+            "id": "braces",
+            "value": "\\{([^}]+)\\}"
+          }
+        ],
+        "size": [
+          4096,
+          100000
+        ]
+      },
+      "operation": "splitLengthSum",
+      "patterns": [
+        "{shape}"
+      ],
+      "inputs": [
+        "denseDelimited.{shape}.{size}"
+      ],
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      }
+    },
+    {
       "id": "NfaEpsilonBenchmark.wordBoundaries.{size}",
       "operation": "findGroupPresent",
       "patterns": [
