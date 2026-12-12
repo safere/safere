@@ -72,7 +72,15 @@ final class CharClassExpander {
         return new Group(table, scriptOrCategoryCaseFoldPolicy(stripped));
       }
       table = UnicodeProperties.lookupBinaryProperty(stripped);
-      return table == null ? null : new Group(table, binaryPropertyCaseFoldPolicy(stripped));
+      if (table != null) {
+        return new Group(table, binaryPropertyCaseFoldPolicy(stripped));
+      }
+      table = UnicodeProperties.lookupCategory(stripped);
+      if (table != null) {
+        return new Group(table, categoryCaseFoldPolicy(stripped));
+      }
+      table = UnicodeProperties.lookupScript(stripped);
+      return table == null ? null : new Group(table, CaseFoldPolicy.NONE);
     }
 
     if (name.startsWith("In") && name.length() > 2) {
@@ -217,7 +225,7 @@ final class CharClassExpander {
 
   private static CaseFoldPolicy categoryCaseFoldPolicy(String name) {
     return switch (name) {
-      case "Lu", "Ll", "Lt" -> CaseFoldPolicy.UNICODE_CASED_LETTER_CATEGORY;
+      case "Lu", "Ll", "Lt", "LC" -> CaseFoldPolicy.UNICODE_CASED_LETTER_CATEGORY;
       default -> CaseFoldPolicy.NONE;
     };
   }

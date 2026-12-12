@@ -8,12 +8,20 @@ package org.safere;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.ibm.icu.lang.UProperty;
+import com.ibm.icu.lang.UScript;
+import com.ibm.icu.text.UnicodeSet;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.regex.PatternSyntaxException;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
@@ -909,6 +917,189 @@ class UnicodePropertySyntaxTest {
     @ValueSource(strings = {"\\p{Latin}", "\\p{Braille}", "\\p{Any}"})
     @DisplayName("RE2-style bare Unicode property names are rejected")
     void re2StyleBareUnicodePropertyNamesAreRejected(String regex) {
+      assertThatThrownBy(() -> java.util.regex.Pattern.compile(regex))
+          .isInstanceOf(PatternSyntaxException.class);
+      assertThatThrownBy(() -> Pattern.compile(regex)).isInstanceOf(PatternSyntaxException.class);
+    }
+  }
+
+  // =========================================================================
+  // Script name aliases and the LC general category
+  // =========================================================================
+
+  /**
+   * JDK 26 {@code Pattern} accepts script names for the {@code Is} prefix as {@code
+   * UnicodeScript.forName} does, including ISO 15924 aliases such as {@code Latn}. Its category
+   * names are those the Unicode Standard defines, including {@code LC} (Cased_Letter: Lu, Ll, and
+   * Lt).
+   */
+  @Nested
+  @DisplayName("Script name aliases and the LC category")
+  class ScriptAliasAndCasedLetterTest {
+
+    private static final int[] CASE_FLAGS = {
+      0, Pattern.CASE_INSENSITIVE, Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
+    };
+
+    /**
+     * For each script this JDK defines, its ISO 15924 alias and long name from pinned ICU4J, when
+     * this JDK's UnicodeScript.forName accepts that alias.
+     */
+    static Stream<Arguments> scriptAliases() {
+      List<Arguments> aliases = new ArrayList<>();
+      for (Character.UnicodeScript script : Character.UnicodeScript.values()) {
+        int[] codes = UScript.getCode(script.name());
+        if (codes == null || codes.length == 0) {
+          continue;
+        }
+        String name = UScript.getName(codes[0]);
+        String alias = UScript.getShortName(codes[0]);
+        if (alias == null || alias.equalsIgnoreCase(name) || !acceptedByJdkScriptLookup(alias)) {
+          continue;
+        }
+        aliases.add(Arguments.of(alias, name));
+      }
+      return aliases.stream();
+    }
+
+    private static boolean acceptedByJdkScriptLookup(String name) {
+      try {
+        Character.UnicodeScript.forName(name);
+        return true;
+      } catch (IllegalArgumentException e) {
+        return false;
+      }
+    }
+
+    /** Range edges and neighbors of an ICU4J set, plus a sparse sample of all code points. */
+    private static List<Integer> probes(UnicodeSet set) {
+      List<Integer> probes = new ArrayList<>();
+      for (int i = 0; i < set.getRangeCount(); i++) {
+        int start = set.getRangeStart(i);
+        int end = set.getRangeEnd(i);
+        for (int cp : new int[] {start - 1, start, end, end + 1}) {
+          if (cp >= 0 && cp <= Character.MAX_CODE_POINT) {
+            probes.add(cp);
+          }
+        }
+      }
+      for (int cp = 0; cp <= Character.MAX_CODE_POINT; cp += 97) {
+        probes.add(cp);
+      }
+      return probes;
+    }
+
+    private static boolean matchesCodePoint(Pattern pattern, int cp) {
+      return pattern.matcher(Character.toString(cp)).matches();
+    }
+
+    @Test
+    @DisplayName("Script alias list covers common scripts")
+    void scriptAliasesCoverCommonScripts() {
+      assertThat(scriptAliases().map(arguments -> (String) arguments.get()[0]))
+          .contains("Latn", "Grek", "Cyrl", "Arab", "Hani", "Zyyy", "Zinh", "Zzzz");
+    }
+
+    @ParameterizedTest(name = "\\p'{'Is{0}'}' = \\p'{'Is{1}'}'")
+    @MethodSource("scriptAliases")
+    @DisplayName("Is-prefixed script aliases match the script and the sc= keyword")
+    @DisabledForCrosscheck(
+        "Compares SafeRE spellings over pinned Unicode 18 ranges; JDK Unicode versions differ")
+    void isPrefixedScriptAliasMatchesScript(String alias, String name) {
+      Pattern isAlias = Pattern.compile("\\p{Is" + alias + "}");
+      Pattern isName = Pattern.compile("\\p{Is" + name + "}");
+      Pattern keywordAlias = Pattern.compile("\\p{sc=" + alias + "}");
+      Pattern negatedAlias = Pattern.compile("\\P{Is" + alias + "}");
+      UnicodeSet script =
+          new UnicodeSet().applyIntPropertyValue(UProperty.SCRIPT, UScript.getCode(alias)[0]);
+      for (int cp : probes(script)) {
+        boolean expected = matchesCodePoint(isName, cp);
+        assertThat(matchesCodePoint(isAlias, cp))
+            .as("\\p{Is%s} at U+%04X", alias, cp)
+            .isEqualTo(expected);
+        assertThat(matchesCodePoint(keywordAlias, cp))
+            .as("\\p{sc=%s} at U+%04X", alias, cp)
+            .isEqualTo(expected);
+        assertThat(matchesCodePoint(negatedAlias, cp))
+            .as("\\P{Is%s} at U+%04X", alias, cp)
+            .isEqualTo(!expected);
+      }
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+      "\\p{IsLatn}, A, true",
+      "\\p{IsLatn}, α, false",
+      "\\p{IsLATN}, A, true",
+      "\\p{Islatn}, z, true",
+      "\\P{IsLatn}, α, true",
+      "(?i)\\p{IsLatn}, a, true",
+      "[\\p{IsGrek}\\d], 5, true",
+      "[\\p{IsGrek}&&\\p{Ll}], α, true",
+      "[^\\p{IsCyrl}], Б, false",
+      "\\p{IsHani}+, 中文, true",
+      "\\p{IsZyyy}, 1, true",
+      "\\p{IsZinh}, ̀, true",
+      "\\p{IsZzzz}, , true",
+    })
+    @DisplayName("Script aliases in classes, negations, and flags match the JDK")
+    void scriptAliasesInContextsMatchJdk(String regex, String input, boolean expected) {
+      assertThat(find(regex, input)).as("%s on \"%s\"", regex, input).isEqualTo(expected);
+      assertMatchesJdk(regex, input);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"LC", "IsLC", "gc=LC", "general_category=LC", "GC=LC"})
+    @DisplayName("LC matches Lu, Ll, and Lt without case closure, in every spelling")
+    @DisabledForCrosscheck(
+        "Compares SafeRE spellings over pinned Unicode 18 ranges; JDK Unicode versions differ")
+    void casedLetterCategoryMatchesUppercaseLowercaseAndTitlecaseLetters(String spelling) {
+      Pattern reference = Pattern.compile("[\\p{Lu}\\p{Ll}\\p{Lt}]");
+      UnicodeSet casedLetters = new UnicodeSet("[[:Lu:][:Ll:][:Lt:]]");
+      for (int flags : CASE_FLAGS) {
+        Pattern positive = Pattern.compile("\\p{" + spelling + "}", flags);
+        Pattern negated = Pattern.compile("\\P{" + spelling + "}", flags);
+        Pattern inClass = Pattern.compile("[x\\p{" + spelling + "}]", flags);
+        for (int cp : probes(casedLetters)) {
+          boolean expected = matchesCodePoint(reference, cp);
+          assertThat(matchesCodePoint(positive, cp))
+              .as("\\p{%s} flags=%d at U+%04X", spelling, flags, cp)
+              .isEqualTo(expected);
+          assertThat(matchesCodePoint(negated, cp))
+              .as("\\P{%s} flags=%d at U+%04X", spelling, flags, cp)
+              .isEqualTo(!expected);
+          assertThat(matchesCodePoint(inClass, cp))
+              .as("[x\\p{%s}] flags=%d at U+%04X", spelling, flags, cp)
+              .isEqualTo(expected || cp == 'x');
+        }
+      }
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+      "\\p{LC}, A, true",
+      "\\p{LC}, a, true",
+      "\\p{LC}, ǅ, true",
+      "\\p{LC}, ʰ, false",
+      "\\p{LC}, ª, false",
+      "\\p{LC}, 1, false",
+      "\\p{IsLC}, K, true",
+      "\\P{gc=LC}, ʰ, true",
+      "(?i)\\p{LC}, ͅ, false",
+      "(?iu)\\p{general_category=LC}, ͅ, false",
+      "[\\p{LC}&&[^\\p{Lu}]], a, true",
+      "\\p{LC}+, Abǅ, true",
+    })
+    @DisplayName("LC cross-validates against the JDK")
+    void casedLetterCategoryMatchesJdk(String regex, String input, boolean expected) {
+      assertThat(find(regex, input)).as("%s on \"%s\"", regex, input).isEqualTo(expected);
+      assertMatchesJdk(regex, input);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\\p{Lc}", "\\p{lc}", "\\p{IsCased_Letter}", "\\p{gc=Cased_Letter}"})
+    @DisplayName("LC spellings the JDK rejects stay rejected")
+    void casedLetterSpellingsRejectedByJdkStayRejected(String regex) {
       assertThatThrownBy(() -> java.util.regex.Pattern.compile(regex))
           .isInstanceOf(PatternSyntaxException.class);
       assertThatThrownBy(() -> Pattern.compile(regex)).isInstanceOf(PatternSyntaxException.class);

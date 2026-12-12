@@ -99,12 +99,24 @@ final class UnicodeProperties {
     }
   }
 
+  private static final class CasedLetterHolder {
+    static final int[][] TABLE =
+        UnicodeTables.mergeRangeTables(
+            UnicodeGeneratedTables.CATEGORIES.get("Lu"),
+            UnicodeGeneratedTables.CATEGORIES.get("Ll"),
+            UnicodeGeneratedTables.CATEGORIES.get("Lt"));
+  }
+
   /**
-   * Looks up a Unicode general category by its one- or two-letter abbreviation.
+   * Looks up a Unicode general category by its one- or two-letter abbreviation, including {@code
+   * LC} (Cased_Letter: Lu, Ll, and Lt).
    *
    * @return the range table, or {@code null} if not a recognized category
    */
   static int[][] lookupCategory(String name) {
+    if (name.equals("LC")) {
+      return CasedLetterHolder.TABLE;
+    }
     return switch (name) {
       case "L",
           "M",

@@ -26,6 +26,13 @@ public final class DialectSyntaxFuzzer {
     "\\p{^Braille}",
     "\\p{InBraille}",
     "\\p{IsLatin}",
+    "\\p{IsLatn}",
+    "\\P{IsGrek}",
+    "\\p{Islatn}",
+    "\\p{IsZyyy}",
+    "\\p{LC}",
+    "\\p{IsLC}",
+    "\\P{gc=LC}",
     "\\p{IsWhite_Space}",
     "\\P{IsWhite_Space}",
     "[:lower:]",
@@ -45,10 +52,15 @@ public final class DialectSyntaxFuzzer {
       List.of(
           "", "a", "b", "a\u0300", "\r\n", "Braille", "Latin", ":", "[", "]", "l", "o", "w", "e",
           "r", "\u001B", "\u001C", "\u001D", "\u001E", "\u001F", "\u0084", "\u0085", "\u0086",
-          "\u00A0", "\u2028", "\u2029", "\u3000");
+          "\u00A0", "\u2028", "\u2029", "\u3000", "A", "\u01C5", "\u02B0", "\u0345", "\u03B1", "1");
   private static final String[] REGRESSION_REGEXES = {
     "\\p{Braille}",
     "\\p{Latin}",
+    // Script aliases and Cased_Letter, which the JDK accepts with every property prefix.
+    "\\p{IsLatn}+",
+    "[\\p{IsGrek}\\p{IsZyyy}]",
+    "\\p{LC}+",
+    "[\\p{gc=LC}&&\\P{Lu}]",
     "\\p{IsWhite_Space}",
     "\\P{IsWhite_Space}",
     "[\\p{IsWhite_Space}&&[\\p{Cc}\\p{Z}]]",
