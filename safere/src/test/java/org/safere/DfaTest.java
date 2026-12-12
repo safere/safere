@@ -15,6 +15,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.SynchronousQueue;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -1020,6 +1025,315 @@ class DfaTest {
       assertThat(nonNullResults).isPositive();
     }
 
+    @Test
+    void sizeWeightedThresholdMatchesModelAndBounds() {
+      long[] statesList = {0, 1, 2, 10, 2_757, 10_001};
+      long[] avgs = {0, 1, 16, 17, 64, 576, 1_385, 4_103};
+      for (long states : statesList) {
+        long previous = Long.MAX_VALUE;
+        for (long avg : avgs) {
+          long threshold = Dfa.sizeWeightedResetThreshold(states, states * avg);
+          if (avg <= 16) {
+            assertThat(threshold).as("S=%s avg=%s", states, avg).isEqualTo(10L * states);
+          }
+          assertThat(threshold)
+              .as("S=%s avg=%s", states, avg)
+              .isBetween(Math.max(0L, states - 1), 10L * states);
+          assertThat(threshold)
+              .as("monotone S=%s avg=%s", states, avg)
+              .isLessThanOrEqualTo(previous);
+          previous = threshold;
+        }
+      }
+      // Exact generation thresholds for a 4,096-state chain filling the 16 MiB budget.
+      assertThat(Dfa.sizeWeightedResetThreshold(2_757, 16L * 2_757 + 3_774_333)).isEqualTo(2_756);
+      assertThat(Dfa.sizeWeightedResetThreshold(1_190, 16L * 1_190 + 3_976_385)).isEqualTo(1_189);
+      // Extreme values must not overflow long arithmetic.
+      assertThat(
+              Dfa.sizeWeightedResetThreshold(
+                  65_536, DfaCacheBudget.CACHE_BYTE_BUDGET / Integer.BYTES))
+          .isBetween(65_535L, 655_360L);
+    }
+
+    @Test
+    void wideClassChainConvergesWithoutBailout() {
+      String regex = "[ab]{1000}".repeat(4) + "[ab]{96}z|banana|cherry";
+      Prog prog = Compiler.compile(Parser.parse(regex, FLAGS));
+      Dfa.Setup setup = Dfa.buildSetup(prog);
+
+      // A single 8 KiB search converges in generation 3 within the relaxed allowance.
+      String shortNoMatch = "a".repeat(8_192);
+      Dfa singleDfa = new Dfa(prog, 10_000, setup, false);
+      Dfa.SearchResult singleResult = singleDfa.doSearch(shortNoMatch, 0, false, false);
+      assertThat(singleResult).isNotNull();
+      assertThat(singleResult.matched()).isFalse();
+      assertThat(singleDfa.lastSearchBailed()).isFalse();
+      assertThat(singleDfa.lastSearchStop()).isEqualTo(shortNoMatch.length());
+      assertThat(DfaInvariants.consecutiveRelaxedResets(singleDfa)).isLessThanOrEqualTo(2);
+      DfaInvariants.check(singleDfa);
+
+      // Once a search covers enough post-convergence self-loop positions (>= 10 * S on the next
+      // fill, ~28 KiB here), repeated searches stay on the DFA indefinitely: each subsequent
+      // search earns a strictly productive reset that refreshes the relaxed allowance.
+      String steadyNoMatch = "a".repeat(32_768);
+      String matchTail = "a".repeat(5_000) + "z";
+      java.util.regex.Matcher jdkMatch = java.util.regex.Pattern.compile(regex).matcher(matchTail);
+      assertThat(jdkMatch.find()).isTrue();
+
+      for (boolean utf8 : new boolean[] {false, true}) {
+        Dfa dfa = new Dfa(prog, 10_000, setup, false);
+        InputScanner noMatchScanner =
+            utf8
+                ? new Utf8InputScanner(steadyNoMatch.getBytes(UTF_8))
+                : new StringInputScanner(steadyNoMatch);
+        for (int pass = 0; pass < 3; pass++) {
+          Dfa.SearchResult result = dfa.doSearch(noMatchScanner, 0, false, false);
+          assertThat(result).as("utf8=%s pass=%s", utf8, pass).isNotNull();
+          assertThat(result.matched()).isFalse();
+          assertThat(dfa.lastSearchBailed()).isFalse();
+          assertThat(dfa.lastSearchStop()).isEqualTo(steadyNoMatch.length());
+          assertThat(DfaInvariants.consecutiveRelaxedResets(dfa)).isLessThanOrEqualTo(2);
+          DfaInvariants.check(dfa);
+        }
+
+        InputScanner matchScanner =
+            utf8
+                ? new Utf8InputScanner(matchTail.getBytes(UTF_8))
+                : new StringInputScanner(matchTail);
+        Dfa.SearchResult hit = dfa.doSearch(matchScanner, 0, false, false);
+        assertThat(hit).isNotNull();
+        assertThat(hit.matched()).isTrue();
+        assertThat(hit.pos()).isEqualTo(jdkMatch.end());
+        DfaInvariants.check(dfa);
+      }
+    }
+
+    @Test
+    void literalChain4097AtDfaLevelConvergesWithoutBailout() {
+      String regex = "a".repeat(4_096) + "z|banana|cherry|durian|elderberry|fig";
+      Prog prog = Compiler.compile(Parser.parse(regex, FLAGS));
+      Dfa dfa = new Dfa(prog, 10_000, Dfa.buildSetup(prog), false);
+
+      String steadyNoMatch = "a".repeat(32_768);
+      for (int pass = 0; pass < 3; pass++) {
+        Dfa.SearchResult result = dfa.doSearch(steadyNoMatch, 0, false, false);
+        assertThat(result).as("pass=%s", pass).isNotNull();
+        assertThat(result.matched()).isFalse();
+        assertThat(dfa.lastSearchBailed()).isFalse();
+        assertThat(dfa.lastSearchStop()).isEqualTo(steadyNoMatch.length());
+        assertThat(DfaInvariants.consecutiveRelaxedResets(dfa)).isLessThanOrEqualTo(2);
+        DfaInvariants.check(dfa);
+      }
+
+      String matchText = "a".repeat(4_500) + "z";
+      java.util.regex.Matcher jdk = java.util.regex.Pattern.compile(regex).matcher(matchText);
+      assertThat(jdk.find()).isTrue();
+      Dfa.SearchResult hit = dfa.doSearch(matchText, 0, false, false);
+      assertThat(hit).isNotNull();
+      assertThat(hit.matched()).isTrue();
+      assertThat(hit.pos()).isEqualTo(jdk.end());
+      DfaInvariants.check(dfa);
+    }
+
+    @Test
+    void relaxedResetsAreBoundedOnNonConvergentLargeStates() {
+      String regex = "[ab]*a[ab]{999}c";
+      Prog prog = Compiler.compile(Parser.parse(regex, FLAGS));
+      Dfa dfa = new Dfa(prog, 10_000, Dfa.buildSetup(prog), false);
+
+      Random rng = new Random(17);
+      StringBuilder text = new StringBuilder(65_536);
+      for (int i = 0; i < 65_536; i++) {
+        text.append(rng.nextInt(10) == 0 ? 'b' : 'a');
+      }
+      Dfa.SearchResult result = dfa.doSearch(text.toString(), 0, false, false);
+      assertThat(result).isNull();
+      assertThat(dfa.lastSearchBailed()).isTrue();
+      assertThat(DfaInvariants.consecutiveRelaxedResets(dfa)).isEqualTo(3);
+      DfaInvariants.check(dfa);
+    }
+
+    @Test
+    void generationBornMidSearchDoesNotStallNextSearch() {
+      String regex = "[A-Za-z]{10}\\s+[\\s\\S]{0,100}Result[\\s\\S]{0,100}\\s+[A-Za-z]{10}";
+      Prog prog = Compiler.compile(Parser.parse(regex, FLAGS));
+      Dfa dfa = new Dfa(prog, 500, Dfa.buildSetup(prog), false);
+
+      Random rng = new Random(1);
+      StringBuilder dense = new StringBuilder();
+      while (dense.length() < 3_000) {
+        dense.append("abcdefghijklmno", 0, 10 + rng.nextInt(5)).append(' ');
+      }
+      String input = " ".repeat(6_000) + dense;
+
+      // Search 1: generation 1 covers 6,000 spaces (strictly productive), resets mid-search,
+      // and generation 2 fills in the dense block without any start state cached.
+      assertThat(dfa.doSearch(input, 0, false, false)).isNull();
+      assertThat(dfa.lastSearchBailed()).isTrue();
+      assertThat(dfa.lastSearchStop()).isGreaterThanOrEqualTo(6_000);
+      assertThat(DfaInvariants.consecutiveRelaxedResets(dfa)).isZero();
+      DfaInvariants.check(dfa);
+
+      // Search 2 must admit a start-state reset and scan the 6,000-space prefix instead of
+      // bailing immediately at position 0.
+      assertThat(dfa.doSearch(input, 0, false, false)).isNull();
+      assertThat(dfa.lastSearchStop()).isGreaterThanOrEqualTo(6_000);
+      DfaInvariants.check(dfa);
+
+      // A productive search immediately afterwards succeeds on the first try.
+      String productive = " ".repeat(6_000) + "abcdefghij Result klmnopqrst";
+      Dfa.SearchResult hit = dfa.doSearch(productive, 0, false, false);
+      assertThat(hit).isNotNull();
+      assertThat(hit.matched()).isTrue();
+      DfaInvariants.check(dfa);
+    }
+
+    @Test
+    void forcedResetKeepsBackoffPenalty() {
+      String regex = "[A-Za-z]{10}\\s+[\\s\\S]{0,100}Result[\\s\\S]{0,100}\\s+[A-Za-z]{10}";
+      Prog prog = Compiler.compile(Parser.parse(regex, FLAGS));
+      Dfa dfa = new Dfa(prog, 500, Dfa.buildSetup(prog), false);
+
+      Random rng = new Random(1);
+      StringBuilder denseBuilder = new StringBuilder();
+      while (denseBuilder.length() < 3_000) {
+        denseBuilder.append("abcdefghijklmno", 0, 10 + rng.nextInt(5)).append(' ');
+      }
+      String dense = denseBuilder.toString();
+      String input = " ".repeat(6_000) + dense;
+
+      assertThat(dfa.doSearch(input, 0, false, false)).isNull();
+      assertThat(DfaInvariants.unproductiveResets(dfa)).isGreaterThanOrEqualTo(1);
+      assertThat(DfaInvariants.currentGenerationPenalized(dfa)).isTrue();
+
+      // Search entry forces a start-state reset, clearing currentGenerationPenalized while
+      // retaining the backoff shift from the refused generation.
+      Dfa.SearchResult shortScan = dfa.doSearch(" ".repeat(100), 0, false, false);
+      assertThat(shortScan).isNotNull();
+      assertThat(shortScan.matched()).isFalse();
+      assertThat(DfaInvariants.unproductiveResets(dfa)).isGreaterThanOrEqualTo(1);
+      assertThat(DfaInvariants.currentGenerationPenalized(dfa)).isFalse();
+      DfaInvariants.check(dfa);
+
+      // The next mid-search fill below the threshold is refused and escalates backoff.
+      int penaltyBefore = DfaInvariants.unproductiveResets(dfa);
+      assertThat(dfa.doSearch(dense, 0, false, false)).isNull();
+      assertThat(dfa.lastSearchBailed()).isTrue();
+      assertThat(DfaInvariants.unproductiveResets(dfa)).isGreaterThan(penaltyBefore);
+      DfaInvariants.check(dfa);
+    }
+
+    @Test
+    void forcedStartResetAlternatingContextsMatchesAmpleDfa() {
+      String regex = "(?m)(\\Aa|^b)";
+      Prog prog = Compiler.compile(Parser.parse(regex, FLAGS));
+      Dfa.Setup setup = Dfa.buildSetup(prog);
+      Dfa ample = new Dfa(prog, 4_000_000, setup, false);
+
+      String[] inputs = {"a\nb", "x\nb", "a\nx", "x\nx"};
+      for (int budget : new int[] {1, 2, 8}) {
+        Dfa bounded = new Dfa(prog, budget, setup, false);
+        for (int i = 0; i < 60; i++) {
+          String text = inputs[i % inputs.length];
+          int startPos = i % 3;
+          boolean anchored = (i & 1) == 0;
+          Dfa.SearchResult expected = ample.doSearch(text, startPos, anchored, false);
+          Dfa.SearchResult actual = bounded.doSearch(text, startPos, anchored, false);
+          if (actual != null) {
+            assertThat(actual.matched()).isEqualTo(expected.matched());
+            assertThat(actual.pos()).isEqualTo(expected.pos());
+          }
+          assertThat(bounded.lastSearchBailed()).isEqualTo(actual == null);
+          DfaInvariants.check(bounded);
+        }
+      }
+    }
+
+    @Test
+    void concurrentAndHandedOffMatchersShareNoDfa() throws Exception {
+      String regex = "[ab]{1000}".repeat(4) + "[ab]{96}z|banana|cherry";
+      Pattern pattern = Pattern.compile(regex);
+      java.util.regex.Pattern jdkPattern = java.util.regex.Pattern.compile(regex);
+
+      String[] inputs = {
+        "a".repeat(5_000),
+        "a".repeat(4_500) + "z",
+        "a".repeat(4_200) + "banana",
+        "cherry" + "a".repeat(4_100) + "z"
+      };
+      boolean[] expectedFound = new boolean[inputs.length];
+      int[] expectedEnd = new int[inputs.length];
+      for (int i = 0; i < inputs.length; i++) {
+        java.util.regex.Matcher m = jdkPattern.matcher(inputs[i]);
+        expectedFound[i] = m.find();
+        expectedEnd[i] = expectedFound[i] ? m.end() : -1;
+      }
+
+      ExecutorService pool = Executors.newFixedThreadPool(6);
+      try {
+        List<Future<Void>> futures = new ArrayList<>();
+        for (int t = 0; t < 4; t++) {
+          int threadId = t;
+          Callable<Void> task =
+              () -> {
+                Matcher matcher = pattern.matcher("");
+                for (int iter = 0; iter < 8; iter++) {
+                  int idx = (threadId + iter) % inputs.length;
+                  matcher.reset(inputs[idx]);
+                  assertThat(matcher.find()).isEqualTo(expectedFound[idx]);
+                  if (expectedFound[idx]) {
+                    assertThat(matcher.end()).isEqualTo(expectedEnd[idx]);
+                  }
+                }
+                return null;
+              };
+          futures.add(pool.submit(task));
+        }
+
+        // Hand off a single Matcher between two threads every 4 calls.
+        SynchronousQueue<Matcher> handoff = new SynchronousQueue<>();
+        futures.add(
+            pool.submit(() -> {
+              Matcher shared = pattern.matcher("");
+              for (int round = 0; round < 3; round++) {
+                for (int i = 0; i < 4; i++) {
+                  int idx = (round + i) % inputs.length;
+                  shared.reset(inputs[idx]);
+                  assertThat(shared.find()).isEqualTo(expectedFound[idx]);
+                  if (expectedFound[idx]) {
+                    assertThat(shared.end()).isEqualTo(expectedEnd[idx]);
+                  }
+                }
+                handoff.put(shared);
+                shared = handoff.take();
+              }
+              return null;
+            }));
+        futures.add(
+            pool.submit(() -> {
+              for (int round = 0; round < 3; round++) {
+                Matcher shared = handoff.take();
+                for (int i = 0; i < 4; i++) {
+                  int idx = (round + i + 1) % inputs.length;
+                  shared.reset(inputs[idx]);
+                  assertThat(shared.find()).isEqualTo(expectedFound[idx]);
+                  if (expectedFound[idx]) {
+                    assertThat(shared.end()).isEqualTo(expectedEnd[idx]);
+                  }
+                }
+                handoff.put(shared);
+              }
+              return null;
+            }));
+
+        for (Future<Void> future : futures) {
+          future.get();
+        }
+      } finally {
+        pool.shutdownNow();
+      }
+    }
+
     private static void assertBailFlagMatches(Dfa dfa, Object result, String description) {
       assertThat(dfa.lastSearchBailed()).as(description).isEqualTo(result == null);
     }
@@ -1761,5 +2075,85 @@ class DfaTest {
     assertThat(strM.find()).isTrue();
     assertThat(strM.start()).isEqualTo(261);
     assertThat(strM.end()).isEqualTo(261);
+  }
+
+  @Test
+  void stateEmptyFlagsMaskMergesUnreadLineAssertionsAndCachesCr() {
+    String mixed = "a\na\ra\r\na\u0085a\u2028a\u2029a";
+
+    // Non-multiline y\d+$ reads only DOLLAR_END (hasCrLfContext=false). Unread BEGIN_TEXT,
+    // BEGIN_LINE, and UNIX_BEGIN_LINE bits are masked out, so every interior terminator reuses the
+    // start state and only end-of-text creates a second state (nextStateId == 3 vs 6 without mask).
+    Prog dollarProg = Compiler.compile(Parser.parse("y\\d+$", Pattern.toParseFlags(0)));
+    Dfa.Setup dollarSetup = Dfa.buildSetup(dollarProg);
+    Dfa dollarDfa = new Dfa(dollarProg, 10_000, dollarSetup, false);
+    Dfa.SearchResult dollarResult = dollarDfa.doSearch(mixed, 0, false, false);
+    assertThat(dollarResult).isNotNull();
+    assertThat(dollarResult.matched()).isFalse();
+    DfaInvariants.check(dollarDfa);
+    assertThat(DfaInvariants.nextStateId(dollarDfa)).isEqualTo(3);
+
+    Dfa.State dollarStart = dollarDfa.startState(new StringInputScanner(mixed), 0, false);
+    assertThat(dollarStart).isNotNull();
+    assertThat(dollarStart.next[dollarSetup.lowClassMap()['\r']]).isSameAs(dollarStart);
+    assertThat(dollarStart.next[dollarSetup.lowClassMap()['\n']]).isSameAs(dollarStart);
+    assertThat(dollarStart.next[dollarSetup.lowClassMap()['\u0085']]).isSameAs(dollarStart);
+
+    // Multiline (?m)y\d+$ reads only END_LINE (hasCrLfContext=true). CR transitions are cached and
+    // shared between lone CR and CRLF (carrying FLAG_CRLF_CONTEXT), while LF and NEL reuse start.
+    Prog multilineProg = Compiler.compile(Parser.parse("(?m)y\\d+$", Pattern.toParseFlags(0)));
+    Dfa.Setup multilineSetup = Dfa.buildSetup(multilineProg);
+    Dfa multilineDfa = new Dfa(multilineProg, 10_000, multilineSetup, false);
+    Dfa.SearchResult multilineResult = multilineDfa.doSearch(mixed, 0, false, false);
+    assertThat(multilineResult).isNotNull();
+    assertThat(multilineResult.matched()).isFalse();
+    DfaInvariants.check(multilineDfa);
+    assertThat(DfaInvariants.nextStateId(multilineDfa)).isEqualTo(3);
+
+    Dfa.State multiStart = multilineDfa.startState(new StringInputScanner(mixed), 0, false);
+    assertThat(multiStart).isNotNull();
+    assertThat(multiStart.next[multilineSetup.lowClassMap()['\r']]).isNotNull();
+    assertThat(multiStart.next[multilineSetup.lowClassMap()['\n']]).isSameAs(multiStart);
+    assertThat(multiStart.next[multilineSetup.lowClassMap()['\u0085']]).isSameAs(multiStart);
+  }
+
+  @Test
+  void reverseDfaLfExitRejectsMidCrLfDollarAfterLfWarmup() {
+    String regex = "(?m)(?:\\r$\\n|\\n)x";
+    Dfa reverse = Pattern.compile(regex).reverseDfa();
+    assertThat(reverse).isNotNull();
+
+    // Warm on LF-LF so consuming LF in reverse sees reversed BEGIN_LINE=true, then search CRLF on
+    // the same reverse DFA across String, UTF-8, and Region scanners.
+    String warm = "a\n\nx";
+    String target = "b\r\nx";
+    String regionBacking = "zzb\r\nxzz";
+    java.util.regex.Matcher jdk = java.util.regex.Pattern.compile(regex).matcher(target);
+    assertThat(jdk.find()).isTrue();
+    assertThat(jdk.start()).isEqualTo(2);
+    assertThat(jdk.end()).isEqualTo(4);
+
+    for (InputScanner[] pair :
+        new InputScanner[][] {
+          {new StringInputScanner(warm), new StringInputScanner(target)},
+          {
+            new Utf8InputScanner(warm.getBytes(UTF_8)), new Utf8InputScanner(target.getBytes(UTF_8))
+          },
+          {
+            new StringRegionInputScanner("zz" + warm + "zz", 2, 6),
+            new StringRegionInputScanner(regionBacking, 2, 6)
+          }
+        }) {
+      Dfa.SearchResult warmResult = reverse.doSearchReverse(pair[0], 4, 0, true, true, 10_000);
+      assertThat(warmResult).isNotNull();
+      assertThat(warmResult.matched()).isTrue();
+      assertThat(warmResult.pos()).isEqualTo(2);
+
+      Dfa.SearchResult targetResult = reverse.doSearchReverse(pair[1], 4, 0, true, true, 10_000);
+      assertThat(targetResult).isNotNull();
+      assertThat(targetResult.matched()).isTrue();
+      assertThat(targetResult.pos()).isEqualTo(2);
+      DfaInvariants.check(reverse);
+    }
   }
 }

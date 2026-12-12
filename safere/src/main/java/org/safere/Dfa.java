@@ -121,6 +121,19 @@ final class Dfa {
    */
   private static final int MIN_PROGRESS_PER_CACHED_STATE = 10;
 
+  /** Frontier size below which a state's build cost is dominated by fixed per-state overhead. */
+  private static final int SMALL_STATE_INSTS = 16;
+
+  /** Fixed per-state build overhead, in frontier-instruction equivalents (RE2-style cost model). */
+  private static final int STATE_OVERHEAD_INSTS = 64;
+
+  /**
+   * Consecutive resets this DFA may take under the size-weighted threshold without a strictly
+   * productive generation between them. Each one bets that a growing chain of large states will
+   * converge, and each bet risks at most one budget of rebuild work.
+   */
+  private static final int MAX_CONSECUTIVE_RELAXED_RESETS = 3;
+
   // ---------------------------------------------------------------------------
   // State representation
   // ---------------------------------------------------------------------------
@@ -228,6 +241,12 @@ final class Dfa {
   private final int reverseCacheBit;
   private final int crLfCacheBit;
   private final boolean hasCrLfContext;
+
+  /**
+   * Code unit that requires one-unit lookahead on a forward transition ({@code '\r'} when the
+   * program reads standard {@code BEGIN_LINE}), or {@code -1} when no unit requires lookahead.
+   */
+  private final int crLookaheadUnit;
 
   /**
    * Whether a reverse transition on a line feed depends on the character before it (see {@link
@@ -369,19 +388,35 @@ final class Dfa {
 
   /**
    * Whether the current cache generation has already been penalized for exhausting its state budget
-   * before covering {@link #MIN_PROGRESS_PER_CACHED_STATE} positions per state, so repeated hits on
-   * the same full cache do not increment {@link #unproductiveResets} more than once per generation.
+   * before covering its required reset threshold, so repeated hits on the same full cache do not
+   * increment {@link #unproductiveResets} more than once per generation.
    */
   private boolean currentGenerationPenalized;
 
   /**
-   * Consecutive cache generations that filled the state budget without covering {@link
-   * #MIN_PROGRESS_PER_CACHED_STATE} positions per state. Each such generation doubles the input
-   * span required before the next cache reset is permitted ({@code (10 << unproductiveResets) *
-   * cache.size()}), bounding total rebuild work on adversarial inputs to a geometric series while
-   * allowing long-lived {@code ThreadLocal<Dfa>} instances to recover on later inputs.
+   * Consecutive cache generations that filled the state budget without covering their required
+   * reset threshold. Each such generation doubles the backoff window ({@code threshold << shifts},
+   * where {@code threshold} may be size-weighted while relaxed resets remain, scaling the window
+   * proportionally while preserving geometric backoff), bounding total rebuild work on adversarial
+   * inputs to a geometric series while allowing long-lived {@code ThreadLocal<Dfa>} instances to
+   * recover on later inputs.
    */
   private int unproductiveResets;
+
+  /**
+   * Consecutive resets granted under the size-weighted threshold rather than the strict {@code
+   * MIN_PROGRESS_PER_CACHED_STATE * states} bar. Refreshed to zero only by a strictly productive
+   * generation, left unchanged by forced and backoff-elapsed resets, and capped at {@link
+   * #MAX_CONSECUTIVE_RELAXED_RESETS}.
+   */
+  private int consecutiveRelaxedResets;
+
+  /**
+   * Whether {@link #searchStartState} has already performed a forced entry reset since the last
+   * policy-accepted reset. Limits forced resets to at most one per accepted reset so alternating
+   * start contexts on a non-convergent pattern still follow exponential backoff.
+   */
+  private boolean forcedResetSinceAcceptedReset;
 
   private static final int MAX_RESET_BACKOFF_SHIFT = 20;
 
@@ -547,8 +582,22 @@ final class Dfa {
     this.innerLiteralSearch = innerLiteralSearch;
     this.hasStartAcceleration = utf8StartAccelerator != null || stringStartAccelerator != null;
     this.hasGraphemeSemantics = prog.hasGraphemeSemantics();
-    this.hasCrLfContext = hasStandardLineBoundary(prog);
-    this.lineFeedFollowsContext = prog.reversed() && hasCrLfContext;
+    // matchEndAssertion is included conservatively even though OP_MATCH resolves it directly.
+    int usedEmptyFlags = matchEndAssertion;
+    for (int i = 0; i < prog.size(); i++) {
+      Inst inst = prog.inst(i);
+      if (inst.opCode == InstOp.OP_EMPTY_WIDTH) {
+        usedEmptyFlags |= inst.arg;
+      }
+    }
+    this.hasCrLfContext = (usedEmptyFlags & (EmptyOp.BEGIN_LINE | EmptyOp.END_LINE)) != 0;
+    boolean readsBeginLine = (usedEmptyFlags & EmptyOp.BEGIN_LINE) != 0;
+    // Forward programs that read standard BEGIN_LINE: whether a carriage return starts a line
+    // depends on the unit after it, so a transition consuming it is not cacheable.
+    this.crLookaheadUnit = !prog.reversed() && readsBeginLine ? '\r' : -1;
+    // Reversed programs that read reversed BEGIN_LINE (an original standard (?m)$): END_LINE
+    // before a line feed is false when the unread unit before it is a carriage return.
+    this.lineFeedFollowsContext = prog.reversed() && readsBeginLine;
     this.fastStartStates =
         !hasGraphemeSemantics && !prog.hasTextAnchor() && !hasCrLfContext
             ? new State[prog.hasWordBoundary() ? 64 : 4]
@@ -557,7 +606,7 @@ final class Dfa {
     this.stateEmptyFlagsMask =
         hasGraphemeSemantics
             ? EmptyOp.ALL_FLAGS
-            : EmptyOp.ALL_FLAGS & ~EmptyOp.GRAPHEME_CLUSTER_BOUNDARY;
+            : usedEmptyFlags & EmptyOp.ALL_FLAGS & ~EmptyOp.GRAPHEME_CLUSTER_BOUNDARY;
     this.startCacheEmptyFlagsMask =
         hasGraphemeSemantics
             ? EmptyOp.ALL_FLAGS
@@ -737,17 +786,6 @@ final class Dfa {
       bounds.add(0x7B); // 'z' + 1
     }
     return bounds.toSortedUniqueArray();
-  }
-
-  private static boolean hasStandardLineBoundary(Prog prog) {
-    for (int i = 0; i < prog.size(); i++) {
-      Inst inst = prog.inst(i);
-      if (inst.opCode == InstOp.OP_EMPTY_WIDTH
-          && (inst.arg & (EmptyOp.BEGIN_LINE | EmptyOp.END_LINE)) != 0) {
-        return true;
-      }
-    }
-    return false;
   }
 
   /** Adds boundaries for a [lo, hi] code point range. */
@@ -1151,6 +1189,9 @@ final class Dfa {
     addStateToFlatArrays(s);
     cache.put(key, s);
     cachedStateBytes = stateBytes;
+    if (WorkCounterConfig.ENABLED) {
+      WorkCounter.recordDfaStateBuild(insts.length);
+    }
     return s;
   }
 
@@ -1309,39 +1350,111 @@ final class Dfa {
   }
 
   /**
+   * Creates the entry state of a new search. A generation begun in the middle of an earlier search
+   * holds no start state. Refusing the reset here would bail before the DFA covers any input, so
+   * the only credit is {@link #beginSearch}'s flat retry allowance. Admit at most one forced entry
+   * reset per policy-accepted reset instead, so alternating start contexts on a non-convergent
+   * pattern still follow exponential backoff. The policy's accounting and backoff penalty still
+   * apply: a refused generation keeps its {@link #unproductiveResets} shift.
+   */
+  private State searchStartState(InputScanner text, int pos, boolean anchored, boolean reverse) {
+    State s = startState(text, pos, anchored, reverse);
+    if (s == null && statesById.length != 0 && nextStateId > 1) {
+      if (!resetCache(pos)) {
+        if (forcedResetSinceAcceptedReset) {
+          return budgetExhausted();
+        }
+        clearCache();
+        forcedResetSinceAcceptedReset = true;
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.recordDfaForcedReset();
+        }
+      }
+      s = startState(text, pos, anchored, reverse);
+    }
+    return s == null ? budgetExhausted() : s;
+  }
+
+  /**
+   * Positions a full generation must have covered before its reset counts as productive. Identical
+   * to {@code MIN_PROGRESS_PER_CACHED_STATE * states} when the states average at most {@link
+   * #SMALL_STATE_INSTS} instructions. Larger states lower it in proportion to their extra build
+   * cost, but never below one position per state built after the generation's entry state.
+   */
+  static long sizeWeightedResetThreshold(long states, long instUnits) {
+    long strict = MIN_PROGRESS_PER_CACHED_STATE * states;
+    long excess = Math.max(0L, instUnits - SMALL_STATE_INSTS * states);
+    long overhead = STATE_OVERHEAD_INSTS * states;
+    long weighted =
+        overhead + excess == 0 ? strict : Math.ceilDiv(strict * overhead, overhead + excess);
+    return Math.max(states - 1, weighted);
+  }
+
+  /**
    * Discards every cached state, freeing the whole state budget for the rest of the search.
    *
-   * <p>Returns false if the current cache generation did not cover {@link
-   * #MIN_PROGRESS_PER_CACHED_STATE} DFA positions per state before filling the budget and the
-   * exponential backoff window ({@code (10 << unproductiveResets) * cache.size()}) has not yet
-   * elapsed. The caller must then abandon the DFA for the active search and let the NFA finish it.
+   * <p>Returns false if the current cache generation did not cover its required DFA positions
+   * before filling the budget and the exponential backoff window ({@code threshold <<
+   * unproductiveResets}) has not yet elapsed. The caller must then abandon the DFA for the active
+   * search and let the NFA finish it.
    *
    * <p>A reset invalidates every {@link State} the caller holds. State ids restart from zero and
    * the transition rows and state metadata are rebuilt from scratch, so any {@code State}
    * reference, state offset, or local copy of the flat arrays held across the call is stale.
    */
   private boolean resetCache(int pos) {
+    if (!mayResetCache(pos)) {
+      return false;
+    }
+    forcedResetSinceAcceptedReset = false;
+    clearCache();
+    return true;
+  }
+
+  private boolean mayResetCache(int pos) {
     long delta = Math.abs((long) pos - progressAnchor);
     dfaStepsSinceReset += delta;
     backoffProgress += delta;
     progressAnchor = pos;
 
-    long baseThreshold = (long) MIN_PROGRESS_PER_CACHED_STATE * cache.size();
-    if (dfaStepsSinceReset >= baseThreshold) {
-      unproductiveResets = 0;
-    } else {
-      int shifts =
-          currentGenerationPenalized
-              ? unproductiveResets
-              : Math.min(unproductiveResets + 1, MAX_RESET_BACKOFF_SHIFT);
-      unproductiveResets = shifts;
-      if (backoffProgress < (baseThreshold << shifts)) {
-        currentGenerationPenalized = true;
-        lastSearchBailed = true;
-        return false;
-      }
+    long states = nextStateId - 1L;
+    if (states == 0) {
+      lastSearchBailed = true;
+      return false;
     }
+    long strict = MIN_PROGRESS_PER_CACHED_STATE * states;
+    long threshold = strict;
+    if (consecutiveRelaxedResets < MAX_CONSECUTIVE_RELAXED_RESETS) {
+      // cachedStateBytes = stateRowBytes (dead row) + sum(stateRowBytes + 4 * (insts + matchIds)).
+      long instUnits = (cachedStateBytes - stateRowBytes * (states + 1)) / Integer.BYTES;
+      threshold = sizeWeightedResetThreshold(states, instUnits);
+    }
+    if (dfaStepsSinceReset >= threshold) {
+      unproductiveResets = 0;
+      if (dfaStepsSinceReset >= strict) {
+        consecutiveRelaxedResets = 0;
+      } else {
+        consecutiveRelaxedResets++;
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.recordDfaRelaxedReset();
+        }
+      }
+      return true;
+    }
+    int shifts =
+        currentGenerationPenalized
+            ? unproductiveResets
+            : Math.min(unproductiveResets + 1, MAX_RESET_BACKOFF_SHIFT);
+    unproductiveResets = shifts;
+    if (backoffProgress < (threshold << shifts)) {
+      currentGenerationPenalized = true;
+      lastSearchBailed = true;
+      return false;
+    }
+    return true;
+  }
 
+  private void clearCache() {
     dfaStepsSinceReset = 0;
     backoffProgress = 0;
     lastSearchBailed = false;
@@ -1362,9 +1475,11 @@ final class Dfa {
     cachedStateBytes = stateRowBytes;
     hasUniversalPrefixStates = false;
     hasStateAccelerators = false;
+    if (WorkCounterConfig.ENABLED) {
+      WorkCounter.recordDfaReset((long) nextStateId * numClasses);
+    }
     nextStateId = 1;
     addStateToFlatArrays(deadState);
-    return true;
   }
 
   /** Returns null and signals fallback when the cache cannot hold the states the search needs. */
@@ -1418,6 +1533,9 @@ final class Dfa {
    * it; see {@link #resetCache}.
    */
   private State computeNextOrReset(State s, int cp, InputScanner text, int nextPos, int pos) {
+    if (WorkCounterConfig.ENABLED) {
+      WorkCounter.recordDfaUncachedStep();
+    }
     State ns = computeNext(s, cp, text, nextPos, pos);
     if (ns != null) {
       return ns;
@@ -1810,6 +1928,11 @@ final class Dfa {
     return trailing >= 0 ? trailing : len;
   }
 
+  @MaxBytecodeSize(
+      value = 35,
+      reason =
+          "C2 always inlines methods of at most MaxInlineSize (35) bytes. Called per character in"
+              + " four Dfa loops; keep it at or below 35 bytes.")
   private boolean transitionDependsOnPosition(int cp, int position, int threshold) {
     if (!hasPositionDependentTransitions || cp < 0) {
       return false;
@@ -1817,7 +1940,7 @@ final class Dfa {
     // In the default line-ending mode, BEGIN_LINE after a carriage return depends on whether the
     // following character is a line feed. A transition cached for CRLF therefore cannot be reused
     // for a standalone carriage return, or vice versa.
-    return position >= threshold || cp == '\r';
+    return position >= threshold || cp == crLookaheadUnit;
   }
 
   /**
@@ -2419,7 +2542,7 @@ final class Dfa {
         matchEndAssertion != 0 ? text.retreatByCodePoints(posDepThreshold, 1) : posDepThreshold - 1;
     int stateSkipLimit = matchEndAssertion != 0 ? startSkipLimit : textLen;
 
-    State s = startStateOrReset(text, startPos, anchored, false);
+    State s = searchStartState(text, startPos, anchored, false);
     if (s == null) {
       return completeForwardSearch(null, pos, startBackoff);
     }
@@ -2929,7 +3052,7 @@ final class Dfa {
     int posDepThreshold = positionDependentThreshold(text);
 
     // Compute empty flags at the reverse start position (= endPos in the original text).
-    State s = startStateOrReset(text, endPos, anchored, true);
+    State s = searchStartState(text, endPos, anchored, true);
     if (s == null) {
       return completeSearch(null, pos);
     }
@@ -3208,7 +3331,7 @@ final class Dfa {
     // Position-dependent threshold: same invariant as doSearch.
     int posDepThreshold = positionDependentThreshold(text);
 
-    State s = startStateOrReset(text, 0, anchored, false);
+    State s = searchStartState(text, 0, anchored, false);
     if (s == null) {
       return completeSearch(null, pos);
     }

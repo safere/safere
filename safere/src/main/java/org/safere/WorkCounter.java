@@ -24,6 +24,37 @@ final class WorkCounter {
     private long reverseInnerHits;
     private long reverseInnerResumes;
     private long reverseInnerUnits;
+    private long dfaStateBuilds;
+    private long dfaBuildUnits;
+    private long dfaResets;
+    private long dfaForcedResets;
+    private long dfaRelaxedResets;
+    private long dfaClearCells;
+
+    /** Position-dependent uncached transitions routed through {@code Dfa.computeNextOrReset}. */
+    private long dfaUncachedSteps;
+  }
+
+  /**
+   * Deterministic DFA construction, cache-reset, and uncached-transition work in a task. {@code
+   * dfaUncachedSteps} counts position-dependent transitions routed through {@code
+   * Dfa.computeNextOrReset} (not cache misses that populate the transition table). {@code
+   * totalWork()} sums general work units, cached forward DFA steps, state build units, and cleared
+   * flat-table cells (excluding {@code analyzeStateAcceleration} probe passes).
+   */
+  record DfaWork(
+      long units,
+      long forwardDfaSteps,
+      long dfaStateBuilds,
+      long dfaBuildUnits,
+      long dfaResets,
+      long dfaForcedResets,
+      long dfaRelaxedResets,
+      long dfaClearCells,
+      long dfaUncachedSteps) {
+    long totalWork() {
+      return units + forwardDfaSteps + dfaBuildUnits + dfaClearCells;
+    }
   }
 
   /**
@@ -126,6 +157,57 @@ final class WorkCounter {
     Counter counter = COUNTER.get();
     if (counter != null) {
       counter.reverseInnerUnits += units;
+    }
+  }
+
+  static DfaWork countDfaWorkForTesting(Runnable task) {
+    Counter counter = count(task);
+    return new DfaWork(
+        counter.units,
+        counter.forwardDfaSteps,
+        counter.dfaStateBuilds,
+        counter.dfaBuildUnits,
+        counter.dfaResets,
+        counter.dfaForcedResets,
+        counter.dfaRelaxedResets,
+        counter.dfaClearCells,
+        counter.dfaUncachedSteps);
+  }
+
+  static void recordDfaStateBuild(int frontierInsts) {
+    Counter counter = COUNTER.get();
+    if (counter != null) {
+      counter.dfaStateBuilds++;
+      counter.dfaBuildUnits += 64L + frontierInsts;
+    }
+  }
+
+  static void recordDfaReset(long clearedCells) {
+    Counter counter = COUNTER.get();
+    if (counter != null) {
+      counter.dfaResets++;
+      counter.dfaClearCells += clearedCells;
+    }
+  }
+
+  static void recordDfaForcedReset() {
+    Counter counter = COUNTER.get();
+    if (counter != null) {
+      counter.dfaForcedResets++;
+    }
+  }
+
+  static void recordDfaRelaxedReset() {
+    Counter counter = COUNTER.get();
+    if (counter != null) {
+      counter.dfaRelaxedResets++;
+    }
+  }
+
+  static void recordDfaUncachedStep() {
+    Counter counter = COUNTER.get();
+    if (counter != null) {
+      counter.dfaUncachedSteps++;
     }
   }
 
