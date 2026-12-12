@@ -661,5 +661,221 @@ class OnePassTest {
       assertConsistentWithNfa("", "", false);
       assertConsistentWithNfa("", "abc", false);
     }
+
+    @Test
+    void emptyFlagMaskReflectsOnlyActionTestedGroups() {
+      assertEmptyFlagMask("^(\\w+)$", false, false, true);
+      assertEmptyFlagMask("^([A-Z]+):(\\d+)$", false, false, true);
+      assertEmptyFlagMask("\\b(\\w+)=(\\w+)\\b", true, false, false);
+      assertEmptyFlagMask("\\B(\\w+)\\B", true, false, false);
+      assertEmptyFlagMask("(?m)^(\\w+)=(\\w*)$", false, true, true);
+      assertEmptyFlagMask("(?d)(?m)^(\\w+)=(\\w*)$", false, true, true);
+      assertEmptyFlagMask("(?:(a)$|b)", false, true, true);
+      assertEmptyFlagMask("(?:\\A(a)|b)", false, true, true);
+      assertEmptyFlagMask("(?:(a)\\z|b)", false, true, true);
+      assertEmptyFlagMask("(?m)\\b(\\w+)$", true, true, true);
+      assertEmptyFlagMask("(?U)\\b(\\w+)", true, false, false);
+
+      Prog prevMatchProg = Compiler.compile(Parser.parse("\\G(\\w+)", ParseFlags.LIKE_PERL));
+      assertThat(OnePass.build(prevMatchProg)).isNull();
+    }
+
+    private static void assertEmptyFlagMask(
+        String regex,
+        boolean expectedWordFlags,
+        boolean expectedTextFlags,
+        boolean expectedProgHasTextAnchor) {
+      Prog prog = Compiler.compile(Parser.parse(regex, ParseFlags.LIKE_PERL));
+      assertThat(prog.hasTextAnchor())
+          .as("/%s/ prog.hasTextAnchor()", regex)
+          .isEqualTo(expectedProgHasTextAnchor);
+      OnePass onePass = OnePass.build(prog);
+      assertThat(onePass).as("/%s/ should be one-pass", regex).isNotNull();
+      assertThat(onePass.testsWordFlags())
+          .as("/%s/ testsWordFlags", regex)
+          .isEqualTo(expectedWordFlags);
+      assertThat(onePass.testsTextFlags())
+          .as("/%s/ testsTextFlags", regex)
+          .isEqualTo(expectedTextFlags);
+    }
+
+    @Test
+    void emptyFlagMaskAgreesWithBitStateNfaAndJdkAcrossAssertions() {
+      List<String> patterns =
+          List.of(
+              "(?m)^(a+)$",
+              "(?m)^(a+)$(\\n)",
+              "(?m)^(\\w+)=(\\w*)$",
+              "(?d)(?m)^(a)",
+              "(?d)(?m)^(a+)$",
+              "(?:(a)$|b)",
+              "(?d)(?:(a)$|b)",
+              "(?:\\A(a)|b)",
+              "(?:(a)\\z|b)",
+              "(\\w+)\\b(\\W*)",
+              "\\B(\\w+)\\B",
+              "(?U)(\\w+)\\b(\\W*)",
+              "(?U)\\B(\\w+)\\B",
+              "\\b(\\w+)=(\\w+)\\b",
+              "(?U)\\b(\\w+)=(\\w+)\\b",
+              "(?m)\\b(\\w+)$",
+              "^([A-Z]+):(\\d+)$");
+      List<String> inputs =
+          List.of(
+              "",
+              "\r\n",
+              "\r",
+              "\n",
+              "\u0085",
+              "\u2028",
+              "\u2029",
+              "a",
+              "b",
+              "ab",
+              "a\r\n",
+              "a\n",
+              "a\r",
+              "a\u0085",
+              "a\u2028",
+              "a\u2029",
+              "a\r\na\n",
+              "a\ra",
+              "foo=bar",
+              "foo=bar\r\n",
+              "foo=bar\nbaz=qux",
+              "foo=",
+              "é",
+              "ß",
+              "é=ß",
+              "привет",
+              "中文",
+              "😀",
+              "\uD800",
+              "a\uD800b",
+              "ABC:123",
+              "ABC:123\r\n",
+              "ABC:123\n");
+
+      for (String regex : patterns) {
+        Prog prog = Compiler.compile(Parser.parse(regex, ParseFlags.LIKE_PERL));
+        OnePass onePass = OnePass.build(prog);
+        assertThat(onePass).as("/%s/ should be one-pass", regex).isNotNull();
+
+        Pattern saferePattern = Pattern.compile(regex);
+        java.util.regex.Pattern jdkPattern = java.util.regex.Pattern.compile(regex);
+
+        for (String text : inputs) {
+          List<InputScanner> scanners = new ArrayList<>();
+          scanners.add(new StringInputScanner(text));
+          scanners.add(new StringRegionInputScanner("z\r" + text + "\nz", 2, 2 + text.length()));
+          if (!text.contains("\uD800")) {
+            scanners.add(new Utf8InputScanner(text.getBytes(UTF_8)));
+          }
+
+          for (InputScanner scanner : scanners) {
+            int len = scanner.length();
+            List<Integer> startPositions = new ArrayList<>();
+            startPositions.add(0);
+            if (len > 0) {
+              int firstNext = InputScanner.position(scanner.decodeForward(0));
+              if (firstNext < len) {
+                startPositions.add(firstNext);
+              }
+              startPositions.add(len);
+            }
+            for (int startPos : startPositions) {
+              for (boolean endMatch : new boolean[] {false, true}) {
+                int[] actual = onePass.search(scanner, startPos, len, endMatch, prog.numCaptures());
+                int[] expectedNfa =
+                    Nfa.search(
+                        prog,
+                        scanner,
+                        startPos,
+                        len,
+                        len,
+                        0,
+                        Nfa.Anchor.ANCHORED,
+                        endMatch ? Nfa.MatchKind.FULL_MATCH : Nfa.MatchKind.FIRST_MATCH,
+                        prog.numCaptures(),
+                        null);
+                assertThat(actual)
+                    .as(
+                        "OnePass vs NFA /%s/ on \"%s\" (%s, start=%d, endMatch=%s)",
+                        regex, text, scanner.getClass().getSimpleName(), startPos, endMatch)
+                    .isEqualTo(expectedNfa);
+
+                if (startPos == 0 && !prog.dollarAnchorEnd()) {
+                  int[] expectedBitState =
+                      BitState.search(
+                          null,
+                          prog,
+                          scanner,
+                          0,
+                          len,
+                          true,
+                          false,
+                          endMatch,
+                          prog.numCaptures(),
+                          null);
+                  assertThat(actual)
+                      .as(
+                          "OnePass vs BitState /%s/ on \"%s\" (%s, endMatch=%s)",
+                          regex, text, scanner.getClass().getSimpleName(), endMatch)
+                      .isEqualTo(expectedBitState);
+                }
+              }
+            }
+          }
+
+          // Compare public Pattern matching (matches, lookingAt, find loop) against JDK.
+          assertMatcherAgreesWithJdk(
+              saferePattern.matcher(text), jdkPattern.matcher(text), regex, text);
+        }
+      }
+    }
+
+    private static void assertMatcherAgreesWithJdk(
+        Matcher actual, java.util.regex.Matcher expected, String regex, String text) {
+      assertThat(actual.matches())
+          .as("matches /%s/ on \"%s\"", regex, text)
+          .isEqualTo(expected.matches());
+      if (expected.matches()) {
+        assertSameGroups(actual, expected, "matches", regex, text);
+      }
+      actual.reset();
+      expected.reset();
+      assertThat(actual.lookingAt())
+          .as("lookingAt /%s/ on \"%s\"", regex, text)
+          .isEqualTo(expected.lookingAt());
+      if (expected.lookingAt()) {
+        assertSameGroups(actual, expected, "lookingAt", regex, text);
+      }
+      actual.reset();
+      expected.reset();
+      while (true) {
+        boolean found = actual.find();
+        boolean jdkFound = expected.find();
+        assertThat(found).as("find /%s/ on \"%s\"", regex, text).isEqualTo(jdkFound);
+        if (!found) {
+          break;
+        }
+        assertSameGroups(actual, expected, "find", regex, text);
+      }
+    }
+
+    private static void assertSameGroups(
+        Matcher actual, java.util.regex.Matcher expected, String op, String regex, String text) {
+      for (int g = 0; g <= expected.groupCount(); g++) {
+        assertThat(actual.start(g))
+            .as("%s start(%d) /%s/ on \"%s\"", op, g, regex, text)
+            .isEqualTo(expected.start(g));
+        assertThat(actual.end(g))
+            .as("%s end(%d) /%s/ on \"%s\"", op, g, regex, text)
+            .isEqualTo(expected.end(g));
+        assertThat(actual.group(g))
+            .as("%s group(%d) /%s/ on \"%s\"", op, g, regex, text)
+            .isEqualTo(expected.group(g));
+      }
+    }
   }
 }

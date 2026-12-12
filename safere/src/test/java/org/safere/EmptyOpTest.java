@@ -79,4 +79,18 @@ class EmptyOpTest {
       }
     }
   }
+
+  @Test
+  void flagGroupsPartitionAllFlags() {
+    int[] groups = {EmptyOp.TEXT_ANCHORS, EmptyOp.WORD_BOUNDARIES, EmptyOp.GRAPHEME_BOUNDARIES};
+    int union = 0;
+    for (int i = 0; i < groups.length; i++) {
+      assertThat(groups[i]).isNotZero();
+      for (int j = i + 1; j < groups.length; j++) {
+        assertThat(groups[i] & groups[j]).isZero();
+      }
+      union |= groups[i];
+    }
+    assertThat(union).isEqualTo(EmptyOp.ALL_FLAGS);
+  }
 }

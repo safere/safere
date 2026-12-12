@@ -321,19 +321,10 @@ final class Prog {
     if (anchorStart || anchorEnd) {
       return true;
     }
-    int mask =
-        EmptyOp.BEGIN_LINE
-            | EmptyOp.END_LINE
-            | EmptyOp.BEGIN_TEXT
-            | EmptyOp.END_TEXT
-            | EmptyOp.DOLLAR_END
-            | EmptyOp.UNIX_DOLLAR_END
-            | EmptyOp.UNIX_BEGIN_LINE
-            | EmptyOp.UNIX_END_LINE;
     int n = size();
     for (int i = 0; i < n; i++) {
       Inst ip = inst(i);
-      if (ip.op == InstOp.EMPTY_WIDTH && (ip.arg & mask) != 0) {
+      if (ip.op == InstOp.EMPTY_WIDTH && (ip.arg & EmptyOp.TEXT_ANCHORS) != 0) {
         return true;
       }
     }
