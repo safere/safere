@@ -165,12 +165,11 @@ Lead with outcomes. Use this order when it fits the evidence:
    functionality.
 9. Interpretation of tradeoffs and limitations.
 
-At the next `BENCHMARKS.md` refresh, give the SafeRE suite's `utf8CaptureBounds`
-workloads a separate table from Java String capture-text workloads. Explain that
-the engines search pre-existing UTF-8 and return capture positions as byte offsets.
-Compare SafeRE UTF-8 with each native engine on shared rows and identify coverage
-gaps. If the refresh covers only Rebar, use the [published SafeRE suite results](../../../benchmark-results/published/5bfcec92acda26fcde50fc8bc510f3a4afe855ea/README.md)
-for this table and label the measured revision. See [#682](https://github.com/safere/safere/issues/682#issuecomment-7653740371).
+When the suite includes `utf8CaptureBounds`, report these workloads in a separate
+table from Java String workloads that extract capture text. Explain that the
+engines search pre-existing UTF-8 and return capture positions as byte offsets.
+Compare SafeRE UTF-8 with each native engine on shared rows and identify gaps
+in coverage.
 
 Include:
 
