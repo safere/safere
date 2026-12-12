@@ -14,6 +14,10 @@ public enum PatternLimitation {
    * not.
    */
   NULLABLE_LOOP_REQUIRES_EXACT_ENGINE,
+  /**
+   * Lazy quantifiers prevent OnePass primary matching; OnePass may still extract captures between
+   * DFA-determined match bounds.
+   */
   LAZY_SEMANTICS_LIMIT_ONE_PASS,
   NULLABLE_ALTERNATION_LIMITS_ONE_PASS,
   CAPTURE_PRIORITY_REQUIRES_EXACT_ENGINE,

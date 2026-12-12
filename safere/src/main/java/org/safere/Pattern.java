@@ -2156,14 +2156,18 @@ public final class Pattern implements Serializable {
    * Returns whether this pattern satisfies the static preconditions shared by all {@link OnePass}
    * execution paths without building the automaton.
    *
-   * <p>Lazy quantifiers and nullable alternations are excluded because {@link OnePass}'s
-   * longest-match semantics disagree with leftmost-first quantifier and branch priority, grapheme
-   * programs require the exact engine, and capture tracking is bounded by {@link
-   * OnePass#MAX_CAPTURE_GROUPS}.
+   * <p>Nullable alternations are excluded because {@link OnePass}'s longest-match semantics
+   * disagree with leftmost-first branch priority, grapheme programs require the exact engine, and
+   * capture tracking is bounded by {@link OnePass#MAX_CAPTURE_GROUPS}.
+   *
+   * <p>Lazy quantifiers are allowed here only when the pattern has capturing groups: they change
+   * which match end leftmost-first semantics prefers, so lazy patterns are excluded from primary
+   * matching ({@link #mayOnePassPrimary()}), and without capturing groups a OnePass table would
+   * never be used. Between fixed match bounds, a one-pass program has at most one path.
    */
   private boolean mayBuildOnePass() {
     return enginePathOptions.onePass()
-        && !astAnalysis.hasLazy()
+        && (!astAnalysis.hasLazy() || numGroups() > 0)
         && !astAnalysis.hasNullableAlt()
         && prog.numLoopRegs() == 0
         && !prog.hasGraphemeSemantics()
@@ -2186,8 +2190,12 @@ public final class Pattern implements Serializable {
           } else {
             OnePass op = OnePass.build(prog);
             // Primary matching requires the whole pattern to be non-nullable so unanchored / prefix
-            // searches cannot prefer a consuming path over an empty match.
-            boolean canPrimary = op != null && op.search("", false, 0) == null;
+            // searches cannot prefer a consuming path over an empty match. It also requires greedy
+            // quantifiers: OnePass keeps the longest match, while a lazy quantifier prefers the
+            // shortest. Submatch extraction runs between bounds that are already fixed, so it
+            // needs neither restriction.
+            boolean canPrimary =
+                op != null && !astAnalysis.hasLazy() && op.search("", false, 0) == null;
             boolean canFind = canPrimary && prog.anchorStart();
             boolean canSubmatch = op != null && numGroups() > 0;
             analysis = new OnePassAnalysis(op, canPrimary, canFind, canSubmatch);
@@ -2233,7 +2241,7 @@ public final class Pattern implements Serializable {
     if (analysis != null) {
       return analysis.canPrimary();
     }
-    return mayBuildOnePass();
+    return !astAnalysis.hasLazy() && mayBuildOnePass();
   }
 
   /**
@@ -2306,7 +2314,9 @@ public final class Pattern implements Serializable {
    * Returns whether OnePass can be used for submatch extraction in the sandwich path. This is true
    * when the pattern has user capturing groups, satisfies {@link #mayBuildOnePass()}, and compiles
    * to a deterministic one-pass automaton. Whole-pattern nullability without nullable alternation
-   * (e.g. {@code (a)*}) remains eligible because match bounds are already determined by the DFA.
+   * (e.g. {@code (a)*}) and lazy quantifiers (e.g. {@code <([^>]*?)>}) remain eligible because
+   * match bounds are already determined by the DFA, and a one-pass program has at most one path
+   * between them. Callers must require the match to end at those bounds ({@code endMatch}).
    */
   boolean canOnePassSubmatch() {
     return onePassAnalysis().canSubmatch();

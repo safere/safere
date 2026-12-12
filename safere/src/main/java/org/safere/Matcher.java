@@ -4182,14 +4182,17 @@ public final class Matcher implements MatchResult {
       groups[1] = matchEnd;
       if (needsCaptures) {
         Arrays.fill(groups, 2, groups.length, -1);
-        int[] resultGroups;
+        int[] resultGroups = null;
         if (useOnePass) {
-          diagnosticCapture(MatchStrategy.ONE_PASS);
+          // The DFA fixed this match's bounds; requiring the match to end there matches the exact
+          // submatch contract and skips per-position match checks.
           resultGroups =
-              parentPattern
-                  .onePass()
-                  .search(text, matchStart, matchEnd, false, numCaptures, groups);
-        } else {
+              parentPattern.onePass().search(text, matchStart, matchEnd, true, numCaptures, groups);
+          if (resultGroups != null) {
+            diagnosticCapture(MatchStrategy.ONE_PASS);
+          }
+        }
+        if (resultGroups == null) {
           boolean savedCaptureSearch = diagnosticCaptureSearch;
           diagnosticCaptureSearch = true;
           try {
@@ -5364,11 +5367,11 @@ public final class Matcher implements MatchResult {
   /**
    * Resolves deferred capture groups. Called lazily when the user accesses any group (e.g., {@code
    * group(0)}, {@code start(1)}) or when a full snapshot is needed ({@code toMatchResult()}). Runs
-   * the submatch engine (OnePass or BitState/NFA) anchored at the DFA-determined match start,
-   * bounded by the DFA's match end. For {@code find()}, it does not force the match to extend to
-   * that end; this allows alternation priority to determine the actual match length (e.g., {@code
-   * (fo|foo)} matching "fo" rather than "foo"). For {@code matches()}, the deferred search must
-   * still cover the whole input.
+   * the submatch engine (OnePass or BitState/NFA) anchored at the DFA-determined match start and
+   * bounded by the DFA's exact leftmost-first match end. OnePass is required to end at that bound
+   * ({@code endMatch=true}); BitState and NFA may run with {@code deferredEndMatch=false} for
+   * {@code find()} and still finish at the same leftmost-first end (e.g., {@code (fo|foo)} matching
+   * {@code "fo"}), while {@code matches()} requires the search to cover the whole input.
    */
   private void resolveCaptures() {
     if (capturesResolved) {
@@ -5410,11 +5413,11 @@ public final class Matcher implements MatchResult {
     // captures within that range.
     //
     // Prefer OnePass when available — it's a single deterministic pass with no bitmap or job
-    // stack overhead. Pattern.canOnePassSubmatch() already excludes lazy quantifiers, nullable
-    // alternations, grapheme programs, and disabled OnePass options.
-    int[] result;
+    // stack overhead. Pattern.canOnePassSubmatch() already excludes nullable alternations,
+    // grapheme programs, and disabled OnePass options. Lazy quantifiers are allowed: OnePass must
+    // end at deferredMatchEnd, and a one-pass program has at most one path to it.
+    int[] result = null;
     if (parentPattern.canOnePassSubmatch()) {
-      diagnosticCapture(MatchStrategy.ONE_PASS);
       int ncap = 2 * Math.max(prog.numCaptures(), 1);
       if (onePassScratchCap == null || onePassScratchCap.length < ncap) {
         onePassScratchCap = new int[ncap];
@@ -5430,7 +5433,11 @@ public final class Matcher implements MatchResult {
                   prog.numCaptures(),
                   groups,
                   onePassScratchCap);
-    } else {
+      if (result != null) {
+        diagnosticCapture(MatchStrategy.ONE_PASS);
+      }
+    }
+    if (result == null) {
       boolean savedCaptureSearch = diagnosticCaptureSearch;
       diagnosticCaptureSearch = true;
       try {

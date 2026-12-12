@@ -207,7 +207,7 @@ class PatternInternalTest {
         "(a|)b",
         "^(?:a|)b",
         "^[a-z]+?b",
-        "([a-z]+?)b",
+        "^\\d+?x",
         "^\\b{g}a+",
         "\\b{g}(a+)",
         "(\\X)"
@@ -219,6 +219,48 @@ class PatternInternalTest {
     assertThat(pattern.canOnePassPrimary()).isFalse();
     assertThat(pattern.canOnePassFind()).isFalse();
     assertThat(pattern.canOnePassSubmatch()).isFalse();
+  }
+
+  @Test
+  void lazyPatternsWithoutCapturesNeverBuildOnePass() {
+    Pattern pattern = Pattern.compile("^\\d+?x");
+    assertThat(pattern.onePassAnalyzed()).isFalse();
+    assertThat(pattern.analysis().capabilities())
+        .doesNotContain(
+            PatternCapability.ONE_PASS_PRIMARY, PatternCapability.ONE_PASS_CAPTURE_EXTRACTION);
+    assertThat(pattern.matcher("123x").replaceAll("Y")).isEqualTo("Y");
+    assertThat(pattern.onePass()).isNull();
+    assertThat(pattern.canOnePassPrimary()).isFalse();
+    assertThat(pattern.canOnePassFind()).isFalse();
+    assertThat(pattern.canOnePassSubmatch()).isFalse();
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "<([^>]*?)>",
+        "k=(\\d+?);",
+        "^b*x(?:(?<retained>a)?b)*?y",
+        "x(a)??b",
+        "(\\w+?)\\s"
+      })
+  void lazyOnePassProgramsExtractCapturesButNeverMatchAsPrimary(String regex) {
+    Pattern pattern = Pattern.compile(regex);
+    assertThat(pattern.onePassAnalyzed()).isTrue();
+    assertThat(pattern.onePass()).isNotNull();
+    assertThat(pattern.canOnePassSubmatch()).isTrue();
+    assertThat(pattern.canOnePassPrimary()).isFalse();
+    assertThat(pattern.canOnePassFind()).isFalse();
+    assertThat(pattern.preparedMatchRunner(false))
+        .isNotInstanceOf(Matcher.OnePassAnchoredPreparedRunner.class);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"([a-z]+?)b", "(a+?)(a+)", "^(.*?)x(.*)$", "((?:a|ab)+?)c", "(a*?)*b"})
+  void ambiguousLazyProgramsAreNotOnePass(String regex) {
+    Pattern pattern = Pattern.compile(regex);
+    assertThat(pattern.canOnePassSubmatch()).isFalse();
+    assertThat(pattern.canOnePassPrimary()).isFalse();
   }
 
   @Test
