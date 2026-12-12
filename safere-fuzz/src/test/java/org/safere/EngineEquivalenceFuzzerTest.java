@@ -7,11 +7,108 @@ package org.safere;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
 
 final class EngineEquivalenceFuzzerTest {
+  private static final List<String> THRESHOLD_FILLERS = List.of("a", "ab", "é", "x", "a\n");
+
+  /**
+   * The threshold lane's inputs straddle cutoffs where the default plan observably changes. The
+   * 64-unit cutoffs (SWAR and vector windows, inner-literal resume, reject-tail) act inside a
+   * strategy and aren't visible to the diagnostics SPI, so only input lengths cover them.
+   */
+  @Test
+  void thresholdLaneCrossesPlanCutoffs() {
+    Set<String> plan = new TreeSet<>();
+    var previous = Pattern.diagnostics();
+    Pattern.setDiagnostics(
+        new SafeReMatchDiagnostics() {
+          @Override
+          public void onOperationCompleted(OperationDiagnostics event) {
+            plan.add(planFact(event));
+          }
+        });
+    Map<Integer, List<String[]>> crossings = new TreeMap<>();
+    try {
+      for (int threshold : EngineEquivalenceFuzzer.THRESHOLDS) {
+        for (String shape : EngineEquivalenceFuzzer.THRESHOLD_SHAPES) {
+          for (String needle : EngineEquivalenceFuzzer.THRESHOLD_NEEDLES) {
+            String regex = String.format(Locale.ROOT, shape, needle);
+            for (String filler : THRESHOLD_FILLERS) {
+              for (String literal : List.of("", EngineEquivalenceFuzzer.unescapedNeedle(needle))) {
+                for (int placement = 0; placement < 3; placement++) {
+                  String below =
+                      EngineEquivalenceFuzzer.thresholdInput(
+                          threshold - 1, filler, literal, placement);
+                  String above =
+                      EngineEquivalenceFuzzer.thresholdInput(
+                          threshold + 1, filler, literal, placement);
+                  assertThat(below).hasSize(threshold - 1);
+                  assertThat(above).hasSize(threshold + 1);
+                  if (!defaultPlan(plan, regex, below).equals(defaultPlan(plan, regex, above))) {
+                    crossings
+                        .computeIfAbsent(threshold, t -> new ArrayList<>())
+                        .add(new String[] {regex, below, above});
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    } finally {
+      Pattern.setDiagnostics(previous);
+    }
+    assertThat(crossings.keySet()).containsExactly(256, 512, 1024);
+    // Spot-check equivalence on a few crossings per cutoff; the fuzzer covers the rest.
+    for (List<String[]> cases : crossings.values()) {
+      for (int i = 0; i < cases.size(); i += Math.max(1, cases.size() / 4)) {
+        String[] crossing = cases.get(i);
+        EngineEquivalenceFuzzer.check(crossing[0], crossing[1], 0);
+        EngineEquivalenceFuzzer.check(crossing[0], crossing[2], 0);
+      }
+    }
+  }
+
+  /** Runs default-plan operations, reading a capture so later ones see observed captures. */
+  private static Set<String> defaultPlan(Set<String> plan, String regex, String input) {
+    plan.clear();
+    Matcher matcher = Pattern.compile(regex).matcher(input);
+    for (int i = 0; i < 4 && matcher.find(); i++) {}
+    matcher.reset();
+    if (matcher.find() && matcher.groupCount() > 0) {
+      // Observed captures route later small-input operations to capture engines.
+      matcher.group(1);
+    }
+    matcher.reset();
+    matcher.matches();
+    matcher.reset();
+    matcher.lookingAt();
+    matcher.reset();
+    for (int i = 0; i < 4 && matcher.find(); i++) {}
+    return new TreeSet<>(plan);
+  }
+
+  private static String planFact(OperationDiagnostics event) {
+    return event.operation()
+        + ":"
+        + event.boundaryStrategy()
+        + "/"
+        + event.captureStrategy()
+        + event.auxiliaryStrategies()
+        + event.strategyDecisions()
+        + (event.forwardDfaSearchCount() > 0 ? " fwd" : "")
+        + (event.reverseDfaSearchCount() > 0 ? " rev" : "");
+  }
+
   @Test
   void diagnosticsProveExecutionOfDistinctEngines() {
     Set<MatchStrategy> seen = EnumSet.noneOf(MatchStrategy.class);

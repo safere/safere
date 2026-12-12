@@ -29,7 +29,7 @@ public final class Matcher implements MatchResult {
 
   private Pattern crosscheckPattern;
   private final org.safere.Matcher safereMatcher;
-  private final java.util.regex.Matcher jdkMatcher;
+  private final OracleMatcher oracleMatcher;
   private final TraceRecorder trace = new TraceRecorder();
   private CharSequence utf8ShadowInput;
   private Utf8Shadow utf8Shadow;
@@ -37,7 +37,7 @@ public final class Matcher implements MatchResult {
   Matcher(Pattern pattern, CharSequence input) {
     this.crosscheckPattern = pattern;
     this.safereMatcher = pattern.saferePattern().matcher(input);
-    this.jdkMatcher = pattern.jdkPattern().matcher(input);
+    this.oracleMatcher = pattern.oraclePattern().matcher(input);
     resetUtf8Shadow(input);
   }
 
@@ -49,7 +49,7 @@ public final class Matcher implements MatchResult {
   public boolean matches() {
     disableUtf8Shadow();
     boolean sr = safereMatcher.matches();
-    boolean jr = jdkMatcher.matches();
+    boolean jr = oracleMatcher.matches();
     checkBoolean("matches", "", sr, jr);
     return sr;
   }
@@ -58,7 +58,7 @@ public final class Matcher implements MatchResult {
   public boolean lookingAt() {
     disableUtf8Shadow();
     boolean sr = safereMatcher.lookingAt();
-    boolean jr = jdkMatcher.lookingAt();
+    boolean jr = oracleMatcher.lookingAt();
     checkBoolean("lookingAt", "", sr, jr);
     return sr;
   }
@@ -66,10 +66,10 @@ public final class Matcher implements MatchResult {
   /** Finds the next subsequence that matches the pattern. */
   public boolean find() {
     boolean sr = safereMatcher.find();
-    boolean jr = jdkMatcher.find();
+    boolean jr = oracleMatcher.find();
     Boolean ur = utf8Shadow == null ? null : utf8Shadow.find();
     checkBoolean("find", "", sr, jr);
-    if (ur != null && sr && !utf8Shadow.canRepresent(safereMatcher)) {
+    if (ur != null && sr && !utf8ShadowCanRepresentMatch()) {
       disableUtf8Shadow();
       ur = null;
     }
@@ -87,7 +87,7 @@ public final class Matcher implements MatchResult {
   public boolean find(int start) {
     disableUtf8Shadow();
     boolean sr = safereMatcher.find(start);
-    boolean jr = jdkMatcher.find(start);
+    boolean jr = oracleMatcher.find(start);
     checkBoolean("find", String.valueOf(start), sr, jr);
     if (sr && jr) {
       checkMatchState("find(" + start + ")");
@@ -103,7 +103,7 @@ public final class Matcher implements MatchResult {
   @Override
   public int groupCount() {
     int sr = safereMatcher.groupCount();
-    int jr = jdkMatcher.groupCount();
+    int jr = oracleMatcher.groupCount();
     checkEqual("groupCount", "", sr, jr);
     if (utf8Shadow != null) {
       checkUtf8Equal("groupCount", "", sr, utf8Shadow.groupCount());
@@ -115,7 +115,7 @@ public final class Matcher implements MatchResult {
   @Override
   public String group() {
     String sr = safereMatcher.group();
-    String jr = jdkMatcher.group();
+    String jr = oracleMatcher.group();
     checkEqual("group", "", sr, jr);
     if (utf8Shadow != null) {
       checkUtf8Equal("group", "", sr, utf8Shadow.group(0));
@@ -127,9 +127,9 @@ public final class Matcher implements MatchResult {
   @Override
   public String group(int group) {
     String sr = safereMatcher.group(group);
-    String jr = jdkMatcher.group(group);
+    String jr = oracleMatcher.group(group);
     checkEqual("group", String.valueOf(group), sr, jr);
-    if (utf8Shadow != null) {
+    if (utf8ShadowCovers(group)) {
       checkUtf8Equal("group", String.valueOf(group), sr, utf8Shadow.group(group));
     }
     return sr;
@@ -139,9 +139,9 @@ public final class Matcher implements MatchResult {
   @Override
   public String group(String name) {
     String sr = safereMatcher.group(name);
-    String jr = jdkMatcher.group(name);
+    String jr = oracleMatcher.group(name);
     checkEqual("group", quote(name), sr, jr);
-    if (utf8Shadow != null) {
+    if (utf8ShadowCovers(crosscheckPattern.namedGroups().get(name))) {
       checkUtf8Equal(
           "group", quote(name), sr, utf8Shadow.group(crosscheckPattern.namedGroups().get(name)));
     }
@@ -152,7 +152,7 @@ public final class Matcher implements MatchResult {
   @Override
   public int start() {
     int sr = safereMatcher.start();
-    int jr = jdkMatcher.start();
+    int jr = oracleMatcher.start();
     checkEqual("start", "", sr, jr);
     if (utf8Shadow != null) {
       checkUtf8Equal("start", "", sr, utf8Shadow.start(0));
@@ -164,9 +164,9 @@ public final class Matcher implements MatchResult {
   @Override
   public int start(int group) {
     int sr = safereMatcher.start(group);
-    int jr = jdkMatcher.start(group);
+    int jr = oracleMatcher.start(group);
     checkEqual("start", String.valueOf(group), sr, jr);
-    if (utf8Shadow != null) {
+    if (utf8ShadowCovers(group)) {
       checkUtf8Equal("start", String.valueOf(group), sr, utf8Shadow.start(group));
     }
     return sr;
@@ -176,9 +176,9 @@ public final class Matcher implements MatchResult {
   @Override
   public int start(String name) {
     int sr = safereMatcher.start(name);
-    int jr = jdkMatcher.start(name);
+    int jr = oracleMatcher.start(name);
     checkEqual("start", quote(name), sr, jr);
-    if (utf8Shadow != null) {
+    if (utf8ShadowCovers(crosscheckPattern.namedGroups().get(name))) {
       checkUtf8Equal(
           "start", quote(name), sr, utf8Shadow.start(crosscheckPattern.namedGroups().get(name)));
     }
@@ -189,7 +189,7 @@ public final class Matcher implements MatchResult {
   @Override
   public int end() {
     int sr = safereMatcher.end();
-    int jr = jdkMatcher.end();
+    int jr = oracleMatcher.end();
     checkEqual("end", "", sr, jr);
     if (utf8Shadow != null) {
       checkUtf8Equal("end", "", sr, utf8Shadow.end(0));
@@ -201,9 +201,9 @@ public final class Matcher implements MatchResult {
   @Override
   public int end(int group) {
     int sr = safereMatcher.end(group);
-    int jr = jdkMatcher.end(group);
+    int jr = oracleMatcher.end(group);
     checkEqual("end", String.valueOf(group), sr, jr);
-    if (utf8Shadow != null) {
+    if (utf8ShadowCovers(group)) {
       checkUtf8Equal("end", String.valueOf(group), sr, utf8Shadow.end(group));
     }
     return sr;
@@ -213,9 +213,9 @@ public final class Matcher implements MatchResult {
   @Override
   public int end(String name) {
     int sr = safereMatcher.end(name);
-    int jr = jdkMatcher.end(name);
+    int jr = oracleMatcher.end(name);
     checkEqual("end", quote(name), sr, jr);
-    if (utf8Shadow != null) {
+    if (utf8ShadowCovers(crosscheckPattern.namedGroups().get(name))) {
       checkUtf8Equal(
           "end", quote(name), sr, utf8Shadow.end(crosscheckPattern.namedGroups().get(name)));
     }
@@ -226,7 +226,7 @@ public final class Matcher implements MatchResult {
   @Override
   public boolean hasMatch() {
     boolean sr = safereMatcher.hasMatch();
-    boolean jr = jdkMatcher.hasMatch();
+    boolean jr = oracleMatcher.hasMatch();
     checkBoolean("hasMatch", "", sr, jr);
     return sr;
   }
@@ -238,7 +238,7 @@ public final class Matcher implements MatchResult {
   /** Replaces the first match with the given replacement string. */
   public String replaceFirst(String replacement) {
     String sr = safereMatcher.replaceFirst(replacement);
-    String jr = jdkMatcher.replaceFirst(replacement);
+    String jr = oracleMatcher.replaceFirst(replacement);
     checkEqual("replaceFirst", quote(replacement), sr, jr);
     if (utf8Shadow != null) {
       if (utf8Shadow.canEncode(replacement)) {
@@ -253,7 +253,7 @@ public final class Matcher implements MatchResult {
   /** Replaces all matches with the given replacement string. */
   public String replaceAll(String replacement) {
     String sr = safereMatcher.replaceAll(replacement);
-    String jr = jdkMatcher.replaceAll(replacement);
+    String jr = oracleMatcher.replaceAll(replacement);
     checkEqual("replaceAll", quote(replacement), sr, jr);
     if (utf8Shadow != null) {
       if (utf8Shadow.canEncode(replacement)) {
@@ -268,7 +268,7 @@ public final class Matcher implements MatchResult {
   public String replaceFirst(Function<MatchResult, String> replacer) {
     disableUtf8Shadow();
     String sr = safereMatcher.replaceFirst(replacer);
-    String jr = jdkMatcher.replaceFirst(replacer);
+    String jr = oracleMatcher.replaceFirst(replacer);
     checkEqual("replaceFirst", "<function>", sr, jr);
     return sr;
   }
@@ -277,7 +277,7 @@ public final class Matcher implements MatchResult {
   public String replaceAll(Function<MatchResult, String> replacer) {
     disableUtf8Shadow();
     String sr = safereMatcher.replaceAll(replacer);
-    String jr = jdkMatcher.replaceAll(replacer);
+    String jr = oracleMatcher.replaceAll(replacer);
     checkEqual("replaceAll", "<function>", sr, jr);
     return sr;
   }
@@ -292,7 +292,7 @@ public final class Matcher implements MatchResult {
     StringBuilder safeSb = new StringBuilder();
     StringBuilder jdkSb = new StringBuilder();
     safereMatcher.appendReplacement(safeSb, replacement);
-    jdkMatcher.appendReplacement(jdkSb, replacement);
+    oracleMatcher.appendReplacement(jdkSb, replacement);
     String sr = safeSb.toString();
     String jr = jdkSb.toString();
     checkEqual("appendReplacement", quote(replacement), sr, jr);
@@ -317,7 +317,7 @@ public final class Matcher implements MatchResult {
     StringBuilder safeSb = new StringBuilder();
     StringBuilder jdkSb = new StringBuilder();
     safereMatcher.appendTail(safeSb);
-    jdkMatcher.appendTail(jdkSb);
+    oracleMatcher.appendTail(jdkSb);
     String sr = safeSb.toString();
     String jr = jdkSb.toString();
     checkEqual("appendTail", "", sr, jr);
@@ -333,7 +333,7 @@ public final class Matcher implements MatchResult {
     StringBuffer safeSbuf = new StringBuffer();
     StringBuffer jdkSbuf = new StringBuffer();
     safereMatcher.appendReplacement(safeSbuf, replacement);
-    jdkMatcher.appendReplacement(jdkSbuf, replacement);
+    oracleMatcher.appendReplacement(jdkSbuf, replacement);
     String sr = safeSbuf.toString();
     String jr = jdkSbuf.toString();
     checkEqual("appendReplacement", quote(replacement), sr, jr);
@@ -354,7 +354,7 @@ public final class Matcher implements MatchResult {
     StringBuffer safeSbuf = new StringBuffer();
     StringBuffer jdkSbuf = new StringBuffer();
     safereMatcher.appendTail(safeSbuf);
-    jdkMatcher.appendTail(jdkSbuf);
+    oracleMatcher.appendTail(jdkSbuf);
     String sr = safeSbuf.toString();
     String jr = jdkSbuf.toString();
     checkEqual("appendTail", "", sr, jr);
@@ -377,7 +377,7 @@ public final class Matcher implements MatchResult {
   /** Resets this matcher. */
   public Matcher reset() {
     safereMatcher.reset();
-    jdkMatcher.reset();
+    oracleMatcher.reset();
     resetUtf8Shadow(utf8ShadowInput);
     trace.recordMatch("reset", "", "void");
     return this;
@@ -386,7 +386,7 @@ public final class Matcher implements MatchResult {
   /** Resets this matcher with a new input. */
   public Matcher reset(CharSequence input) {
     safereMatcher.reset(input);
-    jdkMatcher.reset(input);
+    oracleMatcher.reset(input);
     resetUtf8Shadow(input);
     trace.recordMatch("reset", quote(input), "void");
     return this;
@@ -396,7 +396,7 @@ public final class Matcher implements MatchResult {
   public Matcher region(int start, int end) {
     disableUtf8Shadow();
     safereMatcher.region(start, end);
-    jdkMatcher.region(start, end);
+    oracleMatcher.region(start, end);
     trace.recordMatch("region", start + ", " + end, "void");
     return this;
   }
@@ -404,7 +404,7 @@ public final class Matcher implements MatchResult {
   /** Returns the start of the matching region. */
   public int regionStart() {
     int sr = safereMatcher.regionStart();
-    int jr = jdkMatcher.regionStart();
+    int jr = oracleMatcher.regionStart();
     checkEqual("regionStart", "", sr, jr);
     return sr;
   }
@@ -412,7 +412,7 @@ public final class Matcher implements MatchResult {
   /** Returns the end of the matching region. */
   public int regionEnd() {
     int sr = safereMatcher.regionEnd();
-    int jr = jdkMatcher.regionEnd();
+    int jr = oracleMatcher.regionEnd();
     checkEqual("regionEnd", "", sr, jr);
     return sr;
   }
@@ -420,7 +420,7 @@ public final class Matcher implements MatchResult {
   /** Returns whether this matcher uses transparent bounds. */
   public boolean hasTransparentBounds() {
     boolean sr = safereMatcher.hasTransparentBounds();
-    boolean jr = jdkMatcher.hasTransparentBounds();
+    boolean jr = oracleMatcher.hasTransparentBounds();
     checkBoolean("hasTransparentBounds", "", sr, jr);
     return sr;
   }
@@ -429,7 +429,7 @@ public final class Matcher implements MatchResult {
   public Matcher useTransparentBounds(boolean b) {
     disableUtf8Shadow();
     safereMatcher.useTransparentBounds(b);
-    jdkMatcher.useTransparentBounds(b);
+    oracleMatcher.useTransparentBounds(b);
     trace.recordMatch("useTransparentBounds", String.valueOf(b), "void");
     return this;
   }
@@ -437,7 +437,7 @@ public final class Matcher implements MatchResult {
   /** Returns whether this matcher uses anchoring bounds. */
   public boolean hasAnchoringBounds() {
     boolean sr = safereMatcher.hasAnchoringBounds();
-    boolean jr = jdkMatcher.hasAnchoringBounds();
+    boolean jr = oracleMatcher.hasAnchoringBounds();
     checkBoolean("hasAnchoringBounds", "", sr, jr);
     return sr;
   }
@@ -446,7 +446,7 @@ public final class Matcher implements MatchResult {
   public Matcher useAnchoringBounds(boolean b) {
     disableUtf8Shadow();
     safereMatcher.useAnchoringBounds(b);
-    jdkMatcher.useAnchoringBounds(b);
+    oracleMatcher.useAnchoringBounds(b);
     trace.recordMatch("useAnchoringBounds", String.valueOf(b), "void");
     return this;
   }
@@ -462,7 +462,7 @@ public final class Matcher implements MatchResult {
       throw new IllegalArgumentException("Pattern must not be null");
     }
     safereMatcher.usePattern(newPattern.saferePattern());
-    jdkMatcher.usePattern(newPattern.jdkPattern());
+    oracleMatcher.usePattern(newPattern);
     disableUtf8Shadow();
     crosscheckPattern = newPattern;
     trace.recordMatch("usePattern", newPattern.pattern(), "void");
@@ -485,7 +485,7 @@ public final class Matcher implements MatchResult {
   public Stream<MatchResult> results() {
     disableUtf8Shadow();
     Stream<MatchResult> safereResults = safereMatcher.results();
-    Stream<MatchResult> jdkResults = jdkMatcher.results();
+    Stream<MatchResult> jdkResults = oracleMatcher.results();
     Iterator<MatchResult> safereIterator = safereResults.iterator();
     Iterator<MatchResult> jdkIterator = jdkResults.iterator();
     Spliterator<MatchResult> spliterator =
@@ -531,29 +531,33 @@ public final class Matcher implements MatchResult {
    */
   private void checkMatchState(String context) {
     int srStart = safereMatcher.start();
-    int jrStart = jdkMatcher.start();
+    int jrStart = oracleMatcher.start();
     if (srStart != jrStart) {
       trace.recordDivergence(context + ".start", "", srStart, jrStart);
       throwDivergence(context + " → start()", "", srStart, jrStart);
     }
 
     int srEnd = safereMatcher.end();
-    int jrEnd = jdkMatcher.end();
+    int jrEnd = oracleMatcher.end();
     if (srEnd != jrEnd) {
       trace.recordDivergence(context + ".end", "", srEnd, jrEnd);
       throwDivergence(context + " → end()", "", srEnd, jrEnd);
     }
 
     int srGroupCount = safereMatcher.groupCount();
-    int jrGroupCount = jdkMatcher.groupCount();
+    int jrGroupCount = oracleMatcher.groupCount();
     if (srGroupCount != jrGroupCount) {
       trace.recordDivergence(context + ".groupCount", "", srGroupCount, jrGroupCount);
       throwDivergence(context + " → groupCount()", "", srGroupCount, jrGroupCount);
     }
 
-    for (int i = 1; i <= srGroupCount; i++) {
+    // The SafeRE NFA oracle leaves inner captures to the caller's own group accessors, so that
+    // eager comparisons never mark captures as observed on the pattern under test. That keeps the
+    // deferred-capture routing that SafeRE uses for unobserved patterns under test.
+    int eagerGroups = Oracle.selected() == Oracle.JDK ? srGroupCount : 0;
+    for (int i = 1; i <= eagerGroups; i++) {
       String srGroup = safereMatcher.group(i);
-      String jrGroup = jdkMatcher.group(i);
+      String jrGroup = oracleMatcher.group(i);
       if (!Objects.equals(srGroup, jrGroup)) {
         trace.recordDivergence(context + ".group", String.valueOf(i), srGroup, jrGroup);
         throwDivergence(context + " → group(" + i + ")", "", srGroup, jrGroup);
@@ -569,7 +573,9 @@ public final class Matcher implements MatchResult {
     }
     int groupCount = safereMatcher.groupCount();
     checkUtf8Equal(context + " → groupCount()", "", groupCount, utf8Shadow.groupCount());
-    for (int group = 0; group <= groupCount; group++) {
+    // See checkMatchState.
+    int eagerGroups = Oracle.selected() == Oracle.JDK ? groupCount : 0;
+    for (int group = 0; group <= eagerGroups; group++) {
       checkUtf8Equal(
           context + " → start(" + group + ")",
           "",
@@ -603,6 +609,35 @@ public final class Matcher implements MatchResult {
   private void resetUtf8Shadow(CharSequence input) {
     utf8ShadowInput = input;
     utf8Shadow = Utf8Shadow.create(crosscheckPattern, input);
+  }
+
+  /**
+   * Returns whether the UTF-8 shadow can represent the current match. The SafeRE NFA oracle only
+   * checks group 0 here, so that inner captures stay unobserved; see {@link #utf8ShadowCovers}.
+   */
+  private boolean utf8ShadowCanRepresentMatch() {
+    int groups = Oracle.selected() == Oracle.JDK ? safereMatcher.groupCount() : 0;
+    for (int group = 0; group <= groups; group++) {
+      if (!utf8Shadow.canRepresent(safereMatcher.start(group), safereMatcher.end(group))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Returns whether the UTF-8 shadow should compare the given group, disabling the shadow if it
+   * can't represent the group's bounds (which the NFA oracle mode doesn't check eagerly).
+   */
+  private boolean utf8ShadowCovers(int group) {
+    if (utf8Shadow == null) {
+      return false;
+    }
+    if (!utf8Shadow.canRepresent(safereMatcher.start(group), safereMatcher.end(group))) {
+      disableUtf8Shadow();
+      return false;
+    }
+    return true;
   }
 
   private void disableUtf8Shadow() {
@@ -657,7 +692,7 @@ public final class Matcher implements MatchResult {
   }
 
   private void throwDivergence(String method, String args, Object sr, Object jr) {
-    throw new CrosscheckException(
+    throw CrosscheckException.oracleDivergence(
         method, args, Objects.toString(sr), Objects.toString(jr), trace.format());
   }
 

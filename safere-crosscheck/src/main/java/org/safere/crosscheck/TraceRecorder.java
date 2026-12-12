@@ -75,7 +75,8 @@ public final class TraceRecorder {
       } else {
         sb.append(" → DIVERGENCE\n");
         sb.append("        SafeRE: ").append(e.safereResult()).append('\n');
-        sb.append("        JDK:    ").append(e.jdkResult());
+        sb.append(String.format(Locale.ROOT, "        %-7s ", Oracle.selected().label() + ":"))
+            .append(e.jdkResult());
       }
       sb.append('\n');
     }
