@@ -372,21 +372,6 @@ class PatternInternalTest {
   }
 
   @Test
-  void transparentGroupsPreserveKeywordAlternationAccelerator() {
-    Pattern p = Pattern.compile("(?i)\\b(?:error|warning)\\b");
-
-    assertThat(p.keywordAlternation()).isNotNull();
-  }
-
-  @Test
-  void greedyDotAllWrappersPreserveKeywordAlternationAccelerator() {
-    Pattern p = Pattern.compile("(?is).*\\b(you|your)\\b.*");
-
-    assertThat(p.keywordAlternation()).isNotNull();
-    assertThat(p.keywordAlternation().greedyWholeInput).isTrue();
-  }
-
-  @Test
   void replacementGroupConsumptionRecordsCaptureDemand() {
     Pattern pattern = Pattern.compile("(qu|[b-df-hj-np-tv-z]*)([a-z]+)");
 

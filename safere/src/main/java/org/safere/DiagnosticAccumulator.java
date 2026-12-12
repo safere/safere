@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Set;
 
 /** Enabled-only, bounded diagnostics state for one public operation. */
+@SuppressWarnings("deprecation") // KEYWORD keeps its strategy slot; no operation reports it.
 final class DiagnosticAccumulator {
   // Boundary-only outcomes such as LENGTH need no auxiliary participation or decision slots.
   private static final MatchStrategy[] STRATEGIES = {

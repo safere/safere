@@ -554,7 +554,7 @@ public final class Pattern implements Serializable {
    * needs them.
    *
    * <ul>
-   *   <li>Literal, literal-alternation and keyword runners can search without it. A dense literal
+   *   <li>Literal and literal-alternation runners can search without it. A dense literal
    *       alternation can build it on demand when the search hands off to the DFA.
    *   <li>The single-class runner searches without it when the pattern is a single character class.
    *   <li>The start-anchored OnePass runner runs OnePass on inputs up to {@link
@@ -563,9 +563,9 @@ public final class Pattern implements Serializable {
    * </ul>
    *
    * <p>Operations that build the forward DFA on first use for these patterns include region
-   * searches, {@code matches()} and {@code lookingAt()} on keyword patterns, {@code asPredicate()}
-   * and {@code find(Utf8Input)} on single-class and OnePass patterns, {@code replaceAll()} and
-   * {@code split()} on OnePass patterns, and OnePass searches over longer inputs.
+   * searches, {@code asPredicate()} and {@code find(Utf8Input)} on single-class and OnePass
+   * patterns, {@code replaceAll()} and {@code split()} on OnePass patterns, and OnePass searches
+   * over longer inputs.
    *
    * <p>This runs before the default runner is wrapped for the reverse-inner search, which uses the
    * forward DFA. That search never applies to these runners: it requires an unaccelerated start
@@ -574,8 +574,7 @@ public final class Pattern implements Serializable {
   private boolean defaultFindUsuallyRunsForwardDfa() {
     Matcher.PreparedMatchRunner runner = defaultPreparedMatchRunner;
     if (runner instanceof Matcher.LiteralPreparedRunner
-        || runner instanceof Matcher.LiteralAlternationPreparedRunner
-        || runner instanceof Matcher.KeywordAlternationPreparedRunner) {
+        || runner instanceof Matcher.LiteralAlternationPreparedRunner) {
       return false;
     }
     if (runner instanceof Matcher.SingleCharClassPreparedRunner) {
@@ -600,7 +599,7 @@ public final class Pattern implements Serializable {
    * class scan table, if any; a single-class fast path for the same class shares its tables.
    */
   private static MatchDescriptor extractMatchDescriptor(
-      Regexp metadataAst, AstAnalysis astAnalysis, int flags, CharClassScanInfo leadingClass) {
+      Regexp metadataAst, AstAnalysis astAnalysis, CharClassScanInfo leadingClass) {
     LiteralResult literalMatchResult = extractLiteralMatch(metadataAst);
     String literalMatch = literalMatchResult.literal();
     boolean literalFoldCase = literalMatchResult.foldCase();
@@ -608,14 +607,9 @@ public final class Pattern implements Serializable {
     boolean hasUserCaptures = astAnalysis.hasUserCaptures();
     CharClassScanInfo singleCharClass =
         extractSingleCharClass(metadataAst, hasUserCaptures, leadingClass);
-    KeywordAlternation keywordAlternation = extractKeywordAlternation(metadataAst, flags);
     CharClassMatchInfo ccMatch = extractCharClassMatch(metadataAst, hasUserCaptures, leadingClass);
     int minMatchLength = astAnalysis.minMatchLength();
-    if (literalMatch == null
-        && singleCharClass == null
-        && keywordAlternation == null
-        && ccMatch == null
-        && minMatchLength <= 0) {
+    if (literalMatch == null && singleCharClass == null && ccMatch == null && minMatchLength <= 0) {
       return MatchDescriptor.NONE;
     }
     return new MatchDescriptor(
@@ -623,7 +617,6 @@ public final class Pattern implements Serializable {
         literalFoldCase,
         literalUnicodeFold,
         singleCharClass,
-        keywordAlternation,
         ccMatch,
         minMatchLength);
   }
@@ -728,10 +721,7 @@ public final class Pattern implements Serializable {
         MultiAnchorCompiler.compile(metadataAst, effectiveFlags, compiled.hasWordBoundary());
     MatchDescriptor matchDescriptor =
         extractMatchDescriptor(
-            metadataAst,
-            astAnalysis,
-            flags,
-            multiAnchor != null ? multiAnchor.charClassPrefix() : null);
+            metadataAst, astAnalysis, multiAnchor != null ? multiAnchor.charClassPrefix() : null);
     boolean startsWithGcb =
         compiled.hasGraphemeSemantics() && startsWithGraphemeClusterBoundary(metadataAst);
     if (compiled.hasGraphemeSemantics()) {
@@ -944,10 +934,6 @@ public final class Pattern implements Serializable {
     if (literalMatchUtf8 != null && !literalFoldCase()) {
       return findLiteralMatch(scanner);
     }
-    if (enginePathOptions.keywordAlternationFastPath()
-        && matchDescriptor.keywordAlternation() != null) {
-      return matchDescriptor.keywordAlternation().find(scanner, 0) >= 0;
-    }
     if (prog.anchorStart()) {
       if (anchoredPrefixUtf8 != null) {
         if (!scanner.startsWith(anchoredPrefixUtf8, 0)) {
@@ -1035,12 +1021,6 @@ public final class Pattern implements Serializable {
     if (literalMatchUtf8 != null && !literalFoldCase()) {
       boolean matched = findLiteralMatch(scanner);
       diagnostics.boundary(MatchStrategy.LITERAL);
-      return matched;
-    }
-    if (enginePathOptions.keywordAlternationFastPath()
-        && matchDescriptor.keywordAlternation() != null) {
-      boolean matched = matchDescriptor.keywordAlternation().find(scanner, 0) >= 0;
-      diagnostics.boundary(MatchStrategy.KEYWORD);
       return matched;
     }
     if (literalAlternation != null && enginePathOptions.literalFastPaths()) {
@@ -1661,10 +1641,6 @@ public final class Pattern implements Serializable {
           : literalSearchPlan.indexOf(input, 0) >= 0;
     }
     StringInputScanner scanner = new StringInputScanner(input);
-    if (enginePathOptions.keywordAlternationFastPath()
-        && matchDescriptor.keywordAlternation() != null) {
-      return matchDescriptor.keywordAlternation().find(scanner, 0) >= 0;
-    }
     if (prog.anchorStart()) {
       if (anchoredPrefixUtf8 != null) {
         if (!input.startsWith(anchoredPrefix)) {
@@ -1862,12 +1838,6 @@ public final class Pattern implements Serializable {
 
     if (regionActive) {
       return Matcher.FallbackPreparedRunner.INSTANCE;
-    }
-
-    Pattern.KeywordAlternation keywordAlternation = matchDescriptor.keywordAlternation();
-    if (enginePathOptions.keywordAlternationFastPath() && keywordAlternation != null) {
-      return new Matcher.KeywordAlternationPreparedRunner(
-          keywordAlternation, prog.numCaptures(), prog.anchorStart());
     }
 
     Matcher.PreparedMatchRunner fallback =
@@ -2391,11 +2361,6 @@ public final class Pattern implements Serializable {
     return matchDescriptor;
   }
 
-  /** Returns case-insensitive keyword-alternation fast-path data, or {@code null}. */
-  KeywordAlternation keywordAlternation() {
-    return matchDescriptor.keywordAlternation();
-  }
-
   /** Returns AST metadata for whole-input rejection. */
   MultiAnchorDescriptor.RejectPlan rejectPlan() {
     return multiAnchor.rejectPlan();
@@ -2810,9 +2775,6 @@ public final class Pattern implements Serializable {
     if (matchDescriptor.charClassMatch() != null || matchDescriptor.singleCharClass() != null) {
       capabilities.add(PatternCapability.CHARACTER_CLASS_MATCH);
     }
-    if (matchDescriptor.keywordAlternation() != null) {
-      capabilities.add(PatternCapability.KEYWORD_MATCH);
-    }
     if (canOnePassPrimary()) {
       capabilities.add(PatternCapability.ONE_PASS_PRIMARY);
     }
@@ -3055,288 +3017,6 @@ public final class Pattern implements Serializable {
     int[] shifts() {
       return shifts;
     }
-  }
-
-  /** Fast-path data for {@code (?i)\b(keyword|...)\b} and its greedy whole-input form. */
-  static final class KeywordAlternation {
-    final String[] keywords;
-    final AsciiBitmap firstAscii;
-    final boolean[] firstAsciiTable;
-    final int captureGroup;
-    final boolean unicodeWordBoundary;
-    final boolean greedyWholeInput;
-
-    KeywordAlternation(
-        String[] keywords,
-        AsciiBitmap firstAscii,
-        int captureGroup,
-        boolean unicodeWordBoundary,
-        boolean greedyWholeInput) {
-      this.keywords = keywords;
-      this.firstAscii = firstAscii;
-      this.firstAsciiTable = firstAscii.toBooleanArray();
-      this.captureGroup = captureGroup;
-      this.unicodeWordBoundary = unicodeWordBoundary;
-      this.greedyWholeInput = greedyWholeInput;
-    }
-
-    long find(InputScanner scanner, int startPos) {
-      int matchStart = Math.max(0, startPos);
-      if (greedyWholeInput) {
-        for (int position = scanner.length() - 1; position >= matchStart; position--) {
-          long match = matchAt(scanner, position);
-          if (match >= 0) {
-            return match;
-          }
-        }
-        return -1;
-      }
-      int position = matchStart;
-      while (position < scanner.length()) {
-        long match = matchAt(scanner, position);
-        if (match >= 0) {
-          return match;
-        }
-        int ascii = scanner.asciiAt(position);
-        position =
-            ascii >= 0 ? position + 1 : InputScanner.position(scanner.decodeForward(position));
-      }
-      return -1;
-    }
-
-    long matchAt(InputScanner scanner, int position) {
-      if (WorkCounterConfig.ENABLED) {
-        WorkCounter.record();
-      }
-      int first = scanner.asciiAt(position);
-      if (first < 0
-          || !firstAsciiTable[Ascii.toLowerCase(first)]
-          || !isWordBoundaryAt(scanner, position)) {
-        return -1;
-      }
-      for (String keyword : keywords) {
-        int end = position + keyword.length();
-        if (end <= scanner.length()
-            && matchesAsciiIgnoreCase(scanner, position, keyword)
-            && isWordBoundaryAt(scanner, end)) {
-          return ((long) position << 32) | (end & 0xFFFF_FFFFL);
-        }
-      }
-      return -1;
-    }
-
-    private boolean isWordBoundaryAt(InputScanner scanner, int position) {
-      boolean previousWord =
-          position > 0
-              && isBoundaryWordChar(scanner.codePointBefore(position), unicodeWordBoundary);
-      boolean nextWord =
-          position < scanner.length()
-              && isBoundaryWordChar(scanner.codePointAt(position), unicodeWordBoundary);
-      return previousWord != nextWord;
-    }
-
-    private static boolean matchesAsciiIgnoreCase(
-        InputScanner scanner, int position, String keyword) {
-      for (int index = 0; index < keyword.length(); index++) {
-        int input = scanner.asciiAt(position + index);
-        if (input < 0 || Ascii.toLowerCase(input) != keyword.charAt(index)) {
-          return false;
-        }
-      }
-      return true;
-    }
-
-    private static boolean isBoundaryWordChar(int codePoint, boolean unicodeWordBoundary) {
-      return unicodeWordBoundary ? Nfa.isUnicodeWordChar(codePoint) : Nfa.isWordChar(codePoint);
-    }
-
-    static int matchStart(long match) {
-      return (int) (match >>> 32);
-    }
-
-    static int matchEnd(long match) {
-      return (int) match;
-    }
-  }
-
-  private static KeywordAlternation extractKeywordAlternation(Regexp re, int patternFlags) {
-    if ((patternFlags & UNICODE_CASE) != 0) {
-      return null;
-    }
-
-    Regexp node = unwrapImplicitCapture(re);
-    if (node == null || node.op != RegexpOp.CONCAT) {
-      return null;
-    }
-    boolean greedyWholeInput = false;
-    int coreOffset = 0;
-    if (node.nsub() == 5
-        && isGreedyAnyCharStar(node.subs.getFirst())
-        && isGreedyAnyCharStar(node.subs.getLast())) {
-      greedyWholeInput = true;
-      coreOffset = 1;
-    } else if (node.nsub() != 3) {
-      return null;
-    }
-    Regexp before = unwrapImplicitCapture(node.subs.get(coreOffset));
-    Regexp middle = unwrapImplicitCapture(node.subs.get(coreOffset + 1));
-    Regexp after = unwrapImplicitCapture(node.subs.get(coreOffset + 2));
-    if (before == null
-        || before.op != RegexpOp.WORD_BOUNDARY
-        || after == null
-        || after.op != RegexpOp.WORD_BOUNDARY) {
-      return null;
-    }
-
-    int captureGroup = -1;
-    if (middle != null && middle.op == RegexpOp.CAPTURE && middle.cap > 0) {
-      captureGroup = middle.cap;
-      middle = unwrapImplicitCapture(middle.sub());
-    }
-    if (middle == null
-        || middle.op != RegexpOp.ALTERNATE
-        || middle.subs == null
-        || middle.subs.isEmpty()) {
-      return null;
-    }
-    if (hasOtherUserCaptures(middle, captureGroup)) {
-      return null;
-    }
-
-    String[] keywords = new String[middle.subs.size()];
-    AsciiBitmap.Builder firstAscii = new AsciiBitmap.Builder();
-    for (int i = 0; i < middle.subs.size(); i++) {
-      String keyword = extractAsciiCaseInsensitiveLiteral(middle.subs.get(i));
-      if (keyword == null || keyword.isEmpty()) {
-        return null;
-      }
-      keywords[i] = keyword;
-      firstAscii.add(keyword.charAt(0));
-    }
-
-    boolean beforeUnicodeWordBoundary = (before.flags & ParseFlags.UNICODE_CHAR_CLASS) != 0;
-    boolean afterUnicodeWordBoundary = (after.flags & ParseFlags.UNICODE_CHAR_CLASS) != 0;
-    if (beforeUnicodeWordBoundary != afterUnicodeWordBoundary) {
-      return null;
-    }
-    return new KeywordAlternation(
-        keywords, firstAscii.build(), captureGroup, beforeUnicodeWordBoundary, greedyWholeInput);
-  }
-
-  private static boolean isGreedyAnyCharStar(Regexp re) {
-    Regexp node = unwrapImplicitCapture(re);
-    return node != null
-        && node.op == RegexpOp.STAR
-        && !node.nonGreedy()
-        && node.sub().op == RegexpOp.ANY_CHAR;
-  }
-
-  private static boolean hasOtherUserCaptures(Regexp re, int allowedCapture) {
-    Deque<Regexp> stack = new ArrayDeque<>();
-    stack.push(re);
-    while (!stack.isEmpty()) {
-      Regexp node = stack.pop();
-      if (node.op == RegexpOp.CAPTURE && node.cap > 0 && node.cap != allowedCapture) {
-        return true;
-      }
-      if (node.subs != null) {
-        for (Regexp sub : node.subs) {
-          stack.push(sub);
-        }
-      }
-    }
-    return false;
-  }
-
-  private static Regexp unwrapImplicitCapture(Regexp re) {
-    Regexp node = re;
-    while (node != null && node.op == RegexpOp.CAPTURE && node.cap == 0) {
-      node = node.sub();
-    }
-    return node;
-  }
-
-  private static String extractAsciiCaseInsensitiveLiteral(Regexp re) {
-    Regexp node = unwrapImplicitCapture(re);
-    if (node == null) {
-      return null;
-    }
-    StringBuilder sb = new StringBuilder();
-    if (!appendAsciiCaseInsensitiveLiteral(node, sb)) {
-      return null;
-    }
-    return sb.toString();
-  }
-
-  private static boolean appendAsciiCaseInsensitiveLiteral(Regexp node, StringBuilder sb) {
-    node = unwrapImplicitCapture(node);
-    if (node == null) {
-      return false;
-    }
-    return switch (node.op) {
-      case CONCAT -> {
-        if (node.subs == null || node.subs.isEmpty()) {
-          yield false;
-        }
-        for (Regexp sub : node.subs) {
-          if (!appendAsciiCaseInsensitiveLiteral(sub, sb)) {
-            yield false;
-          }
-        }
-        yield true;
-      }
-      case LITERAL -> {
-        int cp = node.rune;
-        if (cp < 0 || cp >= 128 || !isAsciiLiteralKeywordChar(cp)) {
-          yield false;
-        }
-        if ((node.flags & ParseFlags.FOLD_CASE) == 0) {
-          yield false;
-        }
-        sb.append((char) Ascii.toLowerCase(cp));
-        yield true;
-      }
-      case LITERAL_STRING -> {
-        if (node.runes == null || node.runes.length == 0) {
-          yield false;
-        }
-        if ((node.flags & ParseFlags.FOLD_CASE) == 0) {
-          yield false;
-        }
-        for (int cp : node.runes) {
-          if (cp < 0 || cp >= 128 || !isAsciiLiteralKeywordChar(cp)) {
-            yield false;
-          }
-          sb.append((char) Ascii.toLowerCase(cp));
-        }
-        yield true;
-      }
-      case CHAR_CLASS -> {
-        int cp = asciiFoldedLiteralChar(node.charClass);
-        if (cp < 0) {
-          yield false;
-        }
-        sb.append((char) cp);
-        yield true;
-      }
-      default -> false;
-    };
-  }
-
-  private static boolean isAsciiLiteralKeywordChar(int cp) {
-    return Ascii.isWordChar(cp);
-  }
-
-  private static int asciiFoldedLiteralChar(CharClass cc) {
-    if (cc == null || cc.numRunes() != 2) {
-      return -1;
-    }
-    for (int cp = 'a'; cp <= 'z'; cp++) {
-      if (cc.contains(cp) && cc.contains(Ascii.toUpperCase(cp))) {
-        return cp;
-      }
-    }
-    return -1;
   }
 
   private static Regexp firstMeaningfulNode(Regexp re) {

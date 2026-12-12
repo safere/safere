@@ -108,7 +108,6 @@ class EnginePathEquivalenceTest {
             .literalFastPaths(false)
             .charClassMatchFastPaths(false)
             .charClassReplacementFastPath(false)
-            .keywordAlternationFastPath(false)
             .startAcceleration(false)
             .shiftDfa(false)
             .onePass(false)

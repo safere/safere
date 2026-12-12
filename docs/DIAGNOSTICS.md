@@ -259,6 +259,11 @@ switches that enumerate the constants need a `LENGTH` case or a `default` branch
 only as a boundary strategy, never as a capture strategy, auxiliary participation, or strategy
 decision.
 
+`MatchStrategy.KEYWORD` and `PatternCapability.KEYWORD_MATCH` are deprecated and no longer
+reported: SafeRE has no dedicated keyword-alternation engine, so keyword alternations run on the
+general engines and report their boundary strategy (typically `DFA` or `CHARACTER_CLASS`). Both
+enum constants remain in place for source and binary compatibility.
+
 ### Golden strategy tests
 
 The immutable event fields can also serve as golden expectations for benchmark patterns and

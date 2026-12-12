@@ -54,22 +54,6 @@ record AsciiBitmap(long bitmap0, long bitmap1) {
     return new AsciiBitmap(this.bitmap0 | other.bitmap0, this.bitmap1 | other.bitmap1);
   }
 
-  /** Returns a 128-element boolean lookup array for maximum scalar loop throughput. */
-  boolean[] toBooleanArray() {
-    boolean[] array = new boolean[128];
-    for (int i = 0; i < 64; i++) {
-      if ((bitmap0 & (1L << i)) != 0) {
-        array[i] = true;
-      }
-    }
-    for (int i = 0; i < 64; i++) {
-      if ((bitmap1 & (1L << i)) != 0) {
-        array[64 + i] = true;
-      }
-    }
-    return array;
-  }
-
   /** Returns inclusive [low0, high0, low1, high1, ...] range pairs representing this ASCII set. */
   int[] toRanges() {
     int[] temp = new int[256];

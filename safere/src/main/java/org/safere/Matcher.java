@@ -2847,179 +2847,6 @@ public final class Matcher implements MatchResult {
     return candidate;
   }
 
-  private boolean matchUtf8KeywordAlternationAt(
-      Pattern.KeywordAlternation keywordAlternation, int pos, int ncap) {
-    InputScanner scanner = activeScanner();
-    if (pos >= scanner.length()) {
-      return applyFailedMatchResult();
-    }
-    long match = keywordAlternation.matchAt(scanner, pos);
-    if (match < 0) {
-      return applyFailedMatchResult();
-    }
-    int keywordStart = Pattern.KeywordAlternation.matchStart(match);
-    int keywordEnd = Pattern.KeywordAlternation.matchEnd(match);
-    int[] keywordGroups = new int[2 * ncap];
-    Arrays.fill(keywordGroups, -1);
-    keywordGroups[0] = keywordAlternation.greedyWholeInput ? pos : keywordStart;
-    keywordGroups[1] = keywordAlternation.greedyWholeInput ? scanner.length() : keywordEnd;
-    if (keywordAlternation.captureGroup > 0) {
-      int group = keywordAlternation.captureGroup;
-      keywordGroups[2 * group] = keywordStart;
-      keywordGroups[2 * group + 1] = keywordEnd;
-    }
-    return applyFullMatchResult(keywordGroups);
-  }
-
-  private boolean matchKeywordAlternationAt(
-      Pattern.KeywordAlternation keywordAlternation, int pos, int ncap) {
-    if (pos >= text.length()) {
-      return applyFailedMatchResult();
-    }
-    if (WorkCounterConfig.ENABLED) {
-      WorkCounter.record();
-    }
-    char ch = text.charAt(pos);
-    if (ch < 128
-        && keywordAlternation.firstAsciiTable[Ascii.toLowerCase(ch)]
-        && isWordBoundaryAt(pos, keywordAlternation.unicodeWordBoundary)) {
-      for (String keyword : keywordAlternation.keywords) {
-        int end = pos + keyword.length();
-        if (end <= text.length()
-            && Ascii.regionMatchesIgnoreCase(text, pos, keyword, keyword.length())
-            && isWordBoundaryAt(end, keywordAlternation.unicodeWordBoundary)) {
-          int[] keywordGroups = new int[2 * ncap];
-          Arrays.fill(keywordGroups, -1);
-          keywordGroups[0] = pos;
-          keywordGroups[1] = keywordAlternation.greedyWholeInput ? text.length() : end;
-          if (keywordAlternation.captureGroup > 0) {
-            int group = keywordAlternation.captureGroup;
-            keywordGroups[2 * group] = pos;
-            keywordGroups[2 * group + 1] = end;
-          }
-          return applyFullMatchResult(keywordGroups);
-        }
-      }
-    }
-    return applyFailedMatchResult();
-  }
-
-  private boolean findUtf8KeywordAlternation(
-      Pattern.KeywordAlternation keywordAlternation, int startPos, int ncap) {
-    InputScanner scanner = activeScanner();
-    int matchStart = Math.max(0, startPos);
-    long match = keywordAlternation.find(scanner, matchStart);
-    if (match < 0) {
-      return applyFailedMatchResult();
-    }
-    int keywordStart = Pattern.KeywordAlternation.matchStart(match);
-    int keywordEnd = Pattern.KeywordAlternation.matchEnd(match);
-    int[] keywordGroups = new int[2 * ncap];
-    Arrays.fill(keywordGroups, -1);
-    keywordGroups[0] = keywordAlternation.greedyWholeInput ? matchStart : keywordStart;
-    keywordGroups[1] = keywordAlternation.greedyWholeInput ? scanner.length() : keywordEnd;
-    if (keywordAlternation.captureGroup > 0) {
-      int group = keywordAlternation.captureGroup;
-      keywordGroups[2 * group] = keywordStart;
-      keywordGroups[2 * group + 1] = keywordEnd;
-    }
-    return applyFullMatchResult(keywordGroups);
-  }
-
-  private boolean findKeywordAlternation(
-      Pattern.KeywordAlternation keywordAlternation, int startPos, int ncap) {
-    if (keywordAlternation.greedyWholeInput) {
-      return findGreedyWholeInputKeywordAlternation(keywordAlternation, startPos, ncap);
-    }
-    long packed = findKeywordAlternationPacked(keywordAlternation, startPos);
-    if (packed == -1L) {
-      return applyFailedMatchResult();
-    }
-    int start = unpackStart(packed);
-    int end = unpackEnd(packed);
-    int[] keywordGroups = new int[2 * ncap];
-    Arrays.fill(keywordGroups, -1);
-    keywordGroups[0] = start;
-    keywordGroups[1] = end;
-    if (keywordAlternation.captureGroup > 0) {
-      int group = keywordAlternation.captureGroup;
-      keywordGroups[2 * group] = start;
-      keywordGroups[2 * group + 1] = end;
-    }
-    return applyFullMatchResult(keywordGroups);
-  }
-
-  /** Returns the first keyword match at or after {@code startPos} as packed positions, or -1. */
-  private long findKeywordAlternationPacked(
-      Pattern.KeywordAlternation keywordAlternation, int startPos) {
-    for (int i = Math.max(0, startPos); i < text.length(); i++) {
-      if (WorkCounterConfig.ENABLED) {
-        WorkCounter.record();
-      }
-      char ch = text.charAt(i);
-      if (ch < 128
-          && keywordAlternation.firstAsciiTable[Ascii.toLowerCase(ch)]
-          && isWordBoundaryAt(i, keywordAlternation.unicodeWordBoundary)) {
-        for (String keyword : keywordAlternation.keywords) {
-          int end = i + keyword.length();
-          if (end <= text.length()
-              && Ascii.regionMatchesIgnoreCase(text, i, keyword, keyword.length())
-              && isWordBoundaryAt(end, keywordAlternation.unicodeWordBoundary)) {
-            return packPositions(i, end);
-          }
-        }
-      }
-      int cp = text.codePointAt(i);
-      i += Character.charCount(cp) - 1;
-    }
-    return -1L;
-  }
-
-  private boolean findGreedyWholeInputKeywordAlternation(
-      Pattern.KeywordAlternation keywordAlternation, int startPos, int ncap) {
-    int matchStart = Math.max(0, startPos);
-    for (int i = text.length() - 1; i >= matchStart; i--) {
-      if (WorkCounterConfig.ENABLED) {
-        WorkCounter.record();
-      }
-      char ch = text.charAt(i);
-      if (ch < 128
-          && keywordAlternation.firstAsciiTable[Ascii.toLowerCase(ch)]
-          && isWordBoundaryAt(i, keywordAlternation.unicodeWordBoundary)) {
-        for (String keyword : keywordAlternation.keywords) {
-          int end = i + keyword.length();
-          if (end <= text.length()
-              && Ascii.regionMatchesIgnoreCase(text, i, keyword, keyword.length())
-              && isWordBoundaryAt(end, keywordAlternation.unicodeWordBoundary)) {
-            int[] keywordGroups = new int[2 * ncap];
-            Arrays.fill(keywordGroups, -1);
-            keywordGroups[0] = matchStart;
-            keywordGroups[1] = text.length();
-            if (keywordAlternation.captureGroup > 0) {
-              int group = keywordAlternation.captureGroup;
-              keywordGroups[2 * group] = i;
-              keywordGroups[2 * group + 1] = end;
-            }
-            return applyFullMatchResult(keywordGroups);
-          }
-        }
-      }
-    }
-    return applyFailedMatchResult();
-  }
-
-  private boolean isWordBoundaryAt(int pos, boolean unicodeWordBoundary) {
-    boolean prevWord =
-        pos > 0 && isBoundaryWordChar(text.codePointBefore(pos), unicodeWordBoundary);
-    boolean nextWord =
-        pos < text.length() && isBoundaryWordChar(text.codePointAt(pos), unicodeWordBoundary);
-    return prevWord != nextWord;
-  }
-
-  private static boolean isBoundaryWordChar(int cp, boolean unicodeWordBoundary) {
-    return unicodeWordBoundary ? Nfa.isUnicodeWordChar(cp) : Nfa.isWordChar(cp);
-  }
-
   /** Searches for a Unicode simple-folded literal using ClassHashChain with linear KMP fallback. */
   static int indexOfUnicodeIgnoreCase(
       CharSequence text, String literal, ClassHashChain classHashChain, int fromIndex) {
@@ -6142,17 +5969,6 @@ public final class Matcher implements MatchResult {
       return packPositions(idx, idx + Character.charCount(cp));
     }
 
-    // As in the prepared find() runner, a keyword alternation scans for its keywords directly.
-    Pattern.KeywordAlternation keywordAlternation =
-        parentPattern.matchDescriptor().keywordAlternation();
-    if (options.keywordAlternationFastPath()
-        && keywordAlternation != null
-        && !keywordAlternation.greedyWholeInput
-        && !prog.anchorStart()
-        && text != null) {
-      return findKeywordAlternationPacked(keywordAlternation, fromIndex);
-    }
-
     // Direct delimiter scans consume their scanned prefix. Only engine searches can rescan a tail.
     startFindWork(fromIndex);
     long packed = searchSplitDelimiter(scanner, prog, options, fromIndex, endAnchoredStart);
@@ -6336,7 +6152,6 @@ public final class Matcher implements MatchResult {
       permits LiteralPreparedRunner,
           LiteralAlternationPreparedRunner,
           SingleCharClassPreparedRunner,
-          KeywordAlternationPreparedRunner,
           LazyShiftDfaPreparedRunner,
           ShiftDfaPreparedRunner,
           OnePassAnchoredPreparedRunner,
@@ -6782,57 +6597,6 @@ public final class Matcher implements MatchResult {
         }
       }
       return fullMatch ? matcher.matchesCore() : matcher.lookingAtCore();
-    }
-  }
-
-  static final class KeywordAlternationPreparedRunner implements PreparedMatchRunner {
-    private final Pattern.KeywordAlternation keywordAlternation;
-    private final int numCaptures;
-    private final boolean isStartAnchored;
-
-    KeywordAlternationPreparedRunner(
-        Pattern.KeywordAlternation keywordAlternation, int numCaptures, boolean isStartAnchored) {
-      this.keywordAlternation = keywordAlternation;
-      this.numCaptures = numCaptures;
-      this.isStartAnchored = isStartAnchored;
-    }
-
-    @Override
-    public boolean find(Matcher matcher, boolean regionActive) {
-      if (isStartAnchored && matcher.searchFrom > 0) {
-        return matcher.applyFailedMatchResult();
-      }
-      if (isStartAnchored) {
-        matcher.diagnosticBoundary(MatchStrategy.KEYWORD);
-        boolean matched =
-            matcher.text != null
-                ? matcher.matchKeywordAlternationAt(keywordAlternation, 0, numCaptures)
-                : matcher.matchUtf8KeywordAlternationAt(keywordAlternation, 0, numCaptures);
-        if (matched && keywordAlternation.captureGroup > 0) {
-          matcher.diagnosticCapture(MatchStrategy.KEYWORD);
-        }
-        return matched;
-      }
-      matcher.diagnosticBoundary(MatchStrategy.KEYWORD);
-      boolean matched =
-          matcher.text != null
-              ? matcher.findKeywordAlternation(keywordAlternation, matcher.searchFrom, numCaptures)
-              : matcher.findUtf8KeywordAlternation(
-                  keywordAlternation, matcher.searchFrom, numCaptures);
-      if (matched && keywordAlternation.captureGroup > 0) {
-        matcher.diagnosticCapture(MatchStrategy.KEYWORD);
-      }
-      return matched;
-    }
-
-    @Override
-    public boolean matches(Matcher matcher) {
-      return matcher.matchesCore();
-    }
-
-    @Override
-    public boolean lookingAt(Matcher matcher) {
-      return matcher.lookingAtCore();
     }
   }
 

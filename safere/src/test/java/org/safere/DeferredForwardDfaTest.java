@@ -34,7 +34,10 @@ class DeferredForwardDfaTest {
   private static final List<String> ONE_PASS_PATTERNS =
       List.of("^(\\d{4})-(\\d{2})-(\\d{2})", "^([a-z]+)=([0-9]+)$", "\\A(\\w+)@(\\w+)\\.com");
 
-  private static final List<String> PATTERNS = concat();
+  private static final List<String> PATTERNS = concat(SINGLE_CLASS_PATTERNS, ONE_PASS_PATTERNS);
+
+  private static final List<String> PARITY_PATTERNS =
+      concat(SINGLE_CLASS_PATTERNS, ONE_PASS_PATTERNS, KEYWORD_PATTERNS);
 
   private static final List<String> TEXTS =
       List.of(
@@ -57,11 +60,12 @@ class DeferredForwardDfaTest {
           "2026-12-03" + "x".repeat(70_000),
           "abc=" + "1".repeat(70_000));
 
-  private static List<String> concat() {
+  @SafeVarargs
+  private static List<String> concat(List<String>... groups) {
     List<String> all = new ArrayList<>();
-    all.addAll(KEYWORD_PATTERNS);
-    all.addAll(SINGLE_CLASS_PATTERNS);
-    all.addAll(ONE_PASS_PATTERNS);
+    for (List<String> group : groups) {
+      all.addAll(group);
+    }
     return all;
   }
 
@@ -82,11 +86,6 @@ class DeferredForwardDfaTest {
 
   @Test
   void runnersDeferTheForwardDfa() throws ReflectiveOperationException {
-    for (String regex : KEYWORD_PATTERNS) {
-      assertThat(Pattern.compile(regex).preparedMatchRunner(false))
-          .as(regex)
-          .isInstanceOf(Matcher.KeywordAlternationPreparedRunner.class);
-    }
     for (String regex : SINGLE_CLASS_PATTERNS) {
       assertThat(Pattern.compile(regex).preparedMatchRunner(false))
           .as(regex)
@@ -116,7 +115,10 @@ class DeferredForwardDfaTest {
         "\\p{IsGreek}+",
         "[a-z]+",
         // OnePass cannot answer find() for a nullable pattern.
-        "^(a*)"
+        "^(a*)",
+        // Keyword alternations search with the forward DFA like other alternations.
+        "(?i)\\b(error|warning|timeout)\\b",
+        "(?i)\\b(?:red|green|blue)\\b"
       })
   void runnersWhoseFindUsesTheForwardDfaPrepareItEagerly(String regex)
       throws ReflectiveOperationException {
@@ -125,7 +127,7 @@ class DeferredForwardDfaTest {
 
   @Test
   void firstOperationFind() {
-    for (String regex : PATTERNS) {
+    for (String regex : PARITY_PATTERNS) {
       for (String text : texts(regex)) {
         assertFindAll(regex, Pattern.compile(regex).matcher(text), text);
       }
@@ -134,7 +136,7 @@ class DeferredForwardDfaTest {
 
   @Test
   void firstOperationMatches() {
-    for (String regex : PATTERNS) {
+    for (String regex : PARITY_PATTERNS) {
       for (String text : texts(regex)) {
         Matcher actual = Pattern.compile(regex).matcher(text);
         java.util.regex.Matcher expected = java.util.regex.Pattern.compile(regex).matcher(text);
@@ -151,7 +153,7 @@ class DeferredForwardDfaTest {
 
   @Test
   void firstOperationLookingAt() {
-    for (String regex : PATTERNS) {
+    for (String regex : PARITY_PATTERNS) {
       for (String text : texts(regex)) {
         Matcher actual = Pattern.compile(regex).matcher(text);
         java.util.regex.Matcher expected = java.util.regex.Pattern.compile(regex).matcher(text);
@@ -168,7 +170,7 @@ class DeferredForwardDfaTest {
 
   @Test
   void firstOperationRegionFind() {
-    for (String regex : PATTERNS) {
+    for (String regex : PARITY_PATTERNS) {
       for (String text : texts(regex)) {
         if (text.length() < 2) {
           continue;
@@ -189,7 +191,7 @@ class DeferredForwardDfaTest {
 
   @Test
   void firstOperationUtf8() {
-    for (String regex : PATTERNS) {
+    for (String regex : PARITY_PATTERNS) {
       for (String text : texts(regex)) {
         if (!text.chars().allMatch(c -> c < 0x80)) {
           continue; // Byte offsets equal char offsets only for ASCII text.
@@ -214,7 +216,7 @@ class DeferredForwardDfaTest {
 
   @Test
   void firstOperationReplaceAndSplit() {
-    for (String regex : PATTERNS) {
+    for (String regex : PARITY_PATTERNS) {
       for (String text : texts(regex)) {
         java.util.regex.Pattern jdk = java.util.regex.Pattern.compile(regex);
         assertThat(Pattern.compile(regex).matcher(text).replaceAll("<$0>"))
@@ -232,7 +234,7 @@ class DeferredForwardDfaTest {
 
   @Test
   void firstOperationPredicates() {
-    for (String regex : PATTERNS) {
+    for (String regex : PARITY_PATTERNS) {
       for (String text : texts(regex)) {
         boolean expected = java.util.regex.Pattern.compile(regex).matcher(text).find();
         assertThat(Pattern.compile(regex).asPredicate().test(text))
