@@ -10,10 +10,10 @@
   within that guarantee. Extensive [validation](docs/TESTING.md) includes JDK
   differential testing, exhaustive sweeps, continuous fuzzing through OSS-Fuzz,
   and regression coverage.
-- **Fast:** Substantially faster than the JDK regex engine and competitive with
-  leading native engines in both our own benchmarks and [Rebar](https://github.com/BurntSushi/rebar)'s independently
-  developed benchmark suite. See the
-  [performance results](#performance) for workload comparisons and tradeoffs.
+- **Fast:** On [Rebar](https://github.com/BurntSushi/rebar)'s curated searches,
+  the String API in SafeRE 1.2.0 was 6.34× faster than the JDK regex engine
+  across 34 shared workloads. See the [performance results](#performance) for
+  comparisons and tradeoffs.
 
 Features include:
 
@@ -101,32 +101,33 @@ in your application's tests.
 
 ## Performance
 
-SafeRE's linear-time guarantee avoids the exponential matching behavior that
-backtracking engines can exhibit on some patterns, while delivering competitive
-matching performance. In the [archived Rebar curated benchmark run](benchmark-results/rebar-2026-09-19/README.md),
-SafeRE's **String API** achieved these results:
+We compared the **String API** in SafeRE 1.2.0 with six other engines on
+[Rebar's curated searches](BENCHMARKS.md#search). Each ratio is the geometric
+mean of SafeRE's median search time divided by the other engine's median,
+with equal weight for each shared workload. Search times exclude input
+preparation and pattern compilation.
 
-| Compared with | Shared workloads | SafeRE / competitor time | Aggregate comparison |
+| Compared with | Shared searches | SafeRE / competitor time | SafeRE search performance |
 |---|---:|---:|---|
-| JDK `java.util.regex` | 34 | 0.162 | **6.2× faster** |
-| JavaScript / V8 | 32 | 0.699 | **1.43× faster** |
-| C++ RE2 | 31 | 0.872 | **1.15× faster** |
-| Rust `regex` | 34 | 3.205 | Takes **3.21× as long** |
+| JDK `java.util.regex` | 34 | 0.158 | 6.34× faster |
+| RE2/J | 31 | 0.0625 | 16.0× faster |
+| C++ RE2 | 31 | 0.734 | 1.36× faster |
+| Rust `regex` | 34 | 2.529 | Takes 2.53× as long |
+| .NET non-backtracking | 33 | 1.106 | Takes 11% longer |
+| Hyperscan | 24 | 4.114 | Takes 4.11× as long |
 
-Ratios are geometric means of median matching times, weighting each workload
-shared with the competitor equally. Input preparation and pattern compilation
-are excluded. Results vary by workload: RE2 is faster on 20 of the 31 shared
-workloads; excluding one large dictionary-search win, SafeRE is about 3% slower
-than RE2.
+SafeRE had the lower median on **17 of 31** searches shared with C++ RE2.
+Without the dictionary search, SafeRE was still 1.17× faster across the
+other 30 searches. SafeRE took 11% longer than RE2 to
+[compile](BENCHMARKS.md#compilation) the 10 shared patterns.
 
-These exploratory results used SafeRE `0.12.0-SNAPSHOT` on OpenJDK 26.0.2 with
-the Vector provider enabled, on an Intel Core i7-11700K under WSL2. Each engine
-used its own Rebar runner, and the exact SafeRE snapshot commit was not recorded.
-The linked archive includes raw results, versions, and methodology.
+The Java engines used the same JVM build and JMH settings. Comparisons across
+runtimes provide context. Engines can report different matches, particularly
+Hyperscan, which can report overlapping match ends. These results come from
+one run. The [benchmark report](BENCHMARKS.md) covers workload differences,
+timing methods and raw measurements.
 
-The [benchmark report](BENCHMARKS.md) compares SafeRE with the JDK, RE2/J,
-and other engines, with methodology and links to recorded evidence. See
-[running benchmarks](safere-benchmarks/README.md) to measure your workloads.
+See [running benchmarks](safere-benchmarks/README.md) to measure your workloads.
 For guidance on compiling, caching, and using patterns efficiently, see
 [Using SafeRE efficiently](docs/EFFICIENT_USE.md).
 
