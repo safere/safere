@@ -251,7 +251,7 @@ jobs:
           mvn test -pl safere,safere-crosscheck
           -Pcrosscheck-public-api-tests
           -Dorg.safere.crosscheck.oracle=safere-nfa
-          -Dtest='org/safere/crosscheck/generated/**/*'
+          -Dtest='org/safere/crosscheck/generated/**/*,NfaOracleTest'
           -Dsurefire.failIfNoSpecifiedTests=false
           -Dtest.parallelism=4
           --batch-mode --no-transfer-progress

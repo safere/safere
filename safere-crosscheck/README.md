@@ -198,16 +198,16 @@ optimized plans and its Pike NFA, without JDK compatibility noise:
 ```bash
 mvn test -pl safere,safere-crosscheck -Pcrosscheck-public-api-tests \
     -Dorg.safere.crosscheck.oracle=safere-nfa \
-    -Dtest='org/safere/crosscheck/generated/**/*' \
+    -Dtest='org/safere/crosscheck/generated/**/*,NfaOracleTest' \
     -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
-The default is `jdk`. In this mode, the facade (including the UTF-8 shadow and
-`Utf8Matcher`) only compares inner capture groups when the test reads them
-itself. Comparing every group after each match would mark the pattern under
-test as having observed captures, and SafeRE would then skip the deferred
-capture paths that unobserved patterns use. Divergence reports label the
-oracle's result `SafeRE NFA`.
+The default is `jdk`. In `safere-nfa` mode, the facade (including the UTF-8
+shadow and `Utf8Matcher`) compares inner capture groups when the test reads
+them or takes a match snapshot. Comparing every group after each match would
+mark the pattern under test as having observed captures, and SafeRE would
+then skip the deferred capture paths that unobserved patterns use. Divergence
+reports label the oracle's result `SafeRE NFA`.
 
 The engine path controls are package-private, so the facade reaches them
 reflectively; this mode requires `org.safere` on the class path, as in the
@@ -221,7 +221,8 @@ Maven test run.
   is not thread-safe.
 - **Unsupported features:** Patterns using backreferences, lookahead,
   lookbehind, or possessive quantifiers over consuming operands will throw
-  `UnsupportedPatternException` at compile time.
+  `UnsupportedPatternException` at compile time with the JDK oracle and
+  `PatternSyntaxException` with the NFA oracle.
 
 ## Benchmarking
 

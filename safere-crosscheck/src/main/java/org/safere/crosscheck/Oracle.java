@@ -48,12 +48,9 @@ enum Oracle {
     return label;
   }
 
-  /** Compiles the oracle side of a pattern that both SafeRE and the JDK accepted. */
-  OraclePattern compile(String regex, int flags, java.util.regex.Pattern jdkPattern) {
-    return switch (this) {
-      case JDK -> new OraclePattern.Jdk(jdkPattern);
-      case SAFERE_NFA -> new OraclePattern.SafeReNfa(NfaOnlyCompiler.compile(regex, flags));
-    };
+  /** Compiles the NFA oracle side of a SafeRE pattern. */
+  static OraclePattern compileNfa(String regex, int flags) {
+    return new OraclePattern.SafeReNfa(NfaOnlyCompiler.compile(regex, flags));
   }
 
   /** Runs {@code Pattern.matches(regex, input)} on this oracle. */

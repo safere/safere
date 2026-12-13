@@ -3,12 +3,15 @@
 
 package org.safere.crosscheck;
 
+import java.util.Map;
 import java.util.stream.Stream;
 
 /** The oracle side of a crosscheck {@link Pattern}; see {@link Oracle}. */
 sealed interface OraclePattern {
 
   OracleMatcher matcher(CharSequence input);
+
+  Map<String, Integer> namedGroups();
 
   String[] split(CharSequence input, int limit);
 
@@ -21,6 +24,11 @@ sealed interface OraclePattern {
     @Override
     public OracleMatcher matcher(CharSequence input) {
       return new OracleMatcher.Jdk(pattern.matcher(input));
+    }
+
+    @Override
+    public Map<String, Integer> namedGroups() {
+      return pattern.namedGroups();
     }
 
     @Override
@@ -44,6 +52,11 @@ sealed interface OraclePattern {
     @Override
     public OracleMatcher matcher(CharSequence input) {
       return new OracleMatcher.SafeRe(pattern.matcher(input));
+    }
+
+    @Override
+    public Map<String, Integer> namedGroups() {
+      return pattern.namedGroups();
     }
 
     @Override

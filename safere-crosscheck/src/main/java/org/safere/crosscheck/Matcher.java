@@ -462,7 +462,7 @@ public final class Matcher implements MatchResult {
       throw new IllegalArgumentException("Pattern must not be null");
     }
     safereMatcher.usePattern(newPattern.saferePattern());
-    oracleMatcher.usePattern(newPattern);
+    oracleMatcher.usePattern(newPattern.oraclePattern());
     disableUtf8Shadow();
     crosscheckPattern = newPattern;
     trace.recordMatch("usePattern", newPattern.pattern(), "void");
@@ -477,8 +477,15 @@ public final class Matcher implements MatchResult {
 
   /** Returns a snapshot of the current match result. */
   public MatchResult toMatchResult() {
-    // Return SafeRE's result — the match state has already been crosschecked.
-    return safereMatcher.toMatchResult();
+    MatchResult snapshot = safereMatcher.toMatchResult();
+    if (Oracle.selected() == Oracle.SAFERE_NFA) {
+      MatchResult expected = oracleMatcher.toMatchResult();
+      checkEqual("toMatchResult.hasMatch", "", snapshot.hasMatch(), expected.hasMatch());
+      if (snapshot.hasMatch()) {
+        checkMatchResult("toMatchResult", snapshot, expected);
+      }
+    }
+    return snapshot;
   }
 
   /** Returns a stream of match-result snapshots. */

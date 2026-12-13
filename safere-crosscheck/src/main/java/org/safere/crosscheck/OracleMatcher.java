@@ -59,8 +59,9 @@ sealed interface OracleMatcher extends MatchResult {
 
   void useAnchoringBounds(boolean b);
 
-  /** Switches to the oracle side of {@code pattern}. */
-  void usePattern(Pattern pattern);
+  void usePattern(OraclePattern pattern);
+
+  MatchResult toMatchResult();
 
   Stream<MatchResult> results();
 
@@ -232,8 +233,13 @@ sealed interface OracleMatcher extends MatchResult {
     }
 
     @Override
-    public void usePattern(Pattern pattern) {
-      m.usePattern(pattern.jdkPattern());
+    public void usePattern(OraclePattern pattern) {
+      m.usePattern(((OraclePattern.Jdk) pattern).pattern());
+    }
+
+    @Override
+    public MatchResult toMatchResult() {
+      return m.toMatchResult();
     }
 
     @Override
@@ -410,11 +416,13 @@ sealed interface OracleMatcher extends MatchResult {
     }
 
     @Override
-    public void usePattern(Pattern pattern) {
-      if (!(pattern.oraclePattern() instanceof OraclePattern.SafeReNfa(var nfa))) {
-        throw new IllegalStateException("mixed crosscheck oracles");
-      }
-      m.usePattern(nfa);
+    public void usePattern(OraclePattern pattern) {
+      m.usePattern(((OraclePattern.SafeReNfa) pattern).pattern());
+    }
+
+    @Override
+    public MatchResult toMatchResult() {
+      return m.toMatchResult();
     }
 
     @Override

@@ -17,8 +17,9 @@ import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
 /**
- * A crosscheck wrapper that compiles and executes regular expressions on both SafeRE and {@code
- * java.util.regex}, comparing results and throwing {@link CrosscheckException} on divergence.
+ * A crosscheck wrapper that compiles and executes regular expressions on SafeRE and the selected
+ * oracle (by default, {@code java.util.regex}), comparing results and throwing {@link
+ * CrosscheckException} on divergence.
  *
  * <p>This class has the same API as {@link org.safere.Pattern} and {@link java.util.regex.Pattern},
  * so switching to crosscheck mode requires only changing the import:
@@ -32,8 +33,8 @@ import java.util.stream.StreamSupport;
  *
  * <p>When both engines agree, SafeRE's result is returned. When they disagree, a {@link
  * CrosscheckException} is thrown with full details and an API call trace. When SafeRE rejects a
- * pattern that the JDK accepts (e.g., backreferences), an {@link UnsupportedPatternException} is
- * thrown.
+ * pattern that the JDK oracle accepts (e.g., backreferences), an {@link
+ * UnsupportedPatternException} is thrown.
  */
 public final class Pattern implements Serializable {
 
@@ -51,25 +52,21 @@ public final class Pattern implements Serializable {
   public static final int UNICODE_CHARACTER_CLASS = java.util.regex.Pattern.UNICODE_CHARACTER_CLASS;
 
   private final org.safere.Pattern saferePattern;
-  private final java.util.regex.Pattern jdkPattern;
   // Serialized through writeReplace, which recompiles every side.
   private final transient OraclePattern oraclePattern;
 
-  private Pattern(
-      org.safere.Pattern saferePattern,
-      java.util.regex.Pattern jdkPattern,
-      OraclePattern oraclePattern) {
+  private Pattern(org.safere.Pattern saferePattern, OraclePattern oraclePattern) {
     this.saferePattern = saferePattern;
-    this.jdkPattern = jdkPattern;
     this.oraclePattern = oraclePattern;
   }
 
   /**
    * Compiles the given regular expression on both engines.
    *
-   * @throws UnsupportedPatternException if SafeRE rejects the pattern but the JDK accepts it
-   * @throws CrosscheckException if the JDK rejects the pattern but SafeRE accepts it
-   * @throws PatternSyntaxException if both engines reject the pattern
+   * @throws UnsupportedPatternException if SafeRE rejects the pattern but the JDK oracle accepts it
+   * @throws CrosscheckException if the JDK oracle rejects the pattern but SafeRE accepts it
+   * @throws PatternSyntaxException if SafeRE rejects the pattern in NFA mode or both engines reject
+   *     it in JDK mode
    */
   public static Pattern compile(String regex) {
     return compile(regex, 0);
@@ -78,11 +75,15 @@ public final class Pattern implements Serializable {
   /**
    * Compiles the given regular expression with the given flags on both engines.
    *
-   * @throws UnsupportedPatternException if SafeRE rejects the pattern but the JDK accepts it
-   * @throws CrosscheckException if the JDK rejects the pattern but SafeRE accepts it
-   * @throws PatternSyntaxException if both engines reject the pattern
+   * @throws UnsupportedPatternException if SafeRE rejects the pattern but the JDK oracle accepts it
+   * @throws CrosscheckException if the JDK oracle rejects the pattern but SafeRE accepts it
+   * @throws PatternSyntaxException if SafeRE rejects the pattern in NFA mode or both engines reject
+   *     it in JDK mode
    */
   public static Pattern compile(String regex, int flags) {
+    if (Oracle.selected() == Oracle.SAFERE_NFA) {
+      return new Pattern(org.safere.Pattern.compile(regex, flags), Oracle.compileNfa(regex, flags));
+    }
     org.safere.Pattern sp = null;
     java.util.regex.Pattern jp = null;
     PatternSyntaxException safereEx = null;
@@ -101,7 +102,7 @@ public final class Pattern implements Serializable {
 
     if (sp != null && jp != null) {
       // Both compiled successfully.
-      return new Pattern(sp, jp, Oracle.selected().compile(regex, flags, jp));
+      return new Pattern(sp, new OraclePattern.Jdk(jp));
     } else if (safereEx != null && jdkEx != null) {
       // Both rejected — rethrow SafeRE's exception.
       throw safereEx;
@@ -147,12 +148,12 @@ public final class Pattern implements Serializable {
     return new Matcher(this, input);
   }
 
-  /** Creates a UTF-8 matcher crosschecked against decoded SafeRE String and JDK matchers. */
+  /** Creates a UTF-8 matcher crosschecked against decoded SafeRE String and the selected oracle. */
   public Utf8Matcher matcher(Utf8Input input) {
     return new Utf8Matcher(this, input);
   }
 
-  /** Runs capture-free UTF-8 search and compares it with decoded String and JDK oracles. */
+  /** Runs capture-free UTF-8 search, comparing it with decoded String and the selected oracle. */
   public boolean find(Utf8Input input) {
     Objects.requireNonNull(input, "input");
     boolean result = saferePattern.find(input.delegate());
@@ -254,9 +255,9 @@ public final class Pattern implements Serializable {
   /** Returns the named capturing groups in this pattern. */
   public Map<String, Integer> namedGroups() {
     Map<String, Integer> sr = saferePattern.namedGroups();
-    Map<String, Integer> jr = jdkPattern.namedGroups();
+    Map<String, Integer> jr = oraclePattern.namedGroups();
     if (!Objects.equals(sr, jr)) {
-      throw new CrosscheckException(
+      throw CrosscheckException.oracleDivergence(
           "Pattern.namedGroups",
           "",
           String.valueOf(sr),
@@ -284,11 +285,6 @@ public final class Pattern implements Serializable {
   /** Returns the underlying SafeRE pattern (package-private, used by Matcher). */
   org.safere.Pattern saferePattern() {
     return saferePattern;
-  }
-
-  /** Returns the underlying JDK pattern (package-private, used by Matcher). */
-  java.util.regex.Pattern jdkPattern() {
-    return jdkPattern;
   }
 
   /** Returns the pattern for the selected {@link Oracle} (package-private, used by Matcher). */
