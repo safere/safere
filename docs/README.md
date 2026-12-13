@@ -15,7 +15,7 @@ Commands in these guides run from the repository root unless stated otherwise.
 | [Multi-pattern matching](PATTERN_SET.md) | Compiling and querying a set of patterns |
 | [Diagnostics](DIAGNOSTICS.md) | Static analysis, runtime events, and aggregation |
 | [Using SafeRE efficiently](EFFICIENT_USE.md) | Compiling and caching patterns, writing efficient patterns, and measuring |
-| [Benchmark report](../BENCHMARKS.md) | Measurements, methodology, and published artifacts |
+| [Benchmark report](../BENCHMARKS.md) | Curated Rebar results, methodology, and published artifacts |
 
 ## Contributing and maintaining
 
@@ -44,7 +44,8 @@ Module-specific workflows live with their code:
 Historical measurements describe the revisions and environments they record:
 
 - [Published benchmark artifacts](../benchmark-results/published/)
-- [Rebar comparison](../benchmark-results/rebar-2026-09-19/README.md)
+- [SafeRE 1.2.0 curated Rebar measurements](../benchmark-results/published/c3b11888b19900ac36cb75d3c282316d1a03fa8a/README.md)
+- [Exploratory Rebar run from September 2026](../benchmark-results/rebar-2026-09-19/README.md)
 - [Benchmark configuration evaluation](../safere-benchmarks/CONFIGURATION_EVALUATION.md)
 - [Diagnostics overhead](benchmarks/DIAGNOSTICS.md)
 - [Trino UTF-8 integration measurements](benchmarks/TRINO_UTF8.md)
