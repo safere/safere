@@ -1,267 +1,343 @@
-# SafeRE 1.0 benchmark report
+# SafeRE 1.2.0 on curated Rebar workloads
 
-This report presents the performance measurements for SafeRE 1.0.0. It compares SafeRE with the JDK, RE2/J,
-RE2-FFM, native RE2, PCRE2 JIT, and Rust regex using two benchmark suites.
+**SafeRE String searched 1.36× faster than native C++ RE2 across 31 shared
+workloads.** SafeRE began as a Java port of [RE2](https://github.com/google/re2)
+and incorporates code from [RE2/J](https://github.com/google/re2j).
 
-We have used **SafeRE's own suite to guide optimization**. Going forward,
-we will use **Rebar as a holdout set**: we will run it for reporting, rather
-than tune SafeRE against its workloads. This gives us an independent check
-on whether improvements generalize beyond the benchmarks we develop against.
-Rebar is not a pristine holdout for this release: a few earlier optimization
-PRs used Rebar workloads. The policy applies going forward.
+String had the lower median on 17 of those 31 searches. A large advantage
+on the dictionary search lifted the aggregate. Without it, String was still
+**1.17× faster than RE2** across the remaining 30 searches. RE2 had the edge
+on compilation. String took 11% longer across 10 shared patterns.
 
-## Results at a glance
+On their respective shared searches, SafeRE String took 11% longer than
+.NET's non-backtracking engine, 2.53× as long as Rust regex and 4.11× as
+long as Hyperscan. String and UTF-8 Vector were close overall, but each
+had large advantages on specific inputs.
 
-Across the full SafeRE suite and the curated Rebar subset, SafeRE String is
-**1.54× faster than the JDK in the SafeRE suite and 6.37× faster in Rebar**.
-It also leads RE2/J in both suites.
-**SafeRE is modestly faster than native C++ RE2 on these measured workloads**:
-it is 1.66× faster overall in its own suite and 1.22× faster on curated Rebar
-workloads.
-PCRE2 JIT and Rust are faster than SafeRE String on their overall comparisons.
+Compared with a controlled rerun of 1.0.0, **1.2.0 took 11% to 15% less
+time to search and about 66% less time to compile** across the three modes.
+The [release comparison](#safere-120-compared-with-100) also shows where
+searches slowed down.
 
-Each value below is the geometric mean of **SafeRE String time / engine
-time**. Below 1 means SafeRE String is faster; above 1 means it takes longer.
-The number in parentheses is the number of measurements shared by both engines.
+## All 52 curated workloads at a glance
 
-| Engine compared with SafeRE String | SafeRE suite: overall ratio (paired rows) | Rebar curated: overall ratio (paired rows) |
-|---|---:|---:|
-| JDK | **0.647 (695)** | **0.157 (34)** |
-| RE2/J | **0.043 (589)** | **0.072 (31)** |
-| RE2-FFM | **0.184 (539)** | — |
-| Native C++ RE2 | 0.603 (580) | 0.822 (31) |
-| PCRE2 JIT | 1.216 (403) | 1.426 (33) |
-| Rust regex | 1.355 (589) | 3.027 (34) |
-| SafeRE UTF-8 | 0.799 (530) | 0.864 (34) |
-| SafeRE UTF-8 Vector | — | 0.985 (34) |
+**Lower scores are better.** For each workload, Rebar divides each engine's
+median time by the fastest median recorded for that workload. Each score is
+the geometric mean of those ratios over the workloads the engine ran.
+A score of 1.00 means the engine matched the fastest time throughout its set.
 
-Every shared measurement has equal weight. The SafeRE-suite total includes
-compilation; the Rebar total excludes it. The breakdowns below explain what
-each suite measures. Engines support different subsets: the SafeRE suite has
-759 String measurements and curated Rebar has 34, but each comparison uses
-only those both engines completed. These are separate suite results;
-we do not combine them into one score.
-
-Compilation has a large effect on the SafeRE-suite JDK average. Excluding
-116 compilation measurements and one compile-and-find measurement, SafeRE
-is **5.62× faster across the remaining 578 shared workloads**. The full
-overview retains these costs; it measures more than matching throughput.
-
-Coverage can affect the result. For example, SafeRE/PCRE2 JIT is 0.820 on
-SafeRE's 319 measurements supported by every tested engine, compared with
-1.216 on their broader shared subset. On curated Rebar's 30 measurements
-supported by every engine, SafeRE/native RE2 is 0.966 instead of 0.822.
-Overall results should therefore be read alongside the workload breakdown.
-
-SafeRE deliberately trades more compilation work for better matching
-throughput. It analyzes patterns and prepares matching shortcuts that can
-pay off when a compiled pattern is reused. Compilation time and compiled
-pattern memory are meaningful costs of that design.
-
-[Raw results, source definitions, and calculation script](benchmark-results/published/5bfcec92acda26fcde50fc8bc510f3a4afe855ea/)
-are included with this report.
-
-## SafeRE suite: deep dive
-
-The suite covers searches, replacements, captures, compilation, and focused
-scaling tests. Its 759 String measurements include 307 real-world cases,
-98 search-scaling cases, 76 Unicode-compilation cases, 36 first-use Unicode
-compilation cases, and 242 other focused cases.
-
-### Matching and replacement
-
-SafeRE's largest advantage over the JDK is in real-world searches, especially
-when there is no match. Across 142 search measurements, SafeRE is **12.7×
-faster than the JDK**, **22.9× faster than RE2/J**, and **8.96× faster than
-RE2-FFM**.
-
-Two patterns have unusually expensive JDK failed searches. At 100K input
-size, `structuredJsonPath` and `wildcardSearch` take 17.9 and 40.1 seconds
-per operation with the JDK, versus 12.1 and 52.8 microseconds with SafeRE.
-Removing both entire patterns leaves 130 measurements and a **10.2× lead
-over the JDK**.
-
-The table separates API operations. All cells use the same time ratio and
-measurement count convention as the overview.
-
-| Category | Membership | vs JDK | vs RE2/J | vs RE2-FFM |
-|---|---|---:|---:|---:|
-| Real-world search | 24 `find` patterns, match/no-match inputs at 1K, 10K, and 100K; 142 rows | 0.079 (142) | 0.044 (142) | 0.112 (142) |
-| Real-world replacement | 23 `replaceAll` patterns and the same input grid; 138 SafeRE rows | 0.214 (126) | 0.046 (126) | 0.406 (126) |
-| Real-world capture search | Three `findGroup` patterns; 18 rows | 0.036 (18) | 0.026 (18) | 0.344 (18) |
-| Real-world full match | One `matches` pattern; 6 rows | 3.159 (6) | 0.220 (6) | 0.087 (6) |
-| Real-world split | One `splitLengthSum` pattern; 3 rows | 0.249 (3) | 0.075 (3) | 0.188 (3) |
-| Core matching/search | Six `RegexBenchmark` rows | 0.841 (6) | 0.091 (6) | 0.430 (6) |
-| Application tasks | Eight `ApplicationBenchmark` rows | 1.124 (8) | 0.122 (8) | 0.568 (8) |
-| Compilation | Four `CompileBenchmark` patterns | 109.579 (4) | 21.499 (4) | 3.711 (4) |
-
-Most real-world patterns use matching and non-matching inputs at 1K, 10K,
-and 100K. One search pattern omits the 1K size. Successful searches show a
-smaller advantage than failed searches:
-
-| `find` outcome | 1K | 10K | 100K |
-|---|---:|---:|---:|
-| Match: SafeRE/JDK | 0.491 (23) | 0.356 (24) | 0.344 (24) |
-| No match: SafeRE/JDK | 0.031 (23) | 0.014 (24) | 0.010 (24) |
-
-SafeRE does not win every workload. It takes 10.6× the JDK time on
-`cjkSearch`, 1.87× on `poisonousSpacePrefix`, and 1.52× on `emojiSearch`,
-averaged across each pattern's inputs. The application category takes 12%
-longer than the JDK overall.
-
-Some patterns cannot be compared across all engines. RE2/J and RE2-FFM
-reject the Java Unicode escapes in two citation-replacement patterns and
-`(?iu)` in one case-folding pattern. Larger citation and `recitation`
-inputs are excluded for the JDK because its matcher throws
-`StackOverflowError`. Failed and excluded measurements do not enter the
-averages; the published results retain their details.
-
-### Native engines and UTF-8
-
-On real-world searches, SafeRE is faster than native RE2, close to Rust,
-and slower than PCRE2 JIT overall. The result depends on whether the search
-succeeds: SafeRE takes about 2× the Rust time on matching inputs, but less
-than half on non-matching inputs.
-
-| Category | Native RE2 | PCRE2 JIT | Rust regex | SafeRE UTF-8 |
+| Engine | [Search score](benchmark-results/published/c3b11888b19900ac36cb75d3c282316d1a03fa8a/raw/search-ranking.txt) | Searches (of 38) | [Compilation score](benchmark-results/published/c3b11888b19900ac36cb75d3c282316d1a03fa8a/raw/compile-ranking.txt) | Compilations (of 14) |
 |---|---:|---:|---:|---:|
-| Real-world `find` | 0.465 (142) | 1.247 (142) | 0.985 (142) | 0.716 (142) |
-| Real-world `replaceAll` | 0.558 (138) | — | 0.921 (138) | 0.552 (138) |
-| Real-world `findGroup` | 0.433 (18) | 1.329 (18) | 0.564 (18) | — |
-| Real-world `splitLengthSum` | 0.262 (3) | 0.687 (3) | 0.696 (3) | — |
-| Core matching/search | 0.567 (6) | 0.806 (6) | 1.216 (6) | 0.904 (5) |
-| Application tasks | 0.996 (8) | 2.411 (7) | 1.444 (8) | 0.670 (3) |
-| Compilation | 5.440 (4) | 4.254 (4) | 1.155 (4) | — |
+| Hyperscan | 1.88 | 28 | 2,632.07 | 12 |
+| Rust regex | 2.49 | 38 | 40.01 | 14 |
+| .NET non-backtracking | 4.90 | 34 | 469.59 | 11 |
+| **SafeRE String** | 5.06 | 34 | 55.56 | 11 |
+| **SafeRE UTF-8 Vector** | 5.18 | 34 | 55.10 | 11 |
+| **SafeRE UTF-8** | 5.97 | 34 | 54.94 | 11 |
+| C++ RE2 | 7.95 | 31 | 49.69 | 10 |
+| Java HotSpot | 36.99 | 35 | 1.00 | 12 |
+| RE2/J | 93.36 | 31 | 12.42 | 10 |
 
-These comparisons include each runtime's API costs. SafeRE String, JDK,
-and RE2/J use Java strings. SafeRE UTF-8 and the native engines use
-pre-existing UTF-8 input. RE2-FFM includes converting a Java string to UTF-8
-and calling the native engine. The SafeRE suite uses the default UTF-8
-scanner; Rebar also measures the experimental Vector scanner.
+The table includes all 401 measurements from the nine-engine run, ordered
+by search score. **Coverage varies by engine.** For example, SafeRE String
+ran 34 searches and RE2 ran 31. Dividing their scores would give a different
+answer from comparing their 31 shared searches. Use the [search](#search)
+and [compilation](#compilation) tables for direct comparisons.
 
-### Compilation, memory, and difficult inputs
+This report covers curated Rebar workloads only. We use Rebar as a holdout
+for reporting. SafeRE's own suite and the external OpenJDK-derived suite
+are outside the scope of this report.
 
-Across four ordinary compile workloads, SafeRE takes **110× the JDK
-compilation time**. Its measured compile times range from about 11 to
-46 microseconds. This is an intentional tradeoff: SafeRE does more pattern
-analysis and prepares accelerators to improve repeated matching. Applications
-that compile once and match many times can benefit; applications that compile
-a new pattern for every match pay the compilation cost repeatedly. Reusing
-compiled patterns is especially valuable with SafeRE. For a fixed regex used
-repeatedly, store its `Pattern` in a `static final` field. This follows the
-Pattern-reuse advice in *Effective Java*, third edition,
-[Item 6: Avoid creating unnecessary objects](https://www.oreilly.com/library/view/effective-java-3rd/9780134686097/ch2.xhtml).
+[Run archive and reproduction steps](benchmark-results/published/c3b11888b19900ac36cb75d3c282316d1a03fa8a/README.md) ·
+[Original measurements](benchmark-results/published/c3b11888b19900ac36cb75d3c282316d1a03fa8a/raw/measurements.csv) ·
+[Median times by workload](benchmark-results/published/c3b11888b19900ac36cb75d3c282316d1a03fa8a/medians.csv) ·
+[All pairwise comparisons](benchmark-results/published/c3b11888b19900ac36cb75d3c282316d1a03fa8a/pairs.csv) ·
+[Aggregates and sensitivity checks](benchmark-results/published/c3b11888b19900ac36cb75d3c282316d1a03fa8a/summary.csv)
 
-Compiled patterns also retain more memory. For a simple pattern, the measured
-sizes were 7,380 bytes for SafeRE, 756 for JDK, and 652 for RE2/J. For an
-alternation pattern, they were 22,116, 964, and 3,500 bytes respectively.
-These figures measure retained pattern data, rather than whole-process memory.
+## How to read the pairwise comparisons
 
-The difficult-input tests illustrate why bounded matching behavior matters.
-For `a?{20}a{20}` on `a{20}`, SafeRE takes 0.093 microseconds per operation,
-compared with about 16 milliseconds for the JDK. Native RE2 and Rust are
-also fast on this case, at 0.108 and 0.058 microseconds respectively.
+Each cell gives the **geometric mean of SafeRE time / comparison engine time**
+and, in parentheses, the number of workloads where SafeRE had a lower median.
+Below 1 favors SafeRE. Each shared workload name and model gets equal weight,
+regardless of input size, time or sample count. We use the rounded medians
+in Rebar's CSV. Ties count for neither side. All three modes have identical
+coverage, so each row has one shared count.
 
-## Rebar curated subset: deep dive
+HotSpot and RE2/J share SafeRE's
+JVM and JMH settings. The remaining engines give cross-runtime context.
 
-Rebar's curated workloads are selected for broad comparisons between engines.
-Its [contributor guide](https://github.com/BurntSushi/rebar/blob/master/CONTRIBUTING.md#adding-a-new-benchmark)
-explains that these workloads form its public comparison set and face a
-higher inclusion threshold than the rest of the collection. We use this
-subset throughout the report. The full collection is retained as raw evidence.
+## Search
 
-We use the publicly available
-[`personal` branch of eaftan/rebar](https://github.com/eaftan/rebar/tree/personal),
-which adds RE2/J and SafeRE runners to upstream Rebar. The JDK runner is
-already available upstream. SafeRE supports 34 curated workloads covering match counts, match spans, capture counts, line searches,
-and line searches with captures.
+Rebar recorded 299 measurements on 38 searches. Each SafeRE mode ran 18
+match counts, nine sums of match lengths, one capture count, one line search
+and five line searches with captures. Inputs ranged from 100 to 32,514,634
+bytes. Each time covers the search workload with a compiled pattern.
 
-Across the shared curated workloads, SafeRE String is **6.37× faster than
-the JDK**, **14.0× faster than RE2/J**, and **1.22× faster than native RE2**.
-It takes **43% longer than PCRE2 JIT** and **3.03× as long as Rust**.
+| Comparison engine | Shared | String | UTF-8 | UTF-8 Vector |
+|---|---:|---:|---:|---:|
+| Java HotSpot | 34 | 0.158 (29) | 0.186 (27) | 0.161 (27) |
+| RE2/J | 31 | 0.0625 (31) | 0.0711 (29) | 0.0608 (29) |
+| RE2 | 31 | 0.734 (17) | 0.835 (16) | 0.714 (17) |
+| Rust regex | 34 | 2.529 (5) | 2.984 (5) | 2.588 (5) |
+| .NET non-backtracking | 33 | 1.106 (15) | 1.309 (12) | 1.131 (14) |
+| Hyperscan | 24 | 4.114 (5) | 4.725 (4) | 3.867 (4) |
 
-<details>
-<summary>Results by operation for the curated subset</summary>
+Against Java HotSpot, String searched 6.34× faster across 34 workloads.
+The single-pattern dictionary search took 91.52 µs with String, 12.93 ms
+with RE2 and 838.86 ms with HotSpot. Without that search, the ratios to RE2
+rise to 0.857, 0.979 and 0.833 in table order across 30 workloads. The
+UTF-8 result in particular is close to parity. Removing both the lowest and
+highest String/HotSpot ratios instead gives 0.181 across 32 searches.
 
-| Rebar model (SafeRE rows) | JDK | RE2/J | Native RE2 | PCRE2 JIT | Rust regex | SafeRE UTF-8 | UTF-8 Vector |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| `count` (18) | 0.197 (18) | 0.069 (18) | 0.707 (18) | 2.770 (17) | 4.076 (18) | 0.828 (18) | 1.067 (18) |
-| `count-spans` (9) | 0.053 (9) | 0.045 (6) | 1.221 (6) | 0.250 (9) | 2.038 (9) | 0.902 (9) | 0.897 (9) |
-| `count-captures` (1) | 2.523 (1) | 0.074 (1) | 0.460 (1) | 5.007 (1) | 3.747 (1) | 0.975 (1) | 0.999 (1) |
-| `grep` (1) | 0.153 (1) | 0.853 (1) | 1.380 (1) | 1.483 (1) | 2.752 (1) | 1.412 (1) | 1.366 (1) |
-| `grep-captures` (5) | 0.282 (5) | 0.085 (5) | 0.891 (5) | 2.645 (5) | 2.064 (5) | 0.826 (5) | 0.815 (5) |
+### Choosing a SafeRE input mode
 
-</details>
+String and UTF-8 use the SWAR scanner. Vector uses the vector scanner on
+UTF-8. The runner decodes String input or validates UTF-8 bytes before
+timing. UTF-8 uses borrowed byte views. Include conversion costs separately
+if the application needs them.
 
-### Where the result varies
+| Numerator / denominator | Shared | Ratio | Lower / tied / higher |
+|---|---:|---:|---:|
+| String / UTF-8 | 34 | 0.847 | 22 / 0 / 12 |
+| String / UTF-8 Vector | 34 | 0.977 | 21 / 0 / 13 |
+| UTF-8 Vector / UTF-8 | 34 | 0.867 | 16 / 2 / 16 |
 
-On 18 match-counting workloads, SafeRE is **5.08× faster than the JDK**.
-One dictionary search has an especially large advantage; excluding it still
-leaves a **3.25× lead** across the other 17 workloads.
+Two English searches explain most of Vector's aggregate gain over UTF-8.
+Without the first two rows below, Vector / UTF-8 is **0.994 across 32 searches**.
+The Russian alternation favors String. Even on the same Python source file,
+the tweaked Ruff search favors String and the quick AWS key search favors Vector.
 
-The native RE2 comparison is also sensitive to that dictionary workload.
-Removing it changes SafeRE/RE2 from 0.822 across 31 shared workloads to
-0.966 across the remaining 30: close to parity.
+| Search | Input bytes | String (µs) | UTF-8 (µs) | Vector (µs) |
+|---|---:|---:|---:|---:|
+| English literal, ignore case | 899,232 | 370.18 | 558.08 | 82.56 |
+| English alternation, case sensitive | 899,232 | 2,320 | 2,650 | 172.29 |
+| Russian alternation, case sensitive | 1,570,556 | 3,060 | 8,500 | 8,570 |
+| Ruff, tweaked | 32,514,634 | 54,760 | 109,710 | 107,020 |
+| AWS keys, quick | 32,514,634 | 55,710 | 43,020 | 41,940 |
 
-SafeRE loses to the JDK on some curated workloads. It takes 2.72× as long
-on `curated/11-unstructured-to-json/extract`, 2.52× on
-`curated/05-lexer-veryl/single`, and 1.34× on
-`curated/08-words/all-russian`.
+### Strongest and weakest searches
 
-### UTF-8 and coverage
+For each mode, we divide its median by the lowest median among the
+non-SafeRE engines present on that workload. The smallest and largest ratios
+identify the [relative strengths and weaknesses](benchmark-results/published/c3b11888b19900ac36cb75d3c282316d1a03fa8a/relative.csv).
+The reference engine and eligible field can change from row to row.
 
-Across all 34 workloads, String takes **13.6% less time than default UTF-8**.
-Vector UTF-8 takes **12.3% less time than default UTF-8**, bringing it close
-to String. These are direct comparisons; the overview table compares each
-UTF-8 variant against String.
+| Mode | Strongest search | Ratio to reference | Weakest search | Ratio to reference |
+|---|---|---:|---|---:|
+| String | Long Russian words | 0.490 (.NET) | Cloudflare, simplified long | 76.93 (Rust) |
+| UTF-8 | Cloudflare, original | 0.890 (RE2) | Chinese alternation | 100.31 (.NET) |
+| UTF-8 Vector | Unstructured text to JSON | 0.939 (HotSpot) | Chinese alternation | 101.89 (.NET) |
 
-Vector helps some searches substantially: `curated/02-literal-alternate/sherlock-en`
-takes 168 microseconds versus 2.56 milliseconds without Vector. It also
-loses on some workloads, so enabling it is not a universal speedup.
+On the 107-byte Cloudflare original, UTF-8 took 315 ns and RE2 took 354 ns.
+On the 10,001-byte simplified case, String took 20.77 µs, Rust took 270 ns
+and HotSpot took 157.29 ms. For the Chinese alternation, all modes counted
+207 matches. .NET took 31.8 µs and SafeRE took 2.39 to 3.24 ms.
 
-The JDK, Rust, and both SafeRE UTF-8 variants share all 34 workloads with
-SafeRE String. RE2 and RE2/J share 31; PCRE2 JIT shares 33. Each comparison
-uses its actual shared subset, rather than treating missing results as losses.
+## Compilation
 
-Compilation is excluded from this Rebar comparison. Rebar's
-[Java runner documentation](https://github.com/eaftan/rebar/blob/9ee90dfb569cbcfb81b8a23a4b99b12bfff0e1d7/engines/java/README.md)
-reports implausibly fast repeated compilation and suspects JVM optimization.
-The curated workloads therefore omit both Java and SafeRE compilation.
-Compilation costs are measured separately in the SafeRE suite.
+Rebar recorded 102 measurements on 14 compilation workloads. Each SafeRE
+mode compiled 11 single patterns. The timed Java method returns a fresh
+compiled pattern. Verification runs outside it. These warmed compilation
+times exclude JVM startup and the first search.
 
-## Reproducing the measurements
+| Comparison engine | Shared | String | UTF-8 | UTF-8 Vector |
+|---|---:|---:|---:|---:|
+| Java HotSpot | 11 | 55.557 (0) | 54.937 (0) | 55.096 (0) |
+| RE2/J | 10 | 4.456 (1) | 4.423 (1) | 4.437 (1) |
+| RE2 | 10 | 1.114 (3) | 1.105 (4) | 1.109 (4) |
+| Rust regex | 11 | 0.729 (9) | 0.721 (9) | 0.723 (9) |
+| .NET non-backtracking | 10 | 0.144 (9) | 0.143 (9) | 0.143 (9) |
+| Hyperscan | 9 | 0.00751 (9) | 0.00740 (9) | 0.00746 (9) |
 
-The exact SafeRE source measured was
-[`5bfcec92acda26fcde50fc8bc510f3a4afe855ea`](https://github.com/safere/safere/commit/5bfcec92acda26fcde50fc8bc510f3a4afe855ea),
-committed **2026-09-26T00:51:20Z**.
+All modes call the same SafeRE compiler. Across 11 patterns, String / UTF-8
+was 1.011, String / Vector was 1.008 and Vector / UTF-8 was 1.003.
+This run gives little reason to choose a scanner based on compilation time.
 
-Rebar was measured at
-[`9ee90dfb569cbcfb81b8a23a4b99b12bfff0e1d7`](https://github.com/eaftan/rebar/commit/9ee90dfb569cbcfb81b8a23a4b99b12bfff0e1d7)
-on its `personal` branch. The
-[artifact README](benchmark-results/published/5bfcec92acda26fcde50fc8bc510f3a4afe855ea/README.md)
-provides the benchmark harness patches, exact workload definitions, commands,
-and checksums needed to reproduce both collections. These patches affect
-benchmark setup, not SafeRE's matching implementation.
+String took 55.56× as long as HotSpot across 11 patterns. HotSpot had the
+lowest median on every shared compilation. Using the same
+relative measure as for search, all modes were strongest on the Veryl lexer
+and weakest on the capitals bounded repeat.
 
-| Environment | Version |
-|---|---|
-| CPU | Intel Core i7-11700K, 8 cores / 16 threads |
-| OS and memory | Linux 6.6.87.2 on WSL2, 15 GiB visible memory |
-| Java and JMH | OpenJDK 26.0.2+10-55; JMH 1.37 |
-| RE2/J / RE2 / PCRE2 | 1.8 / 2025-11-05 / 10.47 with JIT |
-| Rust regex | 1.13.1 in the SafeRE suite; 1.12.4 in Rebar |
-| Build tools | g++ 13.3, CMake 4.3, rustc 1.97.1 |
+| Pattern | HotSpot (µs) | String (µs) | UTF-8 (µs) | Vector (µs) | Ratios to HotSpot in mode order |
+|---|---:|---:|---:|---:|---|
+| Veryl lexer | 11.17 | 201.47 | 197.38 | 197.63 | 18.04, 17.67, 17.69 |
+| Bounded repeat, capitals | 0.122 | 128.38 | 126.98 | 128.51 | 1,052, 1,041, 1,053 |
 
-The SafeRE suite uses standard-mode JMH averages: two forks, two 500 ms
-warmup iterations, and five 500 ms measurement iterations per fork. Native
-harnesses use two 2-second warmup rounds and ten 2-second measurement rounds.
-Rebar reports medians, with up to 1.5 seconds of warmup and 3 seconds of
-sampling. Specialized first-use and memory measurements have their own
-settings, recorded in the artifacts.
+The capitals ratio reflects a very small HotSpot time. The dictionary had
+the highest absolute SafeRE cost at 5.61 to 5.83 ms. It was the only pattern
+all three modes compiled faster than RE2/J (14.02 ms). Removing the lowest
+and highest String/HotSpot ratios leaves 45.40 across nine patterns.
 
-The overview gives equal weight to each included shared timing measurement.
-SafeRE-suite compilation is included; Rebar compilation is excluded as
-explained above. Memory measurements are separate. Java and
-native confidence intervals are 99.9%; Rebar CSVs include dispersion measures.
-Close results in this standard-mode collection should be treated as approximate;
-we have not run longer confirmation measurements.
+## SafeRE 1.2.0 compared with 1.0.0
+
+We reran the released 1.0.0 JAR with the same Rebar revision, workload
+definitions, Java runner, OpenJDK build, JMH settings and scanners as 1.2.0.
+Only the Maven dependency version changed in the isolated checkout.
+All 135 preflight checks passed. All 135 timed results paired by workload
+name, model and SafeRE mode. These results are separate from the nine-engine
+rankings.
+
+Each ratio is **1.2.0 median time / 1.0.0 median time**. Below 1 means
+1.2.0 took less time. Each workload has equal weight in the geometric mean.
+Faster, tied and slower counts compare the recorded medians. We ran each
+release once, at different times on the same host. Samples within a run
+cannot establish whether the differences will repeat across runs.
+
+[1.0.0 measurements](benchmark-results/published/c3b11888b19900ac36cb75d3c282316d1a03fa8a/raw/1.0.0/measurements.csv) ·
+[All 135 pairs](benchmark-results/published/c3b11888b19900ac36cb75d3c282316d1a03fa8a/release-pairs.csv) ·
+[Release aggregates](benchmark-results/published/c3b11888b19900ac36cb75d3c282316d1a03fa8a/release-summary.csv) ·
+[Rerun evidence](benchmark-results/published/c3b11888b19900ac36cb75d3c282316d1a03fa8a/README.md#controlled-100-rerun)
+
+### Search changes
+
+| Mode | Searches | Time ratio | Less time | Faster / tied / slower |
+|---|---:|---:|---:|---:|
+| String | 34 | 0.850 | 15.0% | 23 / 0 / 11 |
+| UTF-8 | 34 | 0.891 | 10.9% | 22 / 1 / 11 |
+| UTF-8 Vector | 34 | 0.858 | 14.2% | 22 / 1 / 11 |
+
+The table shows the largest relative improvement and regression in each
+mode. All three modes took longer to count matches of `[A-Za-z]{8,13}`
+in the English text.
+
+| Mode | Search workload | 1.0.0 | 1.2.0 | Time ratio |
+|---|---|---:|---:|---:|
+| String | `11-unstructured-to-json/extract` | 416.26 µs | 125.95 µs | 0.303 |
+| UTF-8 | `14-quadratic/10x` | 898.05 µs | 205.82 µs | 0.229 |
+| UTF-8 Vector | `14-quadratic/10x` | 896.00 µs | 214.27 µs | 0.239 |
+| String | `10-bounded-repeat/letters-en` | 366.08 µs | 1.13 ms | 3.087 |
+| UTF-8 | `10-bounded-repeat/letters-en` | 399.87 µs | 1.12 ms | 2.801 |
+| UTF-8 Vector | `10-bounded-repeat/letters-en` | 398.85 µs | 1.01 ms | 2.532 |
+
+Input size mattered on the quadratic iteration workload. String improved
+from 658.43 to 209.15 µs on 1,000 characters, but took 44.42 µs on 200
+characters, up from 32.03 µs. Removing each mode's largest improvement
+and regression leaves ratios of 0.843, 0.897 and 0.863 in table order
+across 32 searches.
+
+### Compilation changes
+
+**Every compilation median fell.** The two bounded-repeat patterns had
+the largest relative improvements in all three modes. Without those two,
+1.2.0 still took about 47% less time across the other nine patterns.
+
+| Mode | Patterns | Time ratio | Less time | Ratio without bounded repeats |
+|---|---:|---:|---:|---:|
+| String | 11 | 0.339 | 66.1% | 0.537 |
+| UTF-8 | 11 | 0.335 | 66.5% | 0.530 |
+| UTF-8 Vector | 11 | 0.337 | 66.3% | 0.533 |
+
+| Mode | Compilation workload | 1.0.0 | 1.2.0 | Time ratio |
+|---|---|---:|---:|---:|
+| String | `10-bounded-repeat/compile-context` | 2.89 ms | 114.43 µs | 0.0396 |
+| UTF-8 | `10-bounded-repeat/compile-context` | 2.89 ms | 113.28 µs | 0.0392 |
+| UTF-8 Vector | `10-bounded-repeat/compile-context` | 2.88 ms | 113.54 µs | 0.0394 |
+| String | `10-bounded-repeat/compile-capitals` | 2.79 ms | 128.38 µs | 0.0460 |
+| UTF-8 | `10-bounded-repeat/compile-capitals` | 2.80 ms | 126.98 µs | 0.0454 |
+| UTF-8 Vector | `10-bounded-repeat/compile-capitals` | 2.79 ms | 128.51 µs | 0.0461 |
+
+The largest absolute saving came from `12-dictionary/compile-single`.
+String went from 14.56 to 5.72 ms, UTF-8 from 14.43 to 5.83 ms and
+Vector from 14.35 to 5.61 ms.
+
+## Nine-engine coverage and limits
+
+- All 401 planned combinations completed without errors or count mismatches.
+  The [plan](benchmark-results/published/c3b11888b19900ac36cb75d3c282316d1a03fa8a/raw/plan.csv) records each selection. SafeRE omits the
+  multi-pattern Veryl, dictionary and Nosey Parker searches and the two
+  multi-pattern compilations. Its pattern set returns matching IDs without
+  the occurrence counts or offsets these searches need. Nosey Parker's
+  single pattern exceeds SafeRE's repetition limit.
+- Rebar checks engine-specific expected results. Hyperscan can report
+  overlapping match ends. On ASCII dates its expected span sum is 547,662
+  versus 111,817 for SafeRE. Reporting ends also differs from repeating
+  leftmost searches. Removing the three quadratic iteration searches
+  changes String / Hyperscan from 4.114 to 3.185 across 21 searches.
+- Unicode versions, word classes and case folding can change which text
+  matches. Span units can change totals even for identical matches. On all
+  Russian words, String sums 53,960 UTF-16 units and UTF-8 sums 107,391 bytes.
+  Even on English words, .NET expects 56,601 and SafeRE expects 56,691.
+  Shared names alone do not guarantee identical work.
+- The .NET runner raised the automaton limit from 10,000 to 50,000 nodes
+  to accommodate Nosey Parker. Results reflect that configuration.
+- HotSpot's Nosey Parker search (42.41 s) and Hyperscan's Unicode date
+  compilation (3.01 s) each yielded one sample. Neither establishes
+  variability. Only the latter enters a SafeRE pair. Without it, the three
+  Hyperscan compilation ratios are 0.00961, 0.00950 and 0.00959 across eight
+  patterns. No confidence intervals across runs or JVM forks are available.
+  Treat close results as provisional.
+
+## Environment and timing
+
+Both runs used an Intel Core i7-11700K under WSL2 with 15 GiB visible RAM.
+All Java runners used OpenJDK 26.0.2 and JMH 1.37 SampleTime with one fork
+and one thread per workload. Rebar ran one benchmark at a time with 1.5 s
+warmup, 3 s measurement, limits of 1,000,000 iterations per phase and a
+300 s timeout per invocation. JMH uses one timed iteration per phase.
+Its measurement limit caps exported samples.
+
+SafeRE 1.2.0 corresponds to release commit
+`c3b11888b19900ac36cb75d3c282316d1a03fa8a` (2026-12-12T00:29:23Z).
+Both runs used the safere/rebar fork at commit
+[`c04b3d1c45efdf9127262d3553846ed2757343c8`](https://github.com/safere/rebar/commit/c04b3d1c45efdf9127262d3553846ed2757343c8).
+The other engines were RE2/J 1.9, RE2 2026-12-08, Rust regex 1.13.2,
+.NET 11.0.1 non-backtracking and Hyperscan 5.4.2.1 (reports 5.4.2).
+The [environment record](benchmark-results/published/c3b11888b19900ac36cb75d3c282316d1a03fa8a/raw/environment.txt) includes rustc 1.97.1,
+GCC 13.3.0 and the loaded Hyperscan library hash.
+
+## Why we use Rebar
+
+[Rebar](https://github.com/BurntSushi/rebar) is an open-source benchmark
+suite for comparing regex engines across languages. BurntSushi, the author
+of Rust's [regex crate](https://github.com/rust-lang/regex), created Rebar
+to track that engine's performance and compare it with other engines.
+Other researchers have used it too. The [RE# evaluation at POPL 2025](https://www.microsoft.com/en-us/research/wp-content/uploads/2025/01/popl25-p2-final.pdf#page=19)
+used Rebar's curated suite to compare RE# with existing engines.
+
+We chose Rebar because it is a high-quality suite developed independently
+of SafeRE. By using the full set of workloads that upstream selected for
+its own report, we avoid choosing benchmarks that favor SafeRE.
+
+Rebar's
+[methodology](https://github.com/BurntSushi/rebar/blob/463d00f31887e84c38467805b9e3122c314b9521/METHODOLOGY.md)
+explains how it measures each task. The public workload definitions specify
+the pattern, input, operation and expected result. Rebar checks the result
+before accepting a timing. For example, readers can see exactly where a
+workload expects different span totals for UTF-8 and UTF-16.
+
+**We treat Rebar as a holdout set.** Under our [optimization policy](safere-benchmarks/PERFORMANCE_GUIDE.md#key-rules),
+we optimize SafeRE only against workloads in SafeRE's own benchmark suite.
+We keep Rebar workloads and inputs out of that suite and do not use Rebar
+results to guide optimization. This lets us check whether improvements
+carry over to workloads chosen by another project.
+
+“Curated” means the [subset upstream chose for its own report](https://github.com/BurntSushi/rebar/tree/463d00f31887e84c38467805b9e3122c314b9521/benchmarks/definitions/curated).
+We included all 52 workloads across 14 families, from literal searches and
+log extraction to Unicode word matching and repeated searches on adversarial
+inputs. Rebar's author [documents the risk of selection bias](https://github.com/BurntSushi/rebar/blob/463d00f31887e84c38467805b9e3122c314b9521/BIAS.md).
+For example, familiar workloads may favor Rust regex if its author has
+already optimized for them. The mix also gives no indication of how often
+each task occurs in a particular application.
+
+### What changed in our fork
+
+We [forked Rebar](https://github.com/safere/rebar/tree/c04b3d1c45efdf9127262d3553846ed2757343c8)
+to add SafeRE and improve how Rebar measures Java regex engines.
+We kept the patterns, inputs and operations from
+[upstream's curated suite](https://github.com/BurntSushi/rebar/tree/463d00f31887e84c38467805b9e3122c314b9521/benchmarks/definitions/curated)
+unchanged.
+
+- **Java timing.** We added SafeRE and RE2/J runners and moved HotSpot
+  from a manual timing loop to the same [JMH harness](https://github.com/safere/rebar/blob/c04b3d1c45efdf9127262d3553846ed2757343c8/engines/java-common/README.md).
+  The runners share String workload code and warmup settings. JMH consumes
+  each compiled pattern, which reduces the risk that the JVM discards unused
+  work. Verification searches run outside the timed compilation.
+- **Result checks.** We added expected counts for differences in Unicode
+  semantics and span units. We also fixed .NET's Unicode flag parsing and
+  line splitting. The RE2 runner now rejects failed compilations, and the
+  Hyperscan runner reports unexpected scan errors during grep. These checks
+  help prevent invalid work from appearing as a fast result.
+- **Coverage.** We enabled more compatible engine and workload combinations.
+  The longer timeout and higher .NET automaton limit described above let
+  more engines run Nosey Parker. These changes affect which results we can
+  report. They do not increase the precision of individual timings.
