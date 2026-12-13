@@ -28,8 +28,9 @@ import java.util.HashMap;
  * <p>A search answers {@link #FALLBACK} whenever it can't vouch for the match start: the match
  * belongs to an attempt without a register, the match is empty, the start position is not a code
  * point boundary, or the cache budget ran out. The caller then runs the ordinary forward and
- * reverse DFA search. Fallbacks waste a forward scan, so {@link #find} also tracks them and stops
- * using the automaton for a while when they are too frequent (see {@link #FALLBACK_COST}).
+ * reverse DFA search. Fallbacks, zero-hit handoffs, and event-heavy unaccelerated searches waste
+ * work, so {@link #find} also tracks them and stops using the automaton for a while when they are
+ * too frequent (see {@link #FALLBACK_COST} and {@link #MAX_EVENTS_PER_SEARCH}).
  *
  * <p>Instances are not thread-safe; each thread gets its own through {@code Pattern.ThreadCache}.
  */
@@ -74,24 +75,42 @@ final class StartRegisterSearch {
    */
   static final int BLIND_EVENTS = 256;
 
-  // Adaptive switch. Each search that finds a match, proves there is none or hands over earns
-  // HIT_GAIN credit, up to MAX_CREDIT; each fallback costs FALLBACK_COST. A fallback can rescan up
-  // to
-  // the match end (about twice the forward work), while a hit saves a reverse scan over the match,
-  // so the automaton has to win most of the time: at FALLBACK_COST = 4 credit only shrinks when
-  // more
-  // than one search in five falls back. When credit runs out, the next RETRY_INTERVAL searches skip
-  // the automaton, after which it gets RETRY_CREDIT (two fallbacks) to show that the input has
-  // changed. The state lives in this object, which Pattern.ThreadCache keeps per thread, so all
-  // Matchers of a Pattern on one thread share it: a fallback-heavy input also pauses the search for
-  // the next finds on other inputs.
+  // Adaptive switch. Each answered search earns HIT_GAIN credit, up to MAX_CREDIT, unless it has
+  // no start accelerator and spends more than MAX_EVENTS_PER_SEARCH register events (see below).
+  // Each fallback costs FALLBACK_COST and each handoff costs HANDOFF_COST, so a pattern that keeps
+  // handing off without matching pauses instead of paying a handoff scan after every hit. A
+  // fallback can rescan up to the match end (about twice the forward work), while a hit saves a
+  // reverse scan over the match, so the automaton has to win most of the time: for 4-cost penalties
+  // (FALLBACK_COST and HANDOFF_COST), credit only shrinks when more than one search in five is
+  // penalized, while event-heavy searches charge up to MAX_EVENT_COST. When credit runs out, the
+  // next RETRY_INTERVAL searches skip the automaton, after which it gets RETRY_CREDIT (two
+  // fallbacks) to show that the input has changed. The state lives in this object, which
+  // Pattern.ThreadCache keeps per thread, so all Matchers of a Pattern on one thread share it: a
+  // fallback-heavy input also pauses the search for the next finds on other inputs.
 
-  /** Credit at construction: allows eight fallbacks in a row before the first pause. */
+  /** Credit at construction: allows eight fallbacks or handoffs in a row before the first pause. */
   static final int INITIAL_CREDIT = 32;
 
   static final int MAX_CREDIT = 64;
   static final int HIT_GAIN = 1;
   static final int FALLBACK_COST = 4;
+  static final int HANDOFF_COST = FALLBACK_COST;
+
+  /**
+   * Register events allowed per answered search without a start accelerator before charging credit.
+   * Dense matches (such as {@code \b\w+\b}) take only a couple of events; unaccelerated patterns
+   * that exit the plain inner loop repeatedly on failed attempts before finding a match within
+   * {@link #HANDOFF_DISTANCE} are slower than the ordinary forward and reverse DFA. This is an
+   * absolute per-search count, independent of scan distance.
+   */
+  static final int MAX_EVENTS_PER_SEARCH = 8;
+
+  /**
+   * Maximum credit charged for a single event-heavy search, so one anomalous stretch cannot pause a
+   * fresh search on its own while two consecutive ones do.
+   */
+  static final int MAX_EVENT_COST = INITIAL_CREDIT / 2;
+
   static final int RETRY_INTERVAL = 1024;
   static final int RETRY_CREDIT = 2 * FALLBACK_COST;
 
@@ -110,7 +129,7 @@ final class StartRegisterSearch {
   private static final int FIXED_CACHE_BYTES = 1024;
 
   // Cache budget. A search that runs out of states falls back and clears the cache before the next
-  // find. More than MAX_RESETS clears, net of one forgiven per RESET_DECAY answered searches, free
+  // find. More than MAX_RESETS clears, net of one forgiven per RESET_DECAY rewarded searches, free
   // the cache and pause the search for RESET_PAUSE finds, so a pattern that keeps overflowing costs
   // at most a few cache rebuilds per RESET_PAUSE finds.
 
@@ -176,7 +195,7 @@ final class StartRegisterSearch {
   /** Lower bounds of the non-ASCII equivalence classes, starting with 128; null if too many. */
   private final int[] nonAsciiBounds;
 
-  /** ASCII columns for UTF-8-only use, widened on the first String search. */
+  /** ASCII columns for pure-ASCII UTF-8 use, widened on String or low non-ASCII UTF-8 input. */
   private int[] lowColumns;
 
   /**
@@ -226,6 +245,7 @@ final class StartRegisterSearch {
 
   private int searchEnd;
   private int nativeScanUnits;
+  private int searchEvents;
 
   private StartRegisterSearch(
       Prog prog, StringStartAccelerator stringAccelerator, Utf8StartAccelerator utf8Accelerator) {
@@ -315,6 +335,7 @@ final class StartRegisterSearch {
     this.startBackoff = startBackoff;
     searchEnd = startPos;
     nativeScanUnits = 0;
+    searchEvents = 0;
     if (pause > 0) {
       pause--;
       return SKIPPED;
@@ -330,11 +351,13 @@ final class StartRegisterSearch {
     }
     long result = text.isCodePointBoundary(startPos) ? searchWithColumns(text, startPos) : FALLBACK;
     if (result == FALLBACK) {
-      credit -= FALLBACK_COST;
-      if (credit <= 0) {
-        pause = RETRY_INTERVAL;
-        credit = RETRY_CREDIT;
-      }
+      penalize(FALLBACK_COST);
+    } else if (result <= HANDOFF) {
+      penalize(HANDOFF_COST);
+    } else if (searchEvents > MAX_EVENTS_PER_SEARCH && !hasStartAccelerator(text)) {
+      // Events from accelerated searches are not tracked on restart() NO_MATCH exits; see below.
+      penalize(
+          Math.min(MAX_EVENT_COST, Math.max(FALLBACK_COST, searchEvents / MAX_EVENTS_PER_SEARCH)));
     } else {
       if (credit < MAX_CREDIT) {
         credit += HIT_GAIN;
@@ -345,6 +368,20 @@ final class StartRegisterSearch {
       }
     }
     return result;
+  }
+
+  private void penalize(int cost) {
+    if (credit <= cost) {
+      pause = RETRY_INTERVAL;
+      credit = RETRY_CREDIT;
+    } else {
+      credit -= cost;
+    }
+  }
+
+  // Keys on accelerator presence, not whether startBackoff currently allows skipping.
+  private boolean hasStartAccelerator(InputScanner text) {
+    return text instanceof Utf8InputScanner ? utf8Accelerator != null : stringAccelerator != null;
   }
 
   /** Returns the position at which a {@link #HANDOFF} result continues. */
@@ -379,6 +416,11 @@ final class StartRegisterSearch {
     return credit;
   }
 
+  /** Register events recorded by the last {@link #find}, for tests. */
+  int searchEventsForTesting() {
+    return searchEvents;
+  }
+
   /** Number of states built since the last cache reset, for tests and measurements. */
   int stateCount() {
     return nextStateId - 1;
@@ -401,7 +443,8 @@ final class StartRegisterSearch {
     if (leadingExpansionCursor != null) {
       leadingExpansionCursor.reset();
     }
-    // The UTF-8 scalar loop reads only ASCII here. Decoded code points use nonAsciiColumn.
+    // Pure-ASCII UTF-8 searches keep the shared 128-entry table; nonAsciiColumn widens it lazily on
+    // the first decoded code point below Dfa.LOW_LIMIT.
     if (lowColumns == null || (lowColumns.length == 128 && !(text instanceof Utf8InputScanner))) {
       lowColumns = text instanceof Utf8InputScanner ? AsciiColumns.COLUMNS : buildLowColumns();
     }
@@ -440,6 +483,7 @@ final class StartRegisterSearch {
     int handoffPos = handoffLimit(startPos, START_LOOP_HANDOFF_DISTANCE);
     int fullHandoffPos = handoffLimit(startPos, HANDOFF_DISTANCE);
     int blindEvents = 0;
+    int events = 0;
     while (true) {
       if (startEntry) {
         // Every attempt but the fresh one died: no match starts before pos.
@@ -555,6 +599,7 @@ final class StartRegisterSearch {
         continue;
       }
       int info = -t - 1;
+      events++;
       int deferred = infoDeferredRank[info];
       if (deferred != NONE) {
         matchStart = start(deferred, r0, r1, pos);
@@ -572,6 +617,9 @@ final class StartRegisterSearch {
         matchEnd = nextPos;
       }
       if (stopOf[next] || cp < 0) {
+        // Accelerated searches exiting via restart() NO_MATCH skip this store; see
+        // hasStartAccelerator.
+        searchEvents = events;
         return stop(finish(matchStart, matchEnd), nextPos);
       }
       if (r0 < 0 && blindFallback(startPos, nextPos, ++blindEvents)) {
@@ -717,11 +765,30 @@ final class StartRegisterSearch {
   }
 
   /**
-   * Returns the transition column of a non-ASCII code point. When non-ASCII columns are not cached
-   * for this program, that is the unfilled column after {@link #eotColumn}, whose transitions stay
-   * unknown and make {@link #computeTransition} fall back.
+   * Returns the transition column of a non-ASCII code point. Code points below {@link
+   * Dfa#LOW_LIMIT} reuse {@link #lowColumns} (widened lazily from {@link AsciiColumns#COLUMNS} on
+   * UTF-8 input). When non-ASCII columns are not cached for this program, this returns the unfilled
+   * column after {@link #eotColumn}, whose transitions stay unknown and make {@link
+   * #computeTransition} fall back.
    */
   private int nonAsciiColumn(int cp) {
+    if (cp < Dfa.LOW_LIMIT) {
+      int[] columns = lowColumns;
+      if (columns.length < Dfa.LOW_LIMIT) {
+        columns = widenLowColumns();
+      }
+      return columns[cp];
+    }
+    return computeNonAsciiColumn(cp);
+  }
+
+  private int[] widenLowColumns() {
+    int[] columns = buildLowColumns();
+    lowColumns = columns;
+    return columns;
+  }
+
+  private int computeNonAsciiColumn(int cp) {
     int[] bounds = nonAsciiBounds;
     if (bounds == null) {
       return eotColumn + 1;
@@ -807,14 +874,17 @@ final class StartRegisterSearch {
     return columns;
   }
 
-  /** Returns the initialized String column table for testing, or null before first use. */
+  /**
+   * Returns the initialized U+0000..U+07FF column table for testing, or null while only ASCII
+   * columns are installed.
+   */
   int[] lowColumnsForTesting() {
     return lowColumns != null && lowColumns.length == Dfa.LOW_LIMIT ? lowColumns : null;
   }
 
-  /** Returns {@link #nonAsciiColumn} for testing. */
+  /** Returns the binary-search non-ASCII column mapping for testing. */
   int nonAsciiColumnForTesting(int cp) {
-    return nonAsciiColumn(cp);
+    return computeNonAsciiColumn(cp);
   }
 
   /** Clears every cached state and transition after the cache budget ran out. */
