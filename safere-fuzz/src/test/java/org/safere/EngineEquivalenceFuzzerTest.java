@@ -5,6 +5,7 @@
 
 package org.safere;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.ArrayList;
@@ -19,6 +20,36 @@ import org.junit.jupiter.api.Test;
 
 final class EngineEquivalenceFuzzerTest {
   private static final List<String> THRESHOLD_FILLERS = List.of("a", "ab", "é", "x", "a\n");
+
+  @Test
+  void canonicalPathDisablesEveryShortcut() {
+    EnginePathOptions canonical = EngineEquivalenceFuzzer.PATHS.getLast();
+    assertThat(EnginePathOptions.accessors())
+        .allSatisfy(
+            (path, accessor) -> assertThat(accessor.enabled(canonical)).as("%s", path).isFalse());
+  }
+
+  @Test
+  void thresholdInputsStraddleUtf8ByteCutoffsWithMultibyteText() {
+    String literal = "é😀";
+    for (int cutoff : EngineEquivalenceFuzzer.THRESHOLDS) {
+      for (int delta = -2; delta <= 2; delta++) {
+        int length = cutoff + delta;
+        for (int placement = 0; placement < 3; placement++) {
+          String input =
+              EngineEquivalenceFuzzer.thresholdInput(length, "😀", literal, placement, true);
+          assertThat(input.getBytes(UTF_8)).hasSize(length);
+          assertThat(input).contains(literal);
+          if (placement == 0) {
+            assertThat(input).startsWith(literal);
+          }
+          if (placement == 2) {
+            assertThat(input).endsWith(literal);
+          }
+        }
+      }
+    }
+  }
 
   /**
    * The threshold lane's inputs straddle cutoffs where the default plan observably changes. The
@@ -47,10 +78,10 @@ final class EngineEquivalenceFuzzerTest {
                 for (int placement = 0; placement < 3; placement++) {
                   String below =
                       EngineEquivalenceFuzzer.thresholdInput(
-                          threshold - 1, filler, literal, placement);
+                          threshold - 1, filler, literal, placement, false);
                   String above =
                       EngineEquivalenceFuzzer.thresholdInput(
-                          threshold + 1, filler, literal, placement);
+                          threshold + 1, filler, literal, placement, false);
                   assertThat(below).hasSize(threshold - 1);
                   assertThat(above).hasSize(threshold + 1);
                   if (!defaultPlan(plan, regex, below).equals(defaultPlan(plan, regex, above))) {
