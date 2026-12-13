@@ -76,7 +76,7 @@ final class StartRegisterSearch {
   static final int BLIND_EVENTS = 256;
 
   // Adaptive switch. Each answered search earns HIT_GAIN credit, up to MAX_CREDIT, unless it has
-  // no start accelerator and spends more than MAX_EVENTS_PER_SEARCH register events (see below).
+  // no start accelerator and spends too many register events for its match length (see below).
   // Each fallback costs FALLBACK_COST and each handoff costs HANDOFF_COST, so a pattern that keeps
   // handing off without matching pauses instead of paying a handoff scan after every hit. A
   // fallback can rescan up to the match end (about twice the forward work), while a hit saves a
@@ -100,10 +100,13 @@ final class StartRegisterSearch {
    * Register events allowed per answered search without a start accelerator before charging credit.
    * Dense matches (such as {@code \b\w+\b}) take only a couple of events; unaccelerated patterns
    * that exit the plain inner loop repeatedly on failed attempts before finding a match within
-   * {@link #HANDOFF_DISTANCE} are slower than the ordinary forward and reverse DFA. This is an
-   * absolute per-search count, independent of scan distance.
+   * {@link #HANDOFF_DISTANCE} can be slower than the ordinary forward and reverse DFA.
    */
   static final int MAX_EVENTS_PER_SEARCH = 8;
+
+  // A long match saves a reverse scan over the whole match. Allow one event per 16 input
+  // units saved (UTF-16 units or UTF-8 bytes), even when the search exceeds the usual budget.
+  private static final int MATCH_UNITS_PER_EVENT = 16;
 
   /**
    * Maximum credit charged for a single event-heavy search, so one anomalous stretch cannot pause a
@@ -354,7 +357,9 @@ final class StartRegisterSearch {
       penalize(FALLBACK_COST);
     } else if (result <= HANDOFF) {
       penalize(HANDOFF_COST);
-    } else if (searchEvents > MAX_EVENTS_PER_SEARCH && !hasStartAccelerator(text)) {
+    } else if (searchEvents > MAX_EVENTS_PER_SEARCH
+        && !hasStartAccelerator(text)
+        && searchEvents > savedReverseUnits(result) / MATCH_UNITS_PER_EVENT) {
       // Events from accelerated searches are not tracked on restart() NO_MATCH exits; see below.
       penalize(
           Math.min(MAX_EVENT_COST, Math.max(FALLBACK_COST, searchEvents / MAX_EVENTS_PER_SEARCH)));
@@ -368,6 +373,10 @@ final class StartRegisterSearch {
       }
     }
     return result;
+  }
+
+  private static int savedReverseUnits(long result) {
+    return result == NO_MATCH ? 0 : (int) result - (int) (result >>> 32);
   }
 
   private void penalize(int cost) {

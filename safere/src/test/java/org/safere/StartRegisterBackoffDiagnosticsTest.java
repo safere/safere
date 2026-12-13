@@ -71,6 +71,16 @@ class StartRegisterBackoffDiagnosticsTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
+  void longMatchesStillSaveTheReverseScanAfterSeveralFailedStarts(boolean utf8) {
+    String regex = "\\b[A-Za-z]{12,}\\b";
+    String misses = "ab ".repeat(7);
+    for (int length : new int[] {256, 512}) {
+      assertNoReversePass(regex, (misses + "a".repeat(length) + " ").repeat(24), utf8, 24);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
   void eventHeavyUnicodeCyrillicWordRepeatBacksOffToReverseDfa(boolean utf8) {
     String input = ("аб вг де жз ий кл ".repeat(4) + "абвгдежзийкл ").repeat(20);
     Pattern pattern = Pattern.compile("(?U)\\b\\w{12,}\\b");
