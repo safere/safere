@@ -16,6 +16,32 @@ import org.junit.jupiter.api.Test;
 class DeclarativeBenchmarkPlanTest {
 
   @Test
+  void booleanPatternSetChecksWhetherAnyPatternMatchesBeforeTiming() {
+    var workload =
+        parse(
+                planJson(
+                    """
+                    [{
+                      "id": "Synthetic.any",
+                      "operation": "patternSetMatches",
+                      "patterns": ["a", "x"],
+                      "inputs": ["literal.input"],
+                      "arguments": {"anchor": "unanchored"},
+                      "resultConsumption": "boolean",
+                      "expected": {"type": "boolean", "value": true},
+                      "measurement": {"mode": "averageTime", "timingUnit": "nanoseconds"}
+                    }]
+                    """))
+            .expandedWorkloads()
+            .getFirst();
+
+    SpecializedTrialRunner.patternSet(workload, "xx").close();
+    assertThatThrownBy(() -> SpecializedTrialRunner.patternSet(workload, "zz"))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("Synthetic.any");
+  }
+
+  @Test
   void syntheticWorkloadAndEnginesExtendPlanWithoutPlannerBranches() {
     DeclarativeBenchmarkPlan plan =
         parse(

@@ -240,6 +240,10 @@ class MachineRunTest(unittest.TestCase):
                        "  'status --porcelain'|'diff --quiet '*) exit 0 ;;\n"
                        "  *) echo stub-revision ;;\nesac\n")
         git.chmod(0o755)
+        # Exercise the platform exclusion even on Linux x86-64.
+        uname = bin_dir / "uname"
+        uname.write_text("#!/bin/sh\necho 'Darwin arm64'\n")
+        uname.chmod(0o755)
         env = dict(self.env, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"])
         entry_points = [
             "collect-benchmark-results.sh", "materialize-benchmark-inputs.sh",

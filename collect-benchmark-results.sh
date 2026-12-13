@@ -16,7 +16,7 @@
 # batches sequentially, captures raw output, and generates markdown tables.
 # By default it collects the Java/JMH results and the separately licensed
 # OpenJDK-derived suite from an external checkout. Use --cross-language to also
-# collect C++ RE2, PCRE2 JIT, Go regexp, Rust regex, and .NET
+# collect C++ RE2, PCRE2 JIT, Hyperscan on Linux x86-64, Go regexp, Rust regex, and .NET
 # non-backtracking results.
 
 set -euo pipefail
@@ -44,7 +44,7 @@ Collects benchmark outputs for updating BENCHMARKS.md.
 
 Options:
   --long            Use the longer Java confirmation mode.
-  --cross-language  Also run C++ RE2, PCRE2 JIT, Go regexp, Rust regex, and
+  --cross-language  Also run C++ RE2, PCRE2 JIT, Hyperscan on Linux x86-64, Go regexp, Rust regex, and
                     .NET non-backtracking harnesses.
   --openjdk-regex-repo PATH
                     Select the external OpenJDK-derived suite checkout.
@@ -231,14 +231,8 @@ COMPARE_ARGS=(
 
 if [ "$CROSS_LANGUAGE" = true ]; then
   if [ "$MODE" = "smoke" ]; then
-    NATIVE_SMOKE_TRIALS="$(
-      java \
-        -Dsafere.benchmark.corpus="$SCRIPT_DIR/safere-benchmarks/target/benchmark-corpus" \
-        -cp safere-benchmarks/target/benchmarks.jar \
-        org.safere.benchmark.BenchmarkCollectionPlan trials \
-        --variant re2-ffm-string-conversion
-    )"
-    NATIVE_SMOKE_WORKLOAD="${NATIVE_SMOKE_TRIALS%%@*}"
+    # Use a boolean search that every native adapter supports.
+    NATIVE_SMOKE_WORKLOAD=RegexBenchmark.emailFind
     run_and_capture "$OUTPUT_DIR/cpp-raw.txt" \
       ./run-cpp-benchmarks.sh "$NATIVE_SMOKE_WORKLOAD"
   else
@@ -248,6 +242,18 @@ if [ "$CROSS_LANGUAGE" = true ]; then
 
   log "Extracting C++ JSONL"
   extract_jsonl "$OUTPUT_DIR/cpp-raw.txt" "$OUTPUT_DIR/cpp-results.jsonl"
+
+  NATIVE_ENGINES="re2_cpp,pcre2_jit"
+  if [ "$(uname -sm)" = "Linux x86_64" ]; then
+    sed -n 's/^Hyperscan build: //p' "$OUTPUT_DIR/cpp-raw.txt" > "$OUTPUT_DIR/hyperscan-build.json"
+    if [ ! -s "$OUTPUT_DIR/hyperscan-build.json" ] ||
+       ! grep -q '"engine":"hyperscan"' "$OUTPUT_DIR/cpp-results.jsonl"; then
+      echo "ERROR: Linux x86-64 collection requires Hyperscan results and build metadata" >&2
+      exit 1
+    fi
+    NATIVE_ENGINES+=",hyperscan"
+  fi
+  NATIVE_ENGINES+=",go,rust,dotnet_nonbacktracking"
 
   if [ "$MODE" = "smoke" ]; then
     run_and_capture "$OUTPUT_DIR/go-raw.txt" \
@@ -282,7 +288,7 @@ if [ "$CROSS_LANGUAGE" = true ]; then
     --json "$OUTPUT_DIR/cpp-results.jsonl" "$OUTPUT_DIR/go-results.jsonl" \
       "$OUTPUT_DIR/rust-results.jsonl" "$OUTPUT_DIR/dotnet-results.jsonl"
   )
-  COMPARE_ENGINES="safere,safere_utf8,safere_utf8_vector,jdk,re2j,re2_ffm,re2_cpp,pcre2_jit,go,rust,dotnet_nonbacktracking"
+  COMPARE_ENGINES="safere,safere_utf8,safere_utf8_vector,jdk,re2j,re2_ffm,$NATIVE_ENGINES"
 fi
 
 log "Generating markdown tables"
@@ -298,7 +304,7 @@ if [ "$CROSS_LANGUAGE" = true ]; then
     --json "$OUTPUT_DIR/cpp-results.jsonl" "$OUTPUT_DIR/go-results.jsonl" \
       "$OUTPUT_DIR/rust-results.jsonl" \
       "$OUTPUT_DIR/dotnet-results.jsonl" \
-    --engines re2_cpp,pcre2_jit,go,rust,dotnet_nonbacktracking \
+    --engines "$NATIVE_ENGINES" \
     > "$OUTPUT_DIR/cross-runtime-tables.md"
 fi
 

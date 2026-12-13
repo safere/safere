@@ -570,6 +570,12 @@ jobs:
       - name: Materialize shared benchmark inputs
         run: ./materialize-benchmark-inputs.sh
 
+      - name: Install Hyperscan build prerequisites
+        if: runner.os == 'Linux' && runner.arch == 'X64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libboost-dev ragel
+
       - name: Compile native C++ regex benchmarks
         run: |
           mkdir -p safere-benchmarks/cpp/build
@@ -603,6 +609,24 @@ jobs:
           safere-benchmarks/cpp/build/pcre2_jit_benchmark \
             --manifest safere-benchmarks/target/benchmark-corpus/manifest.json \
             --list-exclusions ReplaceBenchmark
+
+      - name: Check Hyperscan build and benchmark coverage
+        if: runner.os == 'Linux' && runner.arch == 'X64'
+        run: |
+          engine=safere-benchmarks/cpp/build/hyperscan_benchmark
+          manifest=safere-benchmarks/target/benchmark-corpus/manifest.json
+          "$engine" --build-info
+          for workload in RegexBenchmark.emailFind CompileBenchmark.compileSimple PatternSetBenchmark.anchoredMatch.16; do
+            result=$("$engine" --manifest "$manifest" --smoke "$workload")
+            echo "$result"
+            jq -es --arg id "$workload" 'any(.[]; .engine == "hyperscan" and .benchmark == $id)' <<< "$result"
+          done
+          "$engine" --manifest "$manifest" --list-exclusions RepeatedClassFindBenchmark.lines.1024 |
+            grep -F 'findAllCount'
+
+      - name: Check Hyperscan platform exclusion
+        if: runner.os != 'Linux' || runner.arch != 'X64'
+        run: test ! -e safere-benchmarks/cpp/build/hyperscan_benchmark
 
   benchmark-smoke-test-go:
     needs: [changes, prepare-maven-cache]

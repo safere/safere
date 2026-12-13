@@ -22,7 +22,7 @@ Before execution, each benchmark runner invokes the central materializer. It
 writes a resolved manifest and exact UTF-8 inputs under
 `target/benchmark-corpus/` for the regular corpus; an explicitly selected
 investigation uses `target/investigations/NAME/corpus/`.
-Java, C++ RE2, PCRE2 JIT, Go, Rust, .NET, and future
+Java, C++ RE2, PCRE2 JIT, Hyperscan on Linux x86-64, Go, Rust, .NET, and future
 harnesses read only those generated artifacts; they do not read or interpret
 `benchmark-data.json`.
 Java string engines decode input files as UTF-8 during benchmark setup, while

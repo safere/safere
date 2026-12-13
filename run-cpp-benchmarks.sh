@@ -2,14 +2,15 @@
 # Copyright (c) 2025 Eddie Aftandilian. Licensed under the MIT License.
 # See LICENSE file in the project root for details.
 #
-# Build and run native C++ RE2 and PCRE2 JIT benchmarks.
+# Build and run native C++ RE2, PCRE2 JIT, and Hyperscan benchmarks.
 #
 # Usage:
 #   ./run-cpp-benchmarks.sh                    # run all benchmarks
 #   ./run-cpp-benchmarks.sh RegexBenchmark     # run matching benchmarks
 #   ./run-cpp-benchmarks.sh --engine pcre2-jit RegexBenchmark
 #
-# Prerequisites: CMake >= 3.15, C++17 compiler.
+# Prerequisites: CMake >= 3.15 and a C++17 compiler. Hyperscan also requires
+# Boost headers, Python 3, and Ragel on Linux x86-64.
 # Set SAFERE_CPP_UPDATES_DISCONNECTED=OFF once after changing a dependency tag
 # to fetch revisions that are not yet available in the existing build directory.
 
@@ -24,7 +25,7 @@ ENGINE="all"
 
 if [ "${1:-}" = "--engine" ]; then
   if [ $# -lt 2 ]; then
-    echo "ERROR: --engine requires all, re2, or pcre2-jit" >&2
+    echo "ERROR: --engine requires all, re2, pcre2-jit, or hyperscan" >&2
     exit 2
   fi
   ENGINE="$2"
@@ -32,7 +33,7 @@ if [ "${1:-}" = "--engine" ]; then
 fi
 
 case "$ENGINE" in
-  all|re2|pcre2-jit) ;;
+  all|re2|pcre2-jit|hyperscan) ;;
   *)
     echo "ERROR: unknown native C++ benchmark engine: $ENGINE" >&2
     exit 2
@@ -40,6 +41,18 @@ case "$ENGINE" in
 esac
 
 safere_reserve_machine
+
+RUN_HYPERSCAN=false
+if [ "$ENGINE" = "all" ] || [ "$ENGINE" = "hyperscan" ]; then
+  if [ "$(uname -sm)" = "Linux x86_64" ]; then
+    RUN_HYPERSCAN=true
+  elif [ "$ENGINE" = "hyperscan" ]; then
+    echo "ERROR: Hyperscan benchmarks require Linux x86-64" >&2
+    exit 1
+  else
+    echo "Skipping Hyperscan on $(uname -sm) (requires Linux x86-64)" >&2
+  fi
+fi
 
 echo "=== Materializing shared benchmark inputs ==="
 "$SCRIPT_DIR/materialize-benchmark-inputs.sh"
@@ -49,14 +62,26 @@ mkdir -p "$BUILD_DIR"
 # Reuse already fetched revisions without checking the network for updates.
 # Missing dependencies are still downloaded on a fresh build.
 cmake -S "$CPP_DIR" -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE=Release \
-  -DFETCHCONTENT_UPDATES_DISCONNECTED="${SAFERE_CPP_UPDATES_DISCONNECTED:-ON}" -Wno-dev 2>&1 | tail -3
-cmake --build "$BUILD_DIR" -j8 2>&1 | tail -3
+  -DSAFERE_BUILD_HYPERSCAN="$RUN_HYPERSCAN" \
+  -DFETCHCONTENT_UPDATES_DISCONNECTED="${SAFERE_CPP_UPDATES_DISCONNECTED:-ON}" -Wno-dev | tail -3
+case "$ENGINE" in
+  all) target=all ;;
+  re2) target=re2_benchmark ;;
+  pcre2-jit) target=pcre2_jit_benchmark ;;
+  hyperscan) target=hyperscan_benchmark ;;
+esac
+cmake --build "$BUILD_DIR" -j8 --target "$target" | tail -3
 
 if [ "$ENGINE" = "all" ] || [ "$ENGINE" = "re2" ]; then
   "$BUILD_DIR/re2_benchmark" --cold-self-test
 fi
 if [ "$ENGINE" = "all" ] || [ "$ENGINE" = "pcre2-jit" ]; then
   "$BUILD_DIR/pcre2_jit_benchmark" --cold-self-test
+fi
+if [ "$RUN_HYPERSCAN" = true ]; then
+  build_info="$("$BUILD_DIR/hyperscan_benchmark" --build-info)"
+  echo "Hyperscan build: $build_info"
+  "$BUILD_DIR/hyperscan_benchmark" --cold-self-test
 fi
 
 if [ "$ENGINE" = "all" ] || [ "$ENGINE" = "re2" ]; then
@@ -67,4 +92,9 @@ fi
 if [ "$ENGINE" = "all" ] || [ "$ENGINE" = "pcre2-jit" ]; then
   echo "=== Running PCRE2 JIT benchmarks ==="
   "$BUILD_DIR/pcre2_jit_benchmark" --manifest "$MANIFEST_FILE" "$@"
+fi
+
+if [ "$RUN_HYPERSCAN" = true ]; then
+  echo "=== Running Hyperscan benchmarks ==="
+  "$BUILD_DIR/hyperscan_benchmark" --manifest "$MANIFEST_FILE" "$@"
 fi

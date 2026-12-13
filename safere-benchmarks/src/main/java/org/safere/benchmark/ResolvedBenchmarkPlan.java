@@ -72,6 +72,7 @@ final class ResolvedBenchmarkPlan {
     DeclarativeBenchmarkPlan plan = DeclarativeBenchmarkPlan.parse(planData);
     PatternProfiles patternProfiles =
         PatternProfiles.parse(normalizedBenchmarkData.get("patternProfiles"))
+            .withFallback("hyperscan", "pcre2")
             .withFallback("re2-cpp", "re2")
             .withFallback("go-regexp", "re2");
     PatternProfiles replacementProfiles =
@@ -168,6 +169,44 @@ final class ResolvedBenchmarkPlan {
             false,
             withoutReplacement(PORTABLE_OPERATIONS),
             PORTABLE_MODES));
+    result.add(
+        new Engine(
+            "hyperscan",
+            "hyperscan",
+            "cpp",
+            "hyperscan",
+            "hyperscan",
+            new DeclarativeBenchmarkPlan.EngineDeclaration(
+                "hyperscan",
+                DeclarativeBenchmarkPlan.InputRepresentation.PREEXISTING_UTF8,
+                EnumSet.of(
+                    DeclarativeBenchmarkPlan.Feature.FIND,
+                    DeclarativeBenchmarkPlan.Feature.EXISTENCE_PREDICATE,
+                    DeclarativeBenchmarkPlan.Feature.MATCHES,
+                    DeclarativeBenchmarkPlan.Feature.LOOKING_AT,
+                    DeclarativeBenchmarkPlan.Feature.MATCHER_STATE,
+                    DeclarativeBenchmarkPlan.Feature.REGIONS,
+                    DeclarativeBenchmarkPlan.Feature.PATTERN_SET,
+                    DeclarativeBenchmarkPlan.Feature.UTF8_INPUT,
+                    DeclarativeBenchmarkPlan.Feature.LINEAR_TIME),
+                EnumSet.noneOf(DeclarativeBenchmarkPlan.Flag.class),
+                true),
+            EnumSet.of(
+                DeclarativeBenchmarkPlan.Operation.FIND,
+                DeclarativeBenchmarkPlan.Operation.EXISTS,
+                DeclarativeBenchmarkPlan.Operation.FIND_IN_WINDOW,
+                DeclarativeBenchmarkPlan.Operation.MATCHES,
+                DeclarativeBenchmarkPlan.Operation.LOOKING_AT,
+                DeclarativeBenchmarkPlan.Operation.MATCHES_CORPUS,
+                DeclarativeBenchmarkPlan.Operation.COMPILE,
+                DeclarativeBenchmarkPlan.Operation.COMPILE_AND_FIND,
+                DeclarativeBenchmarkPlan.Operation.COMPILE_AND_MATCHES,
+                DeclarativeBenchmarkPlan.Operation.PATTERN_SET_MATCHES),
+            EnumSet.of(
+                DeclarativeBenchmarkPlan.MeasurementMode.AVERAGE_TIME,
+                DeclarativeBenchmarkPlan.MeasurementMode.COMPILE_ONLY,
+                DeclarativeBenchmarkPlan.MeasurementMode.SINGLE_SHOT_COLD_START),
+            Set.of("0")));
     result.add(
         portableEngine(
             "go_regexp",

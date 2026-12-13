@@ -35,9 +35,12 @@ Benchmark classes have no `@Fork`, `@Warmup`, or `@Measurement` annotations
 # Longer confirmation collection
 ./collect-benchmark-results.sh --long
 
-# Add cross-runtime engines
+# Add cross-runtime engines (see the Linux x86-64 prerequisites below)
 ./collect-benchmark-results.sh --cross-language
 ```
+
+On Linux x86-64, install the [Hyperscan build dependencies](CROSS_RUNTIME_ENGINES.md#hyperscan)
+before running the full C++ suite or a cross-language collection.
 
 Arguments after the mode flag are passed directly to JMH as benchmark regex
 filters.
@@ -91,7 +94,7 @@ build directory. Subsequent runs can use the default disconnected setting.
   JDK, RE2/J, and RE2-FFM
   results from SafeRE's suite, then SafeRE/JDK results from the external
   OpenJDK-derived suite. Use `./collect-benchmark-results.sh --cross-language`
-  only when broader C++ RE2, PCRE2 JIT, Go `regexp`, Rust `regex`, and .NET
+  only when broader C++ RE2, PCRE2 JIT, Hyperscan on Linux x86-64, Go `regexp`, Rust `regex`, and .NET
   non-backtracking context is explicitly needed.
 - **OpenJDK-derived benchmarks stay external.** Their GPL-2.0-only repository
   must be checked out separately and must not be vendored or added to SafeRE's

@@ -202,6 +202,44 @@ class ResolvedBenchmarkPlanTest {
   }
 
   @Test
+  void hyperscanPlansBooleanSearchCompilationAndMatchingPatternIds() throws IOException {
+    Path source =
+        Files.exists(Path.of("benchmark-data.json"))
+            ? Path.of("benchmark-data.json")
+            : Path.of("safere-benchmarks", "benchmark-data.json");
+    JsonObject plan =
+        ResolvedBenchmarkPlan.create(
+            PatternProfiles.normalizeInline(
+                JsonParser.parseString(Files.readString(source)).getAsJsonObject()));
+    for (String workload :
+        List.of(
+            "RegexBenchmark.literalMatch",
+            "ApplicationBenchmark.uuidValidation",
+            "ExistenceStartBenchmark.wide.singleLine.768",
+            "MatcherApiBenchmark.lookingAt",
+            "Utf8MatchingBenchmark.window",
+            "CompileBenchmark.compileSimple",
+            "CompileBenchmark.compileAndFindBoundedRepeatGap",
+            "ShiftDfaBenchmark.compileAndMatches.trueFalse.match")) {
+      assertThat(entry(plan, workload + "@hyperscan").get("status").getAsString())
+          .as(workload)
+          .isEqualTo("runnable");
+    }
+    for (String anchor : List.of("anchored", "unanchored")) {
+      for (String outcome : List.of("Match", "NoMatch")) {
+        for (int count : List.of(4, 16, 64)) {
+          String id = "PatternSetBenchmark." + anchor + outcome + "." + count + "@hyperscan";
+          JsonObject row = entry(plan, id);
+          assertThat(row.get("status").getAsString()).as(id).isEqualTo("runnable");
+          JsonObject arguments = row.getAsJsonObject("arguments");
+          assertThat(arguments.get("anchor").getAsString()).isEqualTo(anchor);
+          assertThat(arguments.get("patternCount").getAsInt()).isEqualTo(count);
+        }
+      }
+    }
+  }
+
+  @Test
   void nativeColdUnicodeRowsKeepExactSyntaxAndExcludeUnsupportedOptions() throws IOException {
     Path benchmarkDirectory =
         Files.exists(Path.of("benchmark-data.json")) ? Path.of(".") : Path.of("safere-benchmarks");
@@ -209,7 +247,7 @@ class ResolvedBenchmarkPlanTest {
         JsonParser.parseString(Files.readString(benchmarkDirectory.resolve("benchmark-data.json")))
             .getAsJsonObject();
     JsonObject plan = ResolvedBenchmarkPlan.create(PatternProfiles.normalizeInline(data));
-    for (String engine : List.of("re2_cpp", "pcre2_jit", "go_regexp", "rust_regex")) {
+    for (String engine : List.of("re2_cpp", "pcre2_jit", "hyperscan", "go_regexp", "rust_regex")) {
       List<JsonObject> rows =
           plan.getAsJsonArray("entries").asList().stream()
               .map(JsonObject.class::cast)
@@ -254,7 +292,7 @@ class ResolvedBenchmarkPlanTest {
                   .get("kind")
                   .getAsString())
           .isEqualTo("unsupportedFeature");
-      if (engine.equals("re2_cpp") || engine.equals("go_regexp")) {
+      if (Set.of("re2_cpp", "go_regexp", "hyperscan").contains(engine)) {
         assertThat(
                 entry(plan, "UnicodeFirstCompileBenchmark.firstCompile.alphabetic.0@" + engine)
                     .getAsJsonObject("exclusion")

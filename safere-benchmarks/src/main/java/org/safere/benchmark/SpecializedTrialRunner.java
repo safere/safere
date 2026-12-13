@@ -40,7 +40,7 @@ final class SpecializedTrialRunner implements AutoCloseable {
     trial.variant().validateScanProvider();
     DeclarativeBenchmarkPlan.ExpandedWorkload workload = trial.workload();
     return switch (workload.operation()) {
-      case PATTERN_SET_MATCHES -> new SpecializedTrialRunner(patternSet(workload), false);
+      case PATTERN_SET_MATCHES -> patternSet(workload, inputString(workload));
       case UTF8_CAPTURE_BOUNDS -> new SpecializedTrialRunner(captureBounds(workload), false);
       case UTF8_DECODE_FIND -> new SpecializedTrialRunner(decodeFind(workload), false);
       case UTF8_REPLACEMENT -> new SpecializedTrialRunner(utf8Replacement(workload), false);
@@ -57,7 +57,8 @@ final class SpecializedTrialRunner implements AutoCloseable {
     };
   }
 
-  private static Task patternSet(DeclarativeBenchmarkPlan.ExpandedWorkload workload) {
+  static SpecializedTrialRunner patternSet(
+      DeclarativeBenchmarkPlan.ExpandedWorkload workload, String input) {
     String anchor = stringArgument(workload, "anchor", "unanchored");
     int patternCount = integerArgument(workload, "patternCount", workload.patterns().size());
     PatternSet.Anchor patternAnchor =
@@ -67,8 +68,20 @@ final class SpecializedTrialRunner implements AutoCloseable {
       builder.add(workload.patterns().get(i % workload.patterns().size()));
     }
     PatternSet patternSet = builder.compile();
-    String input = inputString(workload);
-    return blackhole -> blackhole.consume(patternSet.match(input));
+    if (workload.resultConsumption() == DeclarativeBenchmarkPlan.ResultConsumption.BOOLEAN) {
+      if (workload.expected() != null) {
+        boolean expected = workload.expected().value().getAsBoolean();
+        boolean actual = patternSet.matches(input);
+        if (actual != expected) {
+          throw new IllegalStateException(
+              workload.id() + " expected " + expected + " but got " + actual);
+        }
+      }
+      return new SpecializedTrialRunner(
+          blackhole -> blackhole.consume(patternSet.matches(input)), false);
+    }
+    return new SpecializedTrialRunner(
+        blackhole -> blackhole.consume(patternSet.match(input)), false);
   }
 
   private static Task captureBounds(DeclarativeBenchmarkPlan.ExpandedWorkload workload) {

@@ -80,3 +80,61 @@ if(BUILD_TESTING)
   add_test(NAME pcre2_jit_benchmark_self_test
            COMMAND pcre2_jit_benchmark --engine-self-test)
 endif()
+
+# Intel Hyperscan's fat runtime requires Linux on x86. Keep its legacy
+# CMake policies and compiler flags isolated from the other dependencies.
+option(SAFERE_BUILD_HYPERSCAN "Include Hyperscan on Linux x86-64" ON)
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR
+   NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+  message(STATUS "Skipping Hyperscan: requires Linux x86-64")
+elseif(SAFERE_BUILD_HYPERSCAN)
+  include(ExternalProject)
+  include(CheckCCompilerFlag)
+  check_c_compiler_flag("-march=skylake-avx512" HS_AVX512)
+  check_c_compiler_flag("-march=icelake-server" HS_VBMI)
+  find_program(RAGEL_EXECUTABLE ragel)
+  find_path(BOOST_HEADERS boost/version.hpp)
+  if(NOT RAGEL_EXECUTABLE OR NOT BOOST_HEADERS)
+    message(FATAL_ERROR "Hyperscan requires Ragel and Boost headers (Ubuntu: libboost-dev ragel)")
+  endif()
+
+  set(hs_revision bc3b191ab56055e8560c7cdc161c289c4d76e3d2) # v5.4.2
+  set(hs_root "${CMAKE_CURRENT_BINARY_DIR}/_deps/hyperscan")
+  set(hs_library "${hs_root}/build/lib/libhs.a")
+  ExternalProject_Add(hyperscan_project
+    GIT_REPOSITORY https://github.com/intel/hyperscan.git
+    GIT_TAG ${hs_revision}
+    UPDATE_DISCONNECTED ${FETCHCONTENT_UPDATES_DISCONNECTED}
+    SOURCE_DIR "${hs_root}/source"
+    BINARY_DIR "${hs_root}/build"
+    CMAKE_ARGS
+      -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+      -DCMAKE_BUILD_TYPE=Release
+      -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
+      -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+      -DRAGEL=${RAGEL_EXECUTABLE}
+      -DBOOST_ROOT=${BOOST_HEADERS}/..
+      -DBUILD_SHARED_LIBS=OFF
+      -DBUILD_EXAMPLES=OFF
+      -DFAT_RUNTIME=ON
+      -DBUILD_AVX512:BOOL=${HS_AVX512}
+      -DBUILD_AVX512VBMI:BOOL=${HS_VBMI}
+    BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target hs --parallel 6
+    BUILD_BYPRODUCTS "${hs_library}"
+    INSTALL_COMMAND ""
+  )
+
+  add_executable(hyperscan_benchmark native_regex_benchmark.cc)
+  add_dependencies(hyperscan_benchmark hyperscan_project)
+  target_compile_definitions(hyperscan_benchmark PRIVATE
+    SAFERE_HYPERSCAN SAFERE_HS_REVISION="${hs_revision}")
+  target_include_directories(hyperscan_benchmark PRIVATE
+    "${hs_root}/source/src" "${hs_root}/build")
+  target_link_libraries(hyperscan_benchmark "${hs_library}" nlohmann_json::nlohmann_json)
+  if(BUILD_TESTING)
+    add_test(NAME hyperscan_benchmark_self_test
+             COMMAND hyperscan_benchmark --engine-self-test)
+    add_test(NAME hyperscan_cold_compile_self_test
+             COMMAND hyperscan_benchmark --cold-self-test)
+  endif()
+endif()

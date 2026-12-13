@@ -28,8 +28,10 @@ On a shared development machine, prefix Maven commands with
 ./tools/machine-run -- mvn -pl safere javadoc:javadoc
 ```
 
-Optional native benchmark engines have additional prerequisites; see
-[benchmark runners](../safere-benchmarks/README.md).
+See the [native benchmark prerequisites](../safere-benchmarks/CROSS_RUNTIME_ENGINES.md#shared-prerequisites)
+before running cross-language benchmarks. On Linux x86-64, the full C++ suite
+also needs [Boost headers and Ragel to build Hyperscan](../safere-benchmarks/CROSS_RUNTIME_ENGINES.md#hyperscan).
+Java-only benchmarks and focused RE2 or PCRE2 runs can skip those packages.
 
 ## Docker development environment
 

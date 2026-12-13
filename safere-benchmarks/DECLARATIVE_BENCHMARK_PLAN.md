@@ -155,7 +155,9 @@ and `go-regexp` replacements where adjacent text makes a Java
 capture reference ambiguous; and Rust `regex` selects `rust-regex` for both
 kinds. PCRE2 JIT selects `pcre2` for both kinds; this remains separate from
 `re2` because PCRE2 accepts some Java-canonical forms that RE2 does not, while
-other forms need PCRE2-specific equivalents. If the selected profile has no
+other forms need PCRE2-specific equivalents. Hyperscan selects `hyperscan`
+patterns and inherits `pcre2` alternates unless a pattern declares a Hyperscan
+override. If the selected profile has no
 entry for a Java syntax value, the materializer uses the Java value unchanged.
 An alternate may instead declare `unsupported: true` and a reason when the
 same semantics cannot be expressed in that dialect; the corresponding
@@ -279,10 +281,10 @@ group's literal text (or empty text for a nonparticipating group). The Java and
 group metadata. This operation is supported by SafeRE String, JDK String, Rust
 regex, and .NET; adapters without a capture-aware callback operation are excluded.
 `exists` measures each engine's matcher-free existence check:
-`Pattern.asPredicate().test` for SafeRE String and JDK String, and
-`Pattern.find(Utf8Input)` for SafeRE UTF-8. `find` instead calls `matcher().find()`
-for String variants. Adapters without an existence predicate (RE2/J, RE2 FFM, and
-the native runners) are excluded.
+`Pattern.asPredicate().test` for SafeRE String and JDK String, `Pattern.find(Utf8Input)`
+for SafeRE UTF-8, and a block scan that stops at the first match for Hyperscan.
+`find` calls `matcher().find()` for String variants. The planner excludes adapters
+without an existence predicate.
 Split operations accept `limit`;
 PatternSet operations require `anchor` with `anchored` or `unanchored` and may
 declare `patternCount`; flagged compilation uses `flagSet`; rotating UTF-16

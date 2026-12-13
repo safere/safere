@@ -7,7 +7,7 @@ Run commands from the repository root. Read the
 SafeRE includes a [JMH](https://github.com/openjdk/jmh) benchmark suite in the
 `safere-benchmarks` module, comparing SafeRE against `java.util.regex` (JDK),
 [RE2/J](https://github.com/google/re2j), RE2-FFM (C++ RE2 via Java
- [FFM API](https://openjdk.org/jeps/454)), C++ RE2, PCRE2 JIT, Go `regexp`, and
+ [FFM API](https://openjdk.org/jeps/454)), C++ RE2, PCRE2 JIT, Hyperscan on Linux x86-64, Go `regexp`,
  Rust [`regex`](https://crates.io/crates/regex), and .NET's non-backtracking
  regex engine.
 The suite includes focused microbenchmarks, data-driven application workloads,
@@ -215,8 +215,9 @@ important comparisons:
 ./collect-benchmark-results.sh --long
 ```
 
-Use the cross-language mode only when you need broader ecosystem context from
-C++ RE2, PCRE2 JIT, Go `regexp`, Rust `regex`, and .NET non-backtracking:
+Cross-language mode adds C++ RE2, PCRE2 JIT, Go `regexp`, Rust `regex`, and
+.NET non-backtracking. On Linux x86-64 it also builds Hyperscan. Install
+the [Hyperscan build dependencies](CROSS_RUNTIME_ENGINES.md#hyperscan) first.
 
 ```bash
 ./collect-benchmark-results.sh --cross-language
@@ -297,6 +298,9 @@ dotnet-results.jsonl
 cross-runtime-tables.md
 ```
 
+On Linux x86-64, `hyperscan-build.json` records the linked Hyperscan version,
+source revision, and compiled SIMD variants.
+
 `normalized-results.jsonl` combines the parsed Java and selected native
 measurements into the common engine/benchmark/score/error/unit schema used by
 the comparison tooling. Reviewed result sets supporting published claims are
@@ -374,11 +378,13 @@ explicitly only when optimizing crosscheck:
 
 ### Cross-Runtime Benchmarks
 
-The benchmark suite includes C++ RE2, PCRE2 JIT, Go `regexp`, Rust `regex`, and
+The benchmark suite includes C++ RE2, PCRE2 JIT, Hyperscan on Linux x86-64, Go `regexp`, Rust `regex`, and
 .NET non-backtracking harnesses for cross-language comparison. Each runner
 executes every workload implemented by its adapter when no filter is supplied.
-The C++ engines share one workload harness, so PCRE2 does not use a narrower
-workload allowlist than RE2.
+The C++ engines share one harness. On Linux x86-64, the full C++ runner
+requires [Boost headers and Ragel](CROSS_RUNTIME_ENGINES.md#hyperscan) to
+build Hyperscan from pinned source.
+Focused RE2 and PCRE2 runs do not require these dependencies.
 
 Toolchain requirements, installation links, per-engine commands, JIT
 requirements, memory-platform limits, and smoke-test instructions are in
@@ -398,6 +404,7 @@ for profile mappings and validation rules.
 ./run-cpp-benchmarks.sh                    # all native C++ benchmarks
 ./run-cpp-benchmarks.sh --engine re2
 ./run-cpp-benchmarks.sh --engine pcre2-jit
+./run-cpp-benchmarks.sh --engine hyperscan
 ./run-cpp-benchmarks.sh Regex Application  # specific benchmark groups
 
 # Go regexp benchmarks
@@ -436,13 +443,14 @@ python3 safere-benchmarks/scripts/compare-benchmarks.py \
 ```
 
 Add the cross-runtime JSON-lines files when comparing cross-language results.
-The C++ file contains both `re2_cpp` and `pcre2_jit` records:
+The C++ file contains `re2_cpp` and `pcre2_jit` records. On Linux x86-64 it
+also contains `hyperscan` records. Omit that column on other platforms.
 
 ```bash
 python3 safere-benchmarks/scripts/compare-benchmarks.py \
   --jmh jmh-output.txt \
   --json cpp-results.jsonl go-results.jsonl rust-results.jsonl dotnet-results.jsonl \
-  --engines safere,jdk,re2j,re2_ffm,re2_cpp,pcre2_jit,go,rust,dotnet_nonbacktracking
+  --engines safere,jdk,re2j,re2_ffm,re2_cpp,pcre2_jit,hyperscan,go,rust,dotnet_nonbacktracking
 ```
 
 To distinguish absent results from declared exclusions, include the report plan:

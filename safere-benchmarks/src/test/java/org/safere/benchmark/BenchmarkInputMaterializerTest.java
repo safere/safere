@@ -20,6 +20,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -227,6 +228,15 @@ class BenchmarkInputMaterializerTest {
     assertThat(expectedWorkloadIds).hasSizeGreaterThanOrEqualTo(MINIMUM_EXPANDED_WORKLOADS);
     assertThat(workloadIds).containsExactlyInAnyOrderElementsOf(expectedWorkloadIds);
     Set<String> engineIds = declarationIds(executionPlan.getAsJsonArray("engines"));
+    JsonObject search = executionEntry(executionPlan, "RegexBenchmark.emailFind@hyperscan");
+    assertThat(search.get("status").getAsString()).isEqualTo("runnable");
+    assertThat(search.get("inputRepresentation").getAsString()).isEqualTo("preexistingUtf8");
+    assertThat(
+            executionEntry(executionPlan, "RepeatedClassFindBenchmark.lines.1024@hyperscan")
+                .getAsJsonObject("exclusion")
+                .get("kind")
+                .getAsString())
+        .isEqualTo("unsupportedOperation");
     Set<String> expectedExecutionIds = new LinkedHashSet<>();
     for (String workloadId : workloadIds) {
       for (String engineId : engineIds) {
@@ -256,7 +266,9 @@ class BenchmarkInputMaterializerTest {
         .isEqualTo("unsupportedSyntax");
     for (String input : new String[] {"absent", "late"}) {
       for (String engineId :
-          new String[] {"re2_cpp", "go_regexp", "pcre2_jit", "dotnet_nonbacktracking"}) {
+          new String[] {
+            "re2_cpp", "go_regexp", "pcre2_jit", "hyperscan", "dotnet_nonbacktracking"
+          }) {
         JsonObject excludedAlphabetic =
             executionEntry(
                 executionPlan, "UnicodePrefixBenchmark.alphabetic." + input + ".1024@" + engineId);
@@ -293,13 +305,15 @@ class BenchmarkInputMaterializerTest {
                   .get(0)
                   .getAsString())
           .isEqualTo("[\\x{4E00}-\\x{9FFF}]+[0-9]+");
-      assertThat(
-              executionEntry(
-                      executionPlan, "UnicodePrefixBenchmark.cjk." + input + ".1024@pcre2_jit")
-                  .getAsJsonArray("patterns")
-                  .get(0)
-                  .getAsString())
-          .isEqualTo("[\\x{4E00}-\\x{9FFF}]+[0-9]+");
+      for (String engine : List.of("pcre2_jit", "hyperscan")) {
+        assertThat(
+                executionEntry(
+                        executionPlan, "UnicodePrefixBenchmark.cjk." + input + ".1024@" + engine)
+                    .getAsJsonArray("patterns")
+                    .get(0)
+                    .getAsString())
+            .isEqualTo("[\\x{4E00}-\\x{9FFF}]+[0-9]+");
+      }
       assertThat(
               executionEntry(
                       executionPlan,

@@ -14651,6 +14651,10 @@
               "java": "\\p{IsAlphabetic}+",
               "alternates": {
                 "re2": {"unsupported": true, "reason": "RE2 and Go regexp do not expose Java's IsAlphabetic property"},
+                "hyperscan": {
+                  "unsupported": true,
+                  "reason": "Hyperscan does not support the Alphabetic binary property"
+                },
                 "pcre2": {"pattern": "\\p{Alphabetic}+", "reason": "PCRE2 omits Java's Is prefix"},
                 "rust-regex": {"pattern": "\\p{Alphabetic}+", "reason": "Rust regex omits Java's Is prefix"}
               }
@@ -14662,6 +14666,10 @@
               "java": "\\p{IsEmoji}+",
               "alternates": {
                 "re2": {"unsupported": true, "reason": "RE2 and Go regexp do not expose Java's IsEmoji property"},
+                "hyperscan": {
+                  "unsupported": true,
+                  "reason": "Hyperscan does not support the Emoji binary property"
+                },
                 "pcre2": {"pattern": "\\p{Emoji}+", "reason": "PCRE2 omits Java's Is prefix"},
                 "rust-regex": {"pattern": "\\p{Emoji}+", "reason": "Rust regex omits Java's Is prefix"}
               }
@@ -14673,6 +14681,10 @@
               "java": "\\p{IsExtended_Pictographic}+",
               "alternates": {
                 "re2": {"unsupported": true, "reason": "RE2 and Go regexp do not expose Java's Extended_Pictographic property"},
+                "hyperscan": {
+                  "unsupported": true,
+                  "reason": "Hyperscan does not support the Extended_Pictographic binary property"
+                },
                 "pcre2": {"pattern": "\\p{Extended_Pictographic}+", "reason": "PCRE2 omits Java's Is prefix"},
                 "rust-regex": {"pattern": "\\p{Extended_Pictographic}+", "reason": "Rust regex omits Java's Is prefix"}
               }
@@ -14686,6 +14698,10 @@
                 "re2": {
                   "pattern": "\\p{Latin}+",
                   "reason": "RE2 uses bare Unicode script names"
+                },
+                "hyperscan": {
+                  "pattern": "\\p{Latin}+",
+                  "reason": "Hyperscan uses bare Unicode script names"
                 },
                 "pcre2": {
                   "pattern": "\\p{sc=Latin}+",
@@ -14702,6 +14718,10 @@
                 "re2": {
                   "pattern": "\\p{Han}+",
                   "reason": "RE2 uses bare Unicode script names"
+                },
+                "hyperscan": {
+                  "pattern": "\\p{Han}+",
+                  "reason": "Hyperscan uses bare Unicode script names"
                 },
                 "pcre2": {
                   "pattern": "\\p{sc=Han}+",
@@ -18835,6 +18855,10 @@
               "unsupported": true,
               "reason": "PCRE2 does not expose the Unicode Alphabetic binary property"
             },
+            "hyperscan": {
+              "unsupported": true,
+              "reason": "Hyperscan does not support the Unicode Alphabetic binary property"
+            },
             "dotnet": {
               "unsupported": true,
               "reason": ".NET does not expose Java's IsAlphabetic Unicode property"
@@ -18885,6 +18909,10 @@
             "pcre2": {
               "unsupported": true,
               "reason": "PCRE2 does not expose the Unicode Alphabetic binary property"
+            },
+            "hyperscan": {
+              "unsupported": true,
+              "reason": "Hyperscan does not support the Unicode Alphabetic binary property"
             },
             "dotnet": {
               "unsupported": true,
@@ -20557,6 +20585,10 @@
               "unsupported": true,
               "reason": "Rust regex does not accept this Java octal escape spelling by default"
             },
+            "hyperscan": {
+              "unsupported": true,
+              "reason": "Hyperscan does not accept Java Unicode escapes"
+            },
             "pcre2": {
               "unsupported": true,
               "reason": "PCRE2 default syntax does not accept Java Unicode escapes"
@@ -21063,7 +21095,15 @@
       "id": "NfaEpsilonBenchmark.nullableAssertions.{size}",
       "operation": "matches",
       "patterns": [
-        "(?:[a-z]?(?:\\b?|[,;]))+"
+        {
+          "java": "(?:[a-z]?(?:\\b?|[,;]))+",
+          "alternates": {
+            "hyperscan": {
+              "pattern": "(?:[a-z]?(?:(?:\\b)?|[,;]))+",
+              "reason": "Hyperscan requires a group around a quantified word boundary"
+            }
+          }
+        }
       ],
       "inputs": [
         "nfaEpsilon.words.{size}"

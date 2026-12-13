@@ -33,8 +33,8 @@ engine column. `safere-utf8` remains a distinct column from `safere-string`, and
 `re2-ffm-string-conversion` remains distinct from native cross-runtime RE2 results, so input
 representation and timed conversion boundaries are not erased.
 
-C++ RE2, PCRE2 JIT, Go `regexp`, Rust `regex`, and .NET non-backtracking harnesses run outside the
-JVM and emit JSONL with the same stable workload identities. RE2 and PCRE2 JIT share one C++
+C++ RE2, PCRE2 JIT, Hyperscan on Linux x86-64, Go `regexp`, Rust `regex`, and .NET non-backtracking harnesses run outside the
+JVM and emit JSONL with the same stable workload identities. The C++ engines share one
 workload harness but emit distinct engine IDs. The materialized manifest includes one versioned
 `executionPlan` for Java and native consumers. It contains the complete workload-by-engine join;
 each entry is runnable with exact engine-selected syntax and arguments, or excluded with a durable

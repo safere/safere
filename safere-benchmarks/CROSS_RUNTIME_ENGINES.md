@@ -1,6 +1,6 @@
 # Cross-runtime benchmark engines
 
-The cross-runtime matrix contains native C++ RE2, PCRE2 JIT, Go `regexp`, Rust
+The cross-runtime matrix contains native C++ RE2, PCRE2 JIT, Hyperscan on Linux x86-64, Go `regexp`, Rust
 `regex`, and .NET non-backtracking. All runners read materialized inputs,
 engine-selected patterns and replacement templates, and stable workload
 identities derived from Java-canonical declarations in `benchmark-data.json`. Every runner consumes its rows
@@ -8,7 +8,7 @@ from the same versioned materialized execution plan.
 
 ## Workload coverage
 
-C++ RE2 and PCRE2 JIT compile the same C++ harness. Unless filters are
+RE2, PCRE2 JIT, and Hyperscan compile the same C++ harness. Unless filters are
 supplied, each executable runs every native workload it can support. PCRE2
 does not run `PathologicalBenchmark` workloads because their declarations
 require `linearTime`, which a backtracking engine cannot provide. It also
@@ -18,6 +18,11 @@ not a lack of replacement support. Enabling that coverage across the replacement
 corpus requires a JIT-dispatch and substitution-semantics audit, tracked in
 [#1207](https://github.com/safere/safere/issues/1207). Filters are forwarded
 unchanged to the selected engines.
+
+The C++ harness selects the search operation before timing `find`, `matches`,
+and `matchesCorpus` for all three engines. Earlier runs included JSON plan
+lookups per invocation. Remeasure the baseline before comparing short searches
+across this change.
 
 Go `regexp`, Rust `regex`, and .NET non-backtracking run every entry declared
 runnable for that engine. Every harness can list the plan's explicit
@@ -46,8 +51,9 @@ Install the following:
 | Tool | Requirement | Installation |
 |---|---|---|
 | JDK | JDK 26, matching `.sdkmanrc` | [Eclipse Temurin installation guide](https://adoptium.net/installation/) |
-| Maven | Maven available as `mvn` | [Apache Maven installation guide](https://maven.apache.org/install.html) |
+| Maven | 3.9 or newer, available as `mvn` | [Apache Maven installation guide](https://maven.apache.org/install.html) |
 | Bash | Required by the repository runner scripts | Install [GNU Bash](https://www.gnu.org/software/bash/) from the operating system's package source |
+| Python | 3.9 or newer for the [machine runner](../docs/DEVELOPMENT.md#exclusive-machine-access) | Install `python3` from the operating system's package source |
 
 The first build requires network access because CMake, Go, and Cargo download
 pinned source or module dependencies. No runner installs system packages.
@@ -98,6 +104,78 @@ self-test still checks substitution correctness outside benchmark measurement.
 
 C++ retained-memory rows are explicitly excluded because no portable,
 comparable retained-heap measurement is available across supported hosts.
+
+## Hyperscan
+
+The full C++ runner and cross-language collection require Hyperscan on
+Linux x86-64. The CPU must support SSSE3. On other platforms, the runner
+reports the exclusion and an explicit `--engine hyperscan` request fails.
+Focused RE2 and PCRE2 runs skip the Hyperscan build on every platform.
+
+CMake fetches [Intel Hyperscan 5.4.2](https://github.com/intel/hyperscan/releases/tag/v5.4.2)
+and builds a static release library in an isolated project. You don't need
+to install `libhyperscan-dev`.
+
+If you already run the C++ benchmarks on Ubuntu, add the Boost headers and
+the Ragel state machine compiler.
+
+```bash
+sudo apt update
+sudo apt install libboost-dev ragel
+```
+
+For a fresh Ubuntu 24.04 setup, first install the [shared prerequisites](#shared-prerequisites).
+Then install the full native toolchain. Git fetches the pinned sources.
+The fat runtime build uses `nm` and `objcopy` from Binutils and `rev` from
+`util-linux`.
+
+```bash
+sudo apt update
+sudo apt install build-essential cmake git binutils util-linux libboost-dev ragel
+```
+
+Run the smoke test from the repository root to verify the build. The first
+run needs network access.
+
+```bash
+./run-cpp-benchmarks.sh --engine hyperscan --smoke RegexBenchmark.emailFind
+```
+
+The [fat runtime](https://intel.github.io/hyperscan/dev-reference/getting_started.html#fat-runtime)
+includes AVX2 and enables AVX-512 and AVX-512 VBMI when the compiler supports
+them. The CPU selects a compatible implementation at runtime. The runner logs
+the linked version, source revision, and compiled variants. Cross-language
+collections save this information in `hyperscan-build.json` alongside the results.
+
+List exclusions or run all supported workloads with these commands.
+
+```bash
+./run-cpp-benchmarks.sh --engine hyperscan --list-exclusions
+./run-cpp-benchmarks.sh --engine hyperscan
+```
+
+Hyperscan scans pre-existing UTF-8 bytes in block mode. The adapter stops
+at the first match for `find` and `exists`. It groups the expression and adds
+`\A` for `lookingAt` or both `\A` and `\z` for `matches` and `matchesCorpus`.
+Corpus trials count matching inputs. Window searches use the declared byte
+range without copying the input.
+
+Setup compiles the database for matching trials. The adapter reuses scratch
+space unless the workload requests a fresh matcher per invocation. In that
+case, each timed scan allocates and frees its own scratch space. Steady-state
+and cold compile-only trials compile the database without scratch allocation.
+`compileAndFind` and `compileAndMatches` time compilation, scratch allocation,
+and the first scan together.
+
+`PatternSetBenchmark` uses `hs_compile_multi` with a distinct ID per pattern
+and `HS_FLAG_SINGLEMATCH`. Anchored sets require matches at the start of the
+input. The timed operation collects and sorts all matching IDs, including
+separate IDs for duplicate expressions.
+
+Hyperscan can report overlapping matches and multiple end positions. Counting
+those events would change the meaning of repeated `find`. The planner excludes
+repeated searches, captures, split, replacement, unsupported syntax, and
+Java-specific compile flags.
 
 ## Go `regexp`
 
@@ -157,14 +235,13 @@ Run every workload supported by the .NET adapter, or inspect its exclusions:
 
 ## Smoke tests
 
-CI runs matching and, where supported, memory smoke workloads for every
-engine. Fast local engine self-tests verify compilation, captures, replacement,
+CI runs smoke workloads for the required engines. Fast local engine self-tests verify compilation, captures, replacement,
 and PCRE2 JIT generation:
 
 ```bash
 ./materialize-benchmark-inputs.sh
 cmake -S safere-benchmarks/cpp -B safere-benchmarks/cpp/build \
-  -DCMAKE_BUILD_TYPE=Release -Wno-dev
+  -DCMAKE_BUILD_TYPE=Release -DSAFERE_BUILD_HYPERSCAN=ON -Wno-dev
 cmake --build safere-benchmarks/cpp/build --parallel
 ctest --test-dir safere-benchmarks/cpp/build --output-on-failure
 
