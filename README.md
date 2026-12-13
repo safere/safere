@@ -10,10 +10,11 @@
   within that guarantee. Extensive [validation](docs/TESTING.md) includes JDK
   differential testing, exhaustive sweeps, continuous fuzzing through OSS-Fuzz,
   and regression coverage.
-- **Fast:** On [Rebar](https://github.com/BurntSushi/rebar)'s curated searches,
-  the String API in SafeRE 1.2.0 was 6.34× faster than the JDK regex engine
-  across 34 shared workloads. See the [performance results](#performance) for
-  comparisons and tradeoffs.
+- **Fast:** SafeRE is competitive with leading native regex engines such as
+  C++ RE2. On [Rebar](https://github.com/BurntSushi/rebar)'s curated searches,
+  the SafeRE 1.2.0 String API was 1.36× faster than RE2 across 31 shared
+  workloads and 6.34× faster than the JDK regex engine across 34. See the
+  [performance results](#performance) for comparisons and tradeoffs.
 
 Features include:
 
