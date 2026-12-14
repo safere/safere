@@ -51,6 +51,7 @@ record AstAnalysis(
         named == null ? Map.of() : Collections.unmodifiableMap(named));
   }
 
+  /** Adds the static AST pattern features recorded during {@link #analyze} to {@code features}. */
   void addFeaturesTo(EnumSet<PatternFeature> features) {
     int mask = featureMask;
     if ((mask & FEATURE_BOUNDED_REPEAT) != 0) {

@@ -2591,13 +2591,7 @@ public final class Pattern implements Serializable {
 
   /** Runs {@link #flatReverseDfaProg()} using a test-supplied AST source when preparing. */
   Prog flatReverseDfaProgForTesting(Supplier<Regexp> astSupplier) {
-    Prog frp = flatReverseDfaProg;
-    if (frp != null) {
-      return frp;
-    }
-    if (!reverseDfaPrepared) {
-      prepareReverseDfaProg(astSupplier);
-    }
+    prepareReverseDfaProg(astSupplier);
     return flatReverseDfaProg;
   }
 

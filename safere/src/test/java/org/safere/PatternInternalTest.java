@@ -221,7 +221,21 @@ class PatternInternalTest {
                 | Pattern.MULTILINE
                 | Pattern.UNIX_LINES,
             "123\nXY\nB\n456",
-            "XY\nB"));
+            "XY\nB"),
+        Arguments.of("(?i)[a-z]+b", 0, "123 XYZB 456", "XYZB"),
+        Arguments.of("(?m)^[a-z]+b$", 0, "123\nxyb\n456", "xyb"),
+        Arguments.of("(?s)a.+b", 0, "xa1\n2by", "a1\n2b"),
+        Arguments.of(
+            "(?u)\u043f\u0440\u0438+",
+            Pattern.CASE_INSENSITIVE,
+            "123 \u041f\u0420\u0418\u0418!",
+            "\u041f\u0420\u0418\u0418"),
+        Arguments.of(
+            "(?U)\\w+",
+            0,
+            "!! \u043f\u0440\u0438\u0432\u0435\u0442 !!",
+            "\u043f\u0440\u0438\u0432\u0435\u0442"),
+        Arguments.of("(?x)[a-z]+ # match word\n  b", 0, "123 xyxb 456", "xyxb"));
   }
 
   @ParameterizedTest

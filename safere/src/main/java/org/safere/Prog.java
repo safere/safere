@@ -10,7 +10,6 @@ package org.safere;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
@@ -23,7 +22,9 @@ import java.util.Locale;
  */
 final class Prog {
 
+  /** Mutable instruction list populated prior to {@link #freeze()}; {@code null} once frozen. */
   List<Inst> instructions;
+
   private boolean didFlatten;
   private Inst[] instArray;
   private int start;
@@ -70,13 +71,13 @@ final class Prog {
    */
   private Prog(Prog other, boolean copyInstructions) {
     if (other.instArray != null) {
-      this.instructions = new ArrayList<>(other.instArray.length);
       if (copyInstructions) {
+        this.instructions = new ArrayList<>(other.instArray.length);
         for (Inst inst : other.instArray) {
           this.instructions.add(new Inst(inst));
         }
       } else {
-        Collections.addAll(this.instructions, other.instArray);
+        this.instructions = new ArrayList<>(Arrays.asList(other.instArray));
       }
     } else if (copyInstructions) {
       this.instructions = new ArrayList<>(other.instructions.size());
