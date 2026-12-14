@@ -7,6 +7,8 @@ package org.safere;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.EnumSet;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -26,6 +28,9 @@ class AstAnalysisTest {
     assertThat(analysis.hasUserCaptures()).isFalse();
     assertThat(analysis.minMatchLength()).isEqualTo(0);
     assertThat(analysis.namedGroups()).isEmpty();
+    EnumSet<PatternFeature> features = EnumSet.noneOf(PatternFeature.class);
+    analysis.addFeaturesTo(features);
+    assertThat(features).isEmpty();
   }
 
   @ParameterizedTest
@@ -94,5 +99,63 @@ class AstAnalysisTest {
 
     assertThat(analysis.hasUserCaptures()).isFalse();
     assertThat(analysis.namedGroups()).isEmpty();
+  }
+
+  @Test
+  void featureMaskCapturesAllAstFeaturesIncludingQuantifiedCaptures() {
+    assertThat(featuresOf("abc")).containsExactly(PatternFeature.LITERAL);
+    assertThat(featuresOf("^"))
+        .containsExactlyInAnyOrder(PatternFeature.ANCHOR, PatternFeature.START_ANCHOR);
+    assertThat(featuresOf("$"))
+        .containsExactlyInAnyOrder(PatternFeature.ANCHOR, PatternFeature.END_ANCHOR);
+    assertThat(featuresOf("(?m)^"))
+        .containsExactlyInAnyOrder(PatternFeature.ANCHOR, PatternFeature.START_ANCHOR);
+    assertThat(featuresOf("(?m)$"))
+        .containsExactlyInAnyOrder(PatternFeature.ANCHOR, PatternFeature.END_ANCHOR);
+    assertThat(featuresOf("\\b")).containsExactly(PatternFeature.WORD_BOUNDARY);
+    assertThat(featuresOf("\\B")).containsExactly(PatternFeature.WORD_BOUNDARY);
+    assertThat(featuresOf("\\X")).containsExactly(PatternFeature.GRAPHEME);
+    assertThat(featuresOf("\\b{g}")).containsExactly(PatternFeature.GRAPHEME);
+    assertThat(featuresOf("")).isEmpty();
+    assertThat(featuresOf("[a-z]")).isEmpty();
+    assertThat(featuresOf("\\G")).isEmpty();
+    assertThat(featuresOf("(a+)")).containsExactly(PatternFeature.LITERAL);
+    assertThat(featuresOf("a+(b)")).containsExactly(PatternFeature.LITERAL);
+    assertThat(featuresOf("(a)b+")).containsExactly(PatternFeature.LITERAL);
+    assertThat(featuresOf("(?:a)+")).containsExactly(PatternFeature.LITERAL);
+    assertThat(featuresOf("()+")).containsExactly(PatternFeature.CAPTURES_IN_QUANTIFIER);
+    assertThat(featuresOf("(a)+"))
+        .containsExactlyInAnyOrder(PatternFeature.LITERAL, PatternFeature.CAPTURES_IN_QUANTIFIER);
+    assertThat(featuresOf("(?:(a))?"))
+        .containsExactlyInAnyOrder(PatternFeature.LITERAL, PatternFeature.CAPTURES_IN_QUANTIFIER);
+    assertThat(featuresOf("(a)*"))
+        .containsExactlyInAnyOrder(PatternFeature.LITERAL, PatternFeature.CAPTURES_IN_QUANTIFIER);
+    assertThat(featuresOf("(a){1,2}"))
+        .containsExactlyInAnyOrder(
+            PatternFeature.LITERAL,
+            PatternFeature.BOUNDED_REPEAT,
+            PatternFeature.CAPTURES_IN_QUANTIFIER);
+    assertThat(featuresOf("(a){0}"))
+        .containsExactlyInAnyOrder(
+            PatternFeature.LITERAL,
+            PatternFeature.BOUNDED_REPEAT,
+            PatternFeature.CAPTURES_IN_QUANTIFIER);
+    assertThat(featuresOf("a{2,}"))
+        .containsExactlyInAnyOrder(PatternFeature.LITERAL, PatternFeature.BOUNDED_REPEAT);
+
+    // Implicit group 0 (cap == 0) inside a quantifier does not count as a user capture.
+    Regexp implicitCap = new Regexp(RegexpOp.CAPTURE, 0);
+    implicitCap.cap = 0;
+    implicitCap.subs = List.of(Regexp.literal('a', 0));
+    EnumSet<PatternFeature> implicitFeatures = EnumSet.noneOf(PatternFeature.class);
+    AstAnalysis.analyze(Regexp.repeat(implicitCap, 0, 1, 2)).addFeaturesTo(implicitFeatures);
+    assertThat(implicitFeatures)
+        .containsExactlyInAnyOrder(PatternFeature.LITERAL, PatternFeature.BOUNDED_REPEAT);
+  }
+
+  private static EnumSet<PatternFeature> featuresOf(String regex) {
+    EnumSet<PatternFeature> features = EnumSet.noneOf(PatternFeature.class);
+    AstAnalysis.analyze(Parser.parse(regex, Pattern.toParseFlags(0))).addFeaturesTo(features);
+    return features;
   }
 }

@@ -8,6 +8,7 @@
 package org.safere;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -236,5 +237,80 @@ class ProgTest {
     String s = prog.toString();
     assertThat(s).contains("size=2");
     assertThat(s).contains("captures=1");
+  }
+
+  @Test
+  void freezeReleasesMutableInstructionsAndRejectsRefreeze() {
+    Prog prog = new Prog();
+    int i0 = prog.allocInst();
+    int i1 = prog.allocInst();
+    prog.mutableInst(i0).initCharRange('a', 'z', false, i1);
+    prog.mutableInst(i1).initMatch(0);
+    prog.setStart(i0);
+    prog.setStartUnanchored(i0);
+    assertThat(prog.instructions).isNotNull();
+
+    prog.freeze();
+
+    assertThat(prog.instructions).isNull();
+    assertThat(prog.size()).isEqualTo(2);
+    assertThat(prog.inst(i0).op).isEqualTo(InstOp.CHAR_RANGE);
+    assertThat(prog.frozenInstructions()).hasSize(2);
+    assertThat(prog.dump()).contains("char").contains("match");
+    assertThat(prog.toString()).contains("size=2");
+    assertThatThrownBy(prog::freeze).isInstanceOf(IllegalStateException.class);
+
+    Prog empty = new Prog();
+    empty.freeze();
+    assertThat(empty.instructions).isNull();
+    assertThat(empty.size()).isZero();
+    assertThat(empty.frozenInstructions()).isEmpty();
+  }
+
+  @Test
+  void flattenedCopyAndCopyConstructorWorkOnFrozenAndUnfrozenPrograms() {
+    Prog original = Pattern.compile("(?:ab|cd)+e").prog();
+    String originalDump = original.dump();
+    assertThat(original.instructions).isNull();
+    assertThat(original.didFlatten()).isFalse();
+
+    Prog flat = original.flattenedCopy();
+    assertThat(flat.instructions).isNull();
+    assertThat(flat.didFlatten()).isTrue();
+    assertThat(original.instructions).isNull();
+    assertThat(original.didFlatten()).isFalse();
+    assertThat(original.dump()).isEqualTo(originalDump);
+
+    Prog copied = new Prog(original);
+    assertThat(copied.instructions).isNotNull();
+    copied.mutableInst(0).initMatch(99);
+    assertThat(original.inst(0).op).isEqualTo(InstOp.FAIL);
+
+    Prog manualFlat = new Prog(original);
+    manualFlat.flatten();
+    manualFlat.freeze();
+    assertThat(flat.dump()).isEqualTo(manualFlat.dump());
+    assertThat(manualFlat.instructions).isNull();
+
+    Prog flatAgain = flat.flattenedCopy();
+    assertThat(flatAgain.instructions).isNull();
+    assertThat(flatAgain.didFlatten()).isTrue();
+    assertThat(flatAgain.dump()).isEqualTo(flat.dump());
+
+    Prog unfrozen = new Prog();
+    int u0 = unfrozen.allocInst();
+    int u1 = unfrozen.allocInst();
+    int u2 = unfrozen.allocInst();
+    unfrozen.mutableInst(u0).initFail();
+    unfrozen.mutableInst(u1).initCharRange('x', 'x', false, u2);
+    unfrozen.mutableInst(u2).initMatch(0);
+    unfrozen.setStart(u1);
+    unfrozen.setStartUnanchored(u1);
+    Prog unfrozenCopy = new Prog(unfrozen);
+    unfrozenCopy.mutableInst(u1).initCharRange('y', 'y', false, u2);
+    assertThat(unfrozen.mutableInst(u1).lo).isEqualTo('x');
+    Prog unfrozenFlat = unfrozen.flattenedCopy();
+    assertThat(unfrozenFlat.instructions).isNull();
+    assertThat(unfrozenFlat.didFlatten()).isTrue();
   }
 }

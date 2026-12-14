@@ -1968,7 +1968,7 @@ final class Dfa {
     int[] instsWithoutMatch = stripMatch(s.insts);
 
     // Collect expanded instructions and detect deferred matches in priority order.
-    int[] tempExpanded = new int[prog.instructions.size()];
+    int[] tempExpanded = new int[prog.size()];
     int tempCount = 0;
     boolean hasMatchFromDeferred = false;
     boolean deferredMatchIsPrimary = false;

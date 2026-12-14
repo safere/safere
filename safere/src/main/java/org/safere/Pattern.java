@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.regex.PatternSyntaxException;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
@@ -142,7 +143,6 @@ public final class Pattern implements Serializable {
    */
   private final transient boolean dfaGroupZeroReliable;
 
-  private final transient Regexp ast;
   private final transient AstAnalysis astAnalysis;
   private final transient String prefix;
   private final transient boolean prefixFoldCase;
@@ -224,7 +224,7 @@ public final class Pattern implements Serializable {
 
   /**
    * Whether reverse DFA compilation has been attempted, including failed compilations. Written last
-   * inside {@link #flatReverseDfaProg()} so a {@code true} read publishes {@link
+   * inside {@link #prepareReverseDfaProg} so a {@code true} read publishes {@link
    * #flatReverseDfaProg}, {@link #reverseDfaSetup}, and {@link #contextFreeReverseLanguage}.
    */
   private transient volatile boolean reverseDfaPrepared;
@@ -368,7 +368,6 @@ public final class Pattern implements Serializable {
       this.dfaGroupZeroReliable = prog.numLoopRegs() == 0;
     }
 
-    this.ast = ast;
     this.astAnalysis = astAnalysis;
     this.multiAnchor = multiAnchor != null ? multiAnchor : MultiAnchorDescriptor.NONE;
     this.prefix = this.multiAnchor.prefix();
@@ -2506,7 +2505,9 @@ public final class Pattern implements Serializable {
   /** Re-runs the reverse-inner analysis with every gate's outcome, for tests. */
   ReverseInnerSearch.Analysis reverseInnerAnalysis() {
     return ReverseInnerSearch.analyze(
-        Compiler.prepare(ast).simplifiedSource(), startPlan(), reverseInnerPatternRejection());
+        Compiler.prepare(reparseAst()).simplifiedSource(),
+        startPlan(),
+        reverseInnerPatternRejection());
   }
 
   /** Returns whole-input rejection prefilter, or {@code null}. */
@@ -2583,34 +2584,51 @@ public final class Pattern implements Serializable {
       return frp;
     }
     if (!reverseDfaPrepared) {
-      // Build once, so that reverseDfaSetup always describes the published flatReverseDfaProg
-      // and a failed reverse compile is not retried on every call.
-      synchronized (this) {
-        if (!reverseDfaPrepared) {
-          Compiler.Prepared prepared = Compiler.prepare(ast);
-          Prog graph = Compiler.compile(prepared, true);
-          if (graph != null) {
-            if (graph.numLoopRegs() > 0) {
-              Prog dfaGraph = Compiler.compileForDfa(prepared, true);
-              if (dfaGraph != null) {
-                graph = dfaGraph;
-              }
-            }
-            // The reverse DFA executes only the flattened program.
-            Prog flattened = graph.flattenedCopy();
-            if (supportsDfa(flattened)) {
-              // Share the class table if the forward program supports the same classes.
-              reverseDfaSetup = Dfa.buildSetup(flattened, forwardDfaSetup());
-              contextFreeReverseLanguage =
-                  hasContextFreeLanguage(prog) && hasContextFreeLanguage(flattened);
-              flatReverseDfaProg = flattened;
-            }
-          }
-          reverseDfaPrepared = true;
-        }
-      }
+      prepareReverseDfaProg(null);
     }
     return flatReverseDfaProg;
+  }
+
+  /** Runs {@link #flatReverseDfaProg()} using a test-supplied AST source when preparing. */
+  Prog flatReverseDfaProgForTesting(Supplier<Regexp> astSupplier) {
+    Prog frp = flatReverseDfaProg;
+    if (frp != null) {
+      return frp;
+    }
+    if (!reverseDfaPrepared) {
+      prepareReverseDfaProg(astSupplier);
+    }
+    return flatReverseDfaProg;
+  }
+
+  private void prepareReverseDfaProg(Supplier<Regexp> astSupplier) {
+    // Build once, so that reverseDfaSetup always describes the published flatReverseDfaProg
+    // and a failed reverse compile is not retried on every call.
+    synchronized (this) {
+      if (!reverseDfaPrepared) {
+        Regexp sourceAst = astSupplier != null ? astSupplier.get() : reparseAst();
+        Compiler.Prepared prepared = Compiler.prepare(sourceAst);
+        Prog graph = Compiler.compile(prepared, true);
+        if (graph != null) {
+          if (graph.numLoopRegs() > 0) {
+            Prog dfaGraph = Compiler.compileForDfa(prepared, true);
+            if (dfaGraph != null) {
+              graph = dfaGraph;
+            }
+          }
+          // The reverse DFA executes only the flattened program.
+          Prog flattened = graph.flattenedCopy();
+          if (supportsDfa(flattened)) {
+            // Share the class table if the forward program supports the same classes.
+            reverseDfaSetup = Dfa.buildSetup(flattened, forwardDfaSetup());
+            contextFreeReverseLanguage =
+                hasContextFreeLanguage(prog) && hasContextFreeLanguage(flattened);
+            flatReverseDfaProg = flattened;
+          }
+        }
+        reverseDfaPrepared = true;
+      }
+    }
   }
 
   Dfa.Setup forwardDfaSetup() {
@@ -2678,9 +2696,13 @@ public final class Pattern implements Serializable {
     return startsWithGraphemeClusterBoundary;
   }
 
-  /** Returns the parsed AST. */
+  private Regexp reparseAst() {
+    return Parser.parseWithoutDiagnostics(pattern, toParseFlags(flags));
+  }
+
+  /** Reparses and returns the source AST (not retained after construction), for tests. */
   Regexp ast() {
-    return ast;
+    return reparseAst();
   }
 
   /**
@@ -2805,7 +2827,7 @@ public final class Pattern implements Serializable {
     if ((flags & UNICODE_CHARACTER_CLASS) != 0) {
       features.add(PatternFeature.UNICODE_CHARACTER_CLASS);
     }
-    addAstAnalysisFeatures(features);
+    astAnalysis.addFeaturesTo(features);
 
     if (matchDescriptor.charClassMatch() != null || matchDescriptor.singleCharClass() != null) {
       capabilities.add(PatternCapability.CHARACTER_CLASS_MATCH);
@@ -2845,47 +2867,6 @@ public final class Pattern implements Serializable {
 
     return new PatternAnalysis(
         features, capabilities, limitations, prog.size(), prog.numCaptures() - 1);
-  }
-
-  private record AstAnalysisNode(Regexp regexp, boolean insideQuantifier) {}
-
-  private void addAstAnalysisFeatures(EnumSet<PatternFeature> features) {
-    Deque<AstAnalysisNode> stack = new ArrayDeque<>();
-    stack.push(new AstAnalysisNode(ast, false));
-    while (!stack.isEmpty()) {
-      AstAnalysisNode current = stack.pop();
-      Regexp node = current.regexp();
-      boolean quantifier =
-          node.op == RegexpOp.STAR
-              || node.op == RegexpOp.PLUS
-              || node.op == RegexpOp.QUEST
-              || node.op == RegexpOp.REPEAT;
-      if (node.op == RegexpOp.REPEAT) {
-        features.add(PatternFeature.BOUNDED_REPEAT);
-      }
-      switch (node.op) {
-        case LITERAL, LITERAL_STRING -> features.add(PatternFeature.LITERAL);
-        case BEGIN_LINE, BEGIN_TEXT -> {
-          features.add(PatternFeature.ANCHOR);
-          features.add(PatternFeature.START_ANCHOR);
-        }
-        case END_LINE, END_TEXT -> {
-          features.add(PatternFeature.ANCHOR);
-          features.add(PatternFeature.END_ANCHOR);
-        }
-        case WORD_BOUNDARY, NO_WORD_BOUNDARY -> features.add(PatternFeature.WORD_BOUNDARY);
-        case GRAPHEME_CLUSTER, GRAPHEME_CLUSTER_BOUNDARY -> features.add(PatternFeature.GRAPHEME);
-        default -> {}
-      }
-      if (node.op == RegexpOp.CAPTURE && node.cap > 0 && current.insideQuantifier()) {
-        features.add(PatternFeature.CAPTURES_IN_QUANTIFIER);
-      }
-      if (node.subs != null) {
-        for (Regexp sub : node.subs) {
-          stack.push(new AstAnalysisNode(sub, current.insideQuantifier() || quantifier));
-        }
-      }
-    }
   }
 
   /**

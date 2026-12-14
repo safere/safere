@@ -9,6 +9,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Consumer;
 import java.util.regex.PatternSyntaxException;
 import java.util.stream.Stream;
@@ -153,6 +155,37 @@ class IntentionalDivergenceDiagnosticsTest {
         }));
 
     assertThatThrownBy(() -> Pattern.compile("(?x)#\\Q\n.")).isSameAs(failure);
+  }
+
+  @Test
+  void lazyAstReparseDoesNotReemitCommentQuotingDivergence() {
+    List<IntentionalDivergence> seen = new ArrayList<>();
+    Pattern.setDiagnostics(listener(seen::add));
+
+    Pattern compiledWithListener =
+        Pattern.compile(
+            "(?x)#\\Q\n[a-z]+b", 0, EnginePathOptions.builder().startRegister(false).build());
+    assertThat(seen).containsExactly(IntentionalDivergence.COMMENT_QUOTING);
+    PatternAnalysis eagerAnalysis = compiledWithListener.analysis();
+
+    seen.clear();
+    assertThat(compiledWithListener.flatReverseDfaProg()).isNotNull();
+    assertThat(compiledWithListener.matcher("123 xyb 456").find()).isTrue();
+    assertThat(compiledWithListener.reverseInnerAnalysis()).isNotNull();
+    assertThat(seen).isEmpty();
+
+    Pattern.setDiagnostics(SafeReMatchDiagnostics.NONE);
+    Pattern compiledWithoutListener =
+        Pattern.compile(
+            "(?x)#\\Q\n[a-z]+b", 0, EnginePathOptions.builder().startRegister(false).build());
+    Pattern.setDiagnostics(listener(seen::add));
+
+    assertThat(compiledWithoutListener.analysis()).isEqualTo(eagerAnalysis);
+    assertThat(compiledWithoutListener.matcher("123 xyb 456").find()).isTrue();
+    assertThat(compiledWithoutListener.flatReverseDfaProg()).isNotNull();
+    assertThat(compiledWithoutListener.reverseInnerAnalysis()).isNotNull();
+    assertThat(compiledWithoutListener.ast()).isNotNull();
+    assertThat(seen).isEmpty();
   }
 
   private static SafeReMatchDiagnostics listener(Consumer<IntentionalDivergence> callback) {

@@ -176,6 +176,14 @@ final class Parser {
   }
 
   /**
+   * Reparses an already-validated pattern without emitting parse-time diagnostics. Used when {@link
+   * Pattern} rebuilds a transient AST lazily after dropping the original.
+   */
+  static Regexp parseWithoutDiagnostics(String pattern, int flags) {
+    return new Parser(pattern, flags).doParse();
+  }
+
+  /**
    * Parses a regular expression pattern and retains source-pattern search-policy metadata.
    *
    * @param pattern the regular expression pattern

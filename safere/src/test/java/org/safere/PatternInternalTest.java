@@ -9,13 +9,17 @@ package org.safere;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.lang.ref.SoftReference;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.net.URL;
 import java.net.URLClassLoader;
-import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -24,10 +28,14 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** Tests for package-private {@link Pattern} metadata. */
@@ -84,25 +92,15 @@ class PatternInternalTest {
   @Timeout(10)
   void reverseDfaPreparationWaitsForInitializationLock() throws Exception {
     Pattern pattern = Pattern.compile("((a?)+){2}b");
-    Regexp ast = pattern.ast();
-    List<Regexp> children = ast.subs;
     AtomicInteger sourceReads = new AtomicInteger();
-    // Observe source-tree traversal without retaining or exposing Compiler.Prepared.
-    ast.subs =
-        new AbstractList<>() {
-          @Override
-          public Regexp get(int index) {
-            sourceReads.incrementAndGet();
-            return children.get(index);
-          }
-
-          @Override
-          public int size() {
-            return children.size();
-          }
+    Supplier<Regexp> astSupplier =
+        () -> {
+          sourceReads.incrementAndGet();
+          return pattern.ast();
         };
 
-    FutureTask<Prog> result = new FutureTask<>(pattern::flatReverseDfaProg);
+    FutureTask<Prog> result =
+        new FutureTask<>(() -> pattern.flatReverseDfaProgForTesting(astSupplier));
     Thread worker = new Thread(result);
     try {
       synchronized (pattern) {
@@ -114,7 +112,7 @@ class PatternInternalTest {
         assertThat(sourceReads.get()).isZero();
       }
       assertThat(result.get()).isNotNull();
-      assertThat(sourceReads.get()).isPositive();
+      assertThat(sourceReads.get()).isEqualTo(1);
     } finally {
       worker.join();
     }
@@ -124,34 +122,24 @@ class PatternInternalTest {
   void failedReverseDfaCompilationIsMemoized() throws Exception {
     Pattern pattern =
         Pattern.compile("[a-z]+b", 0, EnginePathOptions.builder().startRegister(false).build());
-    Regexp ast = pattern.ast();
-    assertThat(ast.op).isEqualTo(RegexpOp.CONCAT);
     Regexp oversized =
         Regexp.repeat(
             Parser.parse("[ab]{1000}", ParseFlags.LIKE_PERL), ParseFlags.LIKE_PERL, 1001, 1001);
     assertThat(Compiler.prepare(oversized)).isNotNull();
-    List<Regexp> oversizedChildren = List.of(oversized);
     AtomicInteger sourceReads = new AtomicInteger();
-    // Replace the raw AST children with an over-limit repeat so lazy reverse compilation fails.
-    ast.subs =
-        new AbstractList<>() {
-          @Override
-          public Regexp get(int index) {
-            sourceReads.incrementAndGet();
-            return oversizedChildren.get(index);
-          }
-
-          @Override
-          public int size() {
-            return oversizedChildren.size();
-          }
+    // Supply an over-limit repeat so lazy reverse compilation fails.
+    Supplier<Regexp> oversizedSupplier =
+        () -> {
+          sourceReads.incrementAndGet();
+          return oversized;
         };
 
-    assertThat(pattern.flatReverseDfaProg()).isNull();
+    assertThat(pattern.flatReverseDfaProgForTesting(oversizedSupplier)).isNull();
     int readsAfterFirstAttempt = sourceReads.get();
-    assertThat(readsAfterFirstAttempt).isPositive();
+    assertThat(readsAfterFirstAttempt).isEqualTo(1);
 
     assertThat(pattern.flatReverseDfaProg()).isNull();
+    assertThat(pattern.flatReverseDfaProgForTesting(oversizedSupplier)).isNull();
     assertThat(pattern.reverseDfaSetup()).isNull();
     assertThat(pattern.reverseDfa()).isNull();
     assertThat(sourceReads.get()).isEqualTo(readsAfterFirstAttempt);
@@ -179,6 +167,132 @@ class PatternInternalTest {
       }
     }
     assertThat(sourceReads.get()).isEqualTo(readsAfterFirstAttempt);
+  }
+
+  @Test
+  void doesNotRetainAstFieldAfterConstruction() {
+    for (Field declared : Pattern.class.getDeclaredFields()) {
+      assertThat(declared.getType()).as(declared.getName()).isNotEqualTo(Regexp.class);
+    }
+    Pattern pattern = Pattern.compile("[a-z]+b", Pattern.CASE_INSENSITIVE);
+    Regexp first = pattern.ast();
+    Regexp second = pattern.ast();
+    assertThat(first).isNotSameAs(second);
+    assertThat(first.toString()).isEqualTo(second.toString());
+  }
+
+  private static Stream<Arguments> reverseDfaFlagParityCases() {
+    return Stream.of(
+        Arguments.of("[a-z]+b", Pattern.CASE_INSENSITIVE, "123 XYZB 456", "XYZB"),
+        Arguments.of("a+\u043f", Pattern.CASE_INSENSITIVE, "123 AA\u041f AA\u043f 456", "AA\u043f"),
+        Arguments.of("(a?)+b", Pattern.CASE_INSENSITIVE, "123 AAB 456", "AAB"),
+        Arguments.of(
+            "(?i)\u043f\u0440\u0438+",
+            Pattern.UNICODE_CASE,
+            "123 \u041f\u0420\u0418\u0418!",
+            "\u041f\u0420\u0418\u0418"),
+        Arguments.of(
+            "\u043f\u0440\u0438+",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE,
+            "123 \u041f\u0420\u0418\u0418!",
+            "\u041f\u0420\u0418\u0418"),
+        Arguments.of(
+            "\\w+",
+            Pattern.UNICODE_CHARACTER_CLASS,
+            "!! \u043f\u0440\u0438\u0432\u0435\u0442 !!",
+            "\u043f\u0440\u0438\u0432\u0435\u0442"),
+        Arguments.of(
+            "\\w+\\u00e9",
+            Pattern.UNICODE_CHARACTER_CLASS | Pattern.CASE_INSENSITIVE,
+            "!! \u0430\u0431\u00c9 !!",
+            "\u0430\u0431\u00c9"),
+        Arguments.of("[a-z]+ # match word\n  b", Pattern.COMMENTS, "123 xyxb 456", "xyxb"),
+        Arguments.of("a.+b", Pattern.DOTALL, "xa1\n2by", "a1\n2b"),
+        Arguments.of("^[a-z]+b$", Pattern.MULTILINE, "123\nxyb\n456", "xyb"),
+        Arguments.of("[a-z]+b", Pattern.LITERAL, "xx [a-z]+b yy", "[a-z]+b"),
+        Arguments.of(
+            "^[a-z]+b$", Pattern.MULTILINE | Pattern.UNIX_LINES, "foo\rbarb\nbazb\n", "bazb"),
+        Arguments.of("(a*)*\\s* # ri comment\n  =", Pattern.COMMENTS, "123 aaa =456", "aaa ="),
+        Arguments.of(
+            "^ [a-z]+ . b $ # combined\n",
+            Pattern.CASE_INSENSITIVE
+                | Pattern.COMMENTS
+                | Pattern.DOTALL
+                | Pattern.MULTILINE
+                | Pattern.UNIX_LINES,
+            "123\nXY\nB\n456",
+            "XY\nB"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("reverseDfaFlagParityCases")
+  void lazyReverseDfaAndAnalysisReparsePreservesFlagsAndSerialization(
+      String regex, int flags, String input, String expectedMatch) throws Exception {
+    EnginePathOptions noStartRegister = EnginePathOptions.builder().startRegister(false).build();
+    Pattern pattern = Pattern.compile(regex, flags, noStartRegister);
+
+    int parseFlags = Pattern.toParseFlags(Pattern.effectiveFlags(flags));
+    Compiler.Prepared prepared = Compiler.prepare(Parser.parse(regex, parseFlags));
+    Prog expectedGraph = Compiler.compile(prepared, true);
+    if (expectedGraph.numLoopRegs() > 0) {
+      expectedGraph = Compiler.compileForDfa(prepared, true);
+    }
+    Prog expectedReverse = expectedGraph.flattenedCopy();
+
+    Prog actualReverse = pattern.flatReverseDfaProg();
+    assertThat(actualReverse).isNotNull();
+    assertThat(actualReverse.dump()).isEqualTo(expectedReverse.dump());
+
+    Matcher matcher = pattern.matcher(input);
+    assertThat(matcher.find()).isTrue();
+    assertThat(matcher.group()).isEqualTo(expectedMatch);
+
+    Pattern publicPattern = Pattern.compile(regex, flags);
+    PatternAnalysis originalAnalysis = publicPattern.analysis();
+    Pattern roundTripped = roundTripSerialize(publicPattern);
+    assertThat(roundTripped.flags()).isEqualTo(publicPattern.flags());
+    assertThat(roundTripped.flatReverseDfaProg().dump()).isEqualTo(expectedReverse.dump());
+    assertThat(roundTripped.analysis()).isEqualTo(originalAnalysis);
+    ReverseInnerSearch.Analysis origRi = publicPattern.reverseInnerAnalysis();
+    ReverseInnerSearch.Analysis rtRi = roundTripped.reverseInnerAnalysis();
+    if (regex.contains("ri comment")) {
+      assertThat(origRi.rejection()).isNull();
+      assertThat(origRi.literal()).isEqualTo("=");
+    }
+    assertThat(rtRi.rejection()).isEqualTo(origRi.rejection());
+    assertThat(rtRi.startPlanKind()).isEqualTo(origRi.startPlanKind());
+    assertThat(rtRi.literal()).isEqualTo(origRi.literal());
+    assertThat(rtRi.mode()).isEqualTo(origRi.mode());
+    assertThat(rtRi.walkMin()).isEqualTo(origRi.walkMin());
+    assertThat(rtRi.walkMax()).isEqualTo(origRi.walkMax());
+    assertThat(rtRi.prefixAssertion()).isEqualTo(origRi.prefixAssertion());
+    assertThat(rtRi.search() != null).isEqualTo(origRi.search() != null);
+    Matcher rtMatcher = roundTripped.matcher(input);
+    assertThat(rtMatcher.find()).isTrue();
+    assertThat(rtMatcher.group()).isEqualTo(expectedMatch);
+  }
+
+  @Test
+  void throwingAstSupplierLeavesReverseDfaUnpreparedForRetry() {
+    Pattern pattern = Pattern.compile("[a-z]+b");
+    RuntimeException boom = new IllegalStateException("boom");
+    assertThatThrownBy(() ->
+            pattern.flatReverseDfaProgForTesting(() -> {
+              throw boom;
+            }))
+        .isSameAs(boom);
+    assertThat(pattern.flatReverseDfaProg()).isNotNull();
+  }
+
+  private static Pattern roundTripSerialize(Pattern pattern) throws Exception {
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    try (ObjectOutputStream out = new ObjectOutputStream(bytes)) {
+      out.writeObject(pattern);
+    }
+    try (ObjectInputStream in =
+        new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
+      return (Pattern) in.readObject();
+    }
   }
 
   @Test

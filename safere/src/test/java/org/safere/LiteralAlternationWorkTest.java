@@ -193,6 +193,9 @@ class LiteralAlternationWorkTest {
   @Test
   void manyInitialsKeepSparseAndDenseSearchesLinearAndLocal() {
     Pattern pattern = Pattern.compile("north|south|east|west|upper|lower|front|back");
+    // Prepare the lazy reverse DFA program once so its one-time re-parse is not charged solely
+    // to the first (100k-tail) matching UTF-8 call below.
+    pattern.flatReverseDfaProg();
     for (String filler : new String[] {"x", "n s e w u l f b ", "日本語😀"}) {
       String shorter = filler.repeat(2_000);
       String longer = filler.repeat(8_000);

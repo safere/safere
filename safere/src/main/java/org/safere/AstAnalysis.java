@@ -6,6 +6,7 @@
 package org.safere;
 
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,12 +21,21 @@ record AstAnalysis(
     boolean hasNullableAlt,
     boolean canMatchEmpty,
     boolean hasUserCaptures,
+    byte featureMask,
     int minMatchLength,
     Map<String, Integer> namedGroups) {
 
+  private static final int FEATURE_BOUNDED_REPEAT = 1 << 0;
+  private static final int FEATURE_LITERAL = 1 << 1;
+  private static final int FEATURE_START_ANCHOR = 1 << 2;
+  private static final int FEATURE_END_ANCHOR = 1 << 3;
+  private static final int FEATURE_WORD_BOUNDARY = 1 << 4;
+  private static final int FEATURE_GRAPHEME = 1 << 5;
+  private static final int FEATURE_CAPTURES_IN_QUANTIFIER = 1 << 6;
+
   static AstAnalysis analyze(Regexp re) {
     if (re == null) {
-      return new AstAnalysis(false, false, false, true, false, 0, Map.of());
+      return new AstAnalysis(false, false, false, true, false, (byte) 0, 0, Map.of());
     }
     AstAnalysisWalker walker = new AstAnalysisWalker();
     AnalysisNode root = walker.walk(re, new AnalysisNode(false, false, false, true, false, 0));
@@ -36,8 +46,36 @@ record AstAnalysis(
         root.hasNullableAlt,
         root.canMatchEmpty,
         root.hasUserCaptures,
+        (byte) walker.featureMask,
         root.minMatchLength,
         named == null ? Map.of() : Collections.unmodifiableMap(named));
+  }
+
+  void addFeaturesTo(EnumSet<PatternFeature> features) {
+    int mask = featureMask;
+    if ((mask & FEATURE_BOUNDED_REPEAT) != 0) {
+      features.add(PatternFeature.BOUNDED_REPEAT);
+    }
+    if ((mask & FEATURE_LITERAL) != 0) {
+      features.add(PatternFeature.LITERAL);
+    }
+    if ((mask & FEATURE_START_ANCHOR) != 0) {
+      features.add(PatternFeature.ANCHOR);
+      features.add(PatternFeature.START_ANCHOR);
+    }
+    if ((mask & FEATURE_END_ANCHOR) != 0) {
+      features.add(PatternFeature.ANCHOR);
+      features.add(PatternFeature.END_ANCHOR);
+    }
+    if ((mask & FEATURE_WORD_BOUNDARY) != 0) {
+      features.add(PatternFeature.WORD_BOUNDARY);
+    }
+    if ((mask & FEATURE_GRAPHEME) != 0) {
+      features.add(PatternFeature.GRAPHEME);
+    }
+    if ((mask & FEATURE_CAPTURES_IN_QUANTIFIER) != 0) {
+      features.add(PatternFeature.CAPTURES_IN_QUANTIFIER);
+    }
   }
 
   private record AnalysisNode(
@@ -50,6 +88,7 @@ record AstAnalysis(
 
   private static final class AstAnalysisWalker extends Walker<AnalysisNode> {
     private Map<String, Integer> named;
+    private int featureMask;
 
     @Override
     protected AnalysisNode shortVisit(Regexp re, AnalysisNode parentArg) {
@@ -97,24 +136,37 @@ record AstAnalysis(
           canMatchEmpty = false;
           minMatchLength = Integer.MAX_VALUE / 2;
         }
-        case EMPTY_MATCH,
-            BEGIN_LINE,
-            END_LINE,
-            BEGIN_TEXT,
-            PREVIOUS_MATCH_END,
-            END_TEXT,
-            WORD_BOUNDARY,
-            NO_WORD_BOUNDARY,
-            GRAPHEME_CLUSTER_BOUNDARY,
-            HAVE_MATCH -> {
+        case BEGIN_LINE, BEGIN_TEXT -> {
+          featureMask |= FEATURE_START_ANCHOR;
+          canMatchEmpty = true;
+          minMatchLength = 0;
+        }
+        case END_LINE, END_TEXT -> {
+          featureMask |= FEATURE_END_ANCHOR;
+          canMatchEmpty = true;
+          minMatchLength = 0;
+        }
+        case WORD_BOUNDARY, NO_WORD_BOUNDARY -> {
+          featureMask |= FEATURE_WORD_BOUNDARY;
+          canMatchEmpty = true;
+          minMatchLength = 0;
+        }
+        case GRAPHEME_CLUSTER_BOUNDARY -> {
+          featureMask |= FEATURE_GRAPHEME;
+          canMatchEmpty = true;
+          minMatchLength = 0;
+        }
+        case EMPTY_MATCH, PREVIOUS_MATCH_END, HAVE_MATCH -> {
           canMatchEmpty = true;
           minMatchLength = 0;
         }
         case LITERAL -> {
+          featureMask |= FEATURE_LITERAL;
           canMatchEmpty = false;
           minMatchLength = Character.charCount(re.rune);
         }
         case LITERAL_STRING -> {
+          featureMask |= FEATURE_LITERAL;
           int count = 0;
           if (re.runes != null) {
             for (int r : re.runes) {
@@ -124,19 +176,34 @@ record AstAnalysis(
           canMatchEmpty = count == 0;
           minMatchLength = count;
         }
-        case CHAR_CLASS, ANY_CHAR, ANY_BYTE, GRAPHEME_CLUSTER -> {
+        case GRAPHEME_CLUSTER -> {
+          featureMask |= FEATURE_GRAPHEME;
+          canMatchEmpty = false;
+          minMatchLength = 1;
+        }
+        case CHAR_CLASS, ANY_CHAR, ANY_BYTE -> {
           canMatchEmpty = false;
           minMatchLength = 1;
         }
         case STAR, QUEST -> {
+          if (anyUserCaptures) {
+            featureMask |= FEATURE_CAPTURES_IN_QUANTIFIER;
+          }
           canMatchEmpty = true;
           minMatchLength = 0;
         }
         case PLUS -> {
+          if (anyUserCaptures) {
+            featureMask |= FEATURE_CAPTURES_IN_QUANTIFIER;
+          }
           canMatchEmpty = !childArgs.isEmpty() && childArgs.getFirst().canMatchEmpty;
           minMatchLength = !childArgs.isEmpty() ? childArgs.getFirst().minMatchLength : 0;
         }
         case REPEAT -> {
+          featureMask |= FEATURE_BOUNDED_REPEAT;
+          if (anyUserCaptures) {
+            featureMask |= FEATURE_CAPTURES_IN_QUANTIFIER;
+          }
           int subMin = !childArgs.isEmpty() ? childArgs.getFirst().minMatchLength : 0;
           minMatchLength =
               (int) Math.min((long) subMin * Math.max(0, re.min), Integer.MAX_VALUE / 2);
