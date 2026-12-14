@@ -103,7 +103,9 @@ class HyperscanRegex {
     if (text.size() > std::numeric_limits<unsigned>::max()) {
       throw std::length_error("Hyperscan block exceeds unsigned length");
     }
-    hs_error_t result = hs_scan(database_.get(), text.data(), text.size(), 0,
+    // hs_scan requires a non-null pointer even for a zero-length block.
+    const char* data = text.empty() ? "" : text.data();
+    hs_error_t result = hs_scan(database_.get(), data, text.size(), 0,
                                 scratch.get(), callback, context);
     if (result == HS_SCAN_TERMINATED || result == HS_SUCCESS) return result;
     throw std::runtime_error("Hyperscan scan failed: " + std::to_string(result));

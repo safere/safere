@@ -927,6 +927,7 @@ int main(int argc, char* argv[]) {
     auto whole = anchored("a|ab", true);
     if (!matches("a|ab", "xxab") || matches("a|ab", "xxx") ||
         !matches("a", std::string("x\0a", 3)) || !matches("a*", "") ||
+        !matches("a*", std::string_view{}) || matches("a", std::string_view{}) ||
         !matches("^.$", "有") || !matches(prefix, "bx") || matches(prefix, "xb") ||
         !matches(whole, "ab") || matches(whole, "abc") || matches(whole, "a\n") ||
         matches(whole, "xab")) {
