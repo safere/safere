@@ -153,6 +153,11 @@ classes do not appear as skipped in generated reports. On a method or nested
 class, it disables only that element during generated crosscheck execution.
 Original SafeRE tests remain enabled. There is no separate filename exclusion list.
 
+Keep `JdkSyntaxCompatibilityTest` enrolled in generated crosschecks, including
+its differential matrices. The facade compares each `matches()` result and can
+detect differences that the character-class matrix's aggregate assertion misses.
+Use method-level `@DisabledForCrosscheck` annotations for intentional divergences.
+
 Generation runs a complete, explicit annotation-processing-only pass over the
 original test sources. The processor uses standard Java annotation processing
 APIs and writes a fresh exclusion manifest on every generation run. It does not
