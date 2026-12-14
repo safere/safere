@@ -60,11 +60,11 @@ class HyperscanRegex {
     return scan(text, scratch, stop, nullptr) == HS_SCAN_TERMINATED;
   }
 
-  std::vector<unsigned> matching_ids(std::string_view text,
-                                     const Scratch& scratch) const {
+  void matching_ids(std::string_view text, const Scratch& scratch,
+                    std::vector<unsigned>& ids) const {
+    ids.clear();
     // SINGLEMATCH bounds the number of callbacks. Reserve before entering C
     // so that recording a match cannot throw across the callback boundary.
-    std::vector<unsigned> ids;
     ids.reserve(count_);
     auto collect = [](unsigned id, unsigned long long, unsigned long long,
                       unsigned, void* context) {
@@ -73,7 +73,6 @@ class HyperscanRegex {
     };
     scan(text, scratch, collect, &ids);
     std::sort(ids.begin(), ids.end());
-    return ids;
   }
 
  private:

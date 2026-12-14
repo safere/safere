@@ -161,16 +161,22 @@ Corpus trials count matching inputs. Window searches use the declared byte
 range without copying the input.
 
 Setup compiles the database for matching trials. The adapter reuses scratch
-space unless the workload requests a fresh matcher per invocation. In that
-case, each timed scan allocates and frees its own scratch space. Steady-state
-and cold compile-only trials compile the database without scratch allocation.
+space for `findInWindow` because SafeRE calls `Pattern.find` on a pre-sliced
+`Utf8Input` without creating a matcher. For other searches, each timed scan
+allocates and frees scratch only when the workload requests a fresh matcher
+per invocation.
+
+Steady-state and cold compile-only trials compile the database without
+scratch allocation.
 `compileAndFind` and `compileAndMatches` time compilation, scratch allocation,
 and the first scan together.
 
 `PatternSetBenchmark` uses `hs_compile_multi` with a distinct ID per pattern
 and `HS_FLAG_SINGLEMATCH`. Anchored sets require matches at the start of the
-input. The timed operation collects and sorts all matching IDs, including
-separate IDs for duplicate expressions.
+input. Boolean trials stop at the first match. For ID trials, setup reserves
+a reusable buffer for the entire set. Each timed scan clears the buffer,
+collects and sorts all matching IDs (including separate IDs for duplicate
+expressions), and consumes the result by reference.
 
 Hyperscan can report overlapping matches and multiple end positions. Counting
 those events would change the meaning of repeated `find`. The planner excludes
