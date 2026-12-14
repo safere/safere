@@ -61,9 +61,17 @@ launcher JVM. The collector runs the default and Vector providers separately.
 Retained-memory rows measure live state in bytes. `compile` keeps the compiled
 pattern alive before any search. `workingMemory` starts with a fresh compiled
 pattern and prepared input. It measures additional live state after `count`
-unanchored boolean searches from the start of the same input. Compare the
-one-search and eight-search rows for the same engine and pattern to see how
-much more state remains after reuse. These are independent samples. The
+unanchored searches from the start of the same input.
+
+Java reuses a matcher and resets it between calls to `Matcher.find()`. A
+successful call makes the whole match's start and end (group 0) available.
+SafeRE can retain extra DFA state to locate those bounds. C++ RE2 requests
+no match slots, Rust and .NET use `is_match` and `IsMatch`, respectively,
+and Hyperscan stops at the first callback. These searches only test whether
+a match exists.
+
+Compare the one-search and eight-search rows for the same engine and pattern
+to see how much more state remains after reuse. These are independent samples. The
 eight-search value includes the initial working state. A repeated search can
 reuse the same cache entries. This workload does not estimate peak memory
 or the maximum size of a cache.
