@@ -831,8 +831,12 @@ void run_execution_plan(
 
 #if defined(SAFERE_RE2_MEMORY) || defined(SAFERE_HYPERSCAN)
     if (memory) {
-      const auto pattern = entry.at("patterns").at(0).get<std::string>();
       const bool working = entry.at("operation") == "workingMemory";
+      if (!working && entry.at("operation") != "compile") {
+        fprintf(stderr, "ERROR: unsupported retained-memory operation for %s\n", id.c_str());
+        exit(1);
+      }
+      const auto pattern = entry.at("patterns").at(0).get<std::string>();
       const int count = working ? entry.at("arguments").at("count").get<int>() : 0;
       const std::string input = working
           ? load_benchmark_input(entry.at("inputs").at(0).get<std::string>())

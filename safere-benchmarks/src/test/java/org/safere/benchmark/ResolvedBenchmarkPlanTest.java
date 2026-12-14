@@ -21,6 +21,44 @@ import org.junit.jupiter.api.Test;
 class ResolvedBenchmarkPlanTest {
 
   @Test
+  void retainedMemoryRejectsOrdinarySearchOperations() {
+    JsonObject data = normalizedData();
+    JsonObject find = data.getAsJsonArray("workloads").get(0).getAsJsonObject();
+    find.getAsJsonObject("measurement").addProperty("mode", "retainedMemory");
+    find.getAsJsonObject("measurement").addProperty("timingUnit", "bytes");
+
+    JsonObject plan = ResolvedBenchmarkPlan.create(data);
+    for (var engine : ResolvedBenchmarkPlan.engines()) {
+      assertThat(entry(plan, "Synthetic.find@" + engine.id()).get("status").getAsString())
+          .as(engine.id())
+          .isEqualTo("excluded");
+    }
+  }
+
+  @Test
+  void workingMemoryExcludesFfmEvenWithoutRepresentationRestrictions() {
+    JsonObject data = normalizedData();
+    JsonObject find = data.getAsJsonArray("workloads").get(0).getAsJsonObject();
+    find.addProperty("operation", "workingMemory");
+    find.addProperty("resultConsumption", "integer");
+    JsonObject arguments = new JsonObject();
+    arguments.addProperty("count", 1);
+    find.add("arguments", arguments);
+    find.getAsJsonObject("measurement").addProperty("mode", "retainedMemory");
+    find.getAsJsonObject("measurement").addProperty("timingUnit", "bytes");
+
+    JsonObject plan = ResolvedBenchmarkPlan.create(data);
+    assertThat(entry(plan, "Synthetic.find@re2-ffm-string-conversion").get("status").getAsString())
+        .isEqualTo("excluded");
+    for (String engine :
+        List.of("safere-utf8", "re2_cpp", "hyperscan", "rust_regex", "dotnet_nonbacktracking")) {
+      assertThat(entry(plan, "Synthetic.find@" + engine).get("status").getAsString())
+          .as(engine)
+          .isEqualTo("runnable");
+    }
+  }
+
+  @Test
   void nullableRepeatedFindExcludesGoAndRustNativeIteration() throws IOException {
     Path source =
         Files.exists(Path.of("benchmark-data.json"))

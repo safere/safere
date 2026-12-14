@@ -125,6 +125,11 @@ final class ResolvedBenchmarkPlan {
   static List<Engine> engines() {
     List<Engine> result = new ArrayList<>();
     for (RegexEngineVariant variant : RegexEngineVariant.values()) {
+      var modes = EnumSet.allOf(DeclarativeBenchmarkPlan.MeasurementMode.class);
+      if (variant == RegexEngineVariant.RE2_FFM_STRING_CONVERSION) {
+        // The Java heap delta misses native state and includes the input conversion.
+        modes.remove(DeclarativeBenchmarkPlan.MeasurementMode.RETAINED_MEMORY);
+      }
       result.add(
           new Engine(
               variant.id(),
@@ -134,7 +139,7 @@ final class ResolvedBenchmarkPlan {
               "java",
               variant.declaration(),
               EnumSet.allOf(DeclarativeBenchmarkPlan.Operation.class),
-              EnumSet.allOf(DeclarativeBenchmarkPlan.MeasurementMode.class),
+              modes,
               variant == RegexEngineVariant.SAFERE_STRING
                       || variant == RegexEngineVariant.SAFERE_UTF8
                       || variant == RegexEngineVariant.SAFERE_UTF8_VECTOR
@@ -432,6 +437,14 @@ final class ResolvedBenchmarkPlan {
       return new Exclusion(
           "unsupportedMeasurementMode",
           "engine does not implement measurement mode " + workload.measurement().mode().jsonName());
+    }
+    if (workload.measurement().mode() == DeclarativeBenchmarkPlan.MeasurementMode.RETAINED_MEMORY
+        && workload.operation() != DeclarativeBenchmarkPlan.Operation.COMPILE
+        && workload.operation() != DeclarativeBenchmarkPlan.Operation.WORKING_MEMORY
+        && workload.operation() != DeclarativeBenchmarkPlan.Operation.DFA_CACHE_GROWTH) {
+      return new Exclusion(
+          "unsupportedMeasurementMode",
+          "retained memory is unavailable for " + workload.operation().jsonName());
     }
     if (!engine.runner().equals("java")
         && workload.measurement().mode()
