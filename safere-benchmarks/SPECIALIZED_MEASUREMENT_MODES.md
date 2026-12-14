@@ -10,7 +10,7 @@ measurement boundary requires different JMH or process machinery.
 | `noFork` | `CrossEngineNoForkBenchmark` | In-process JMH execution (`-f 0`) |
 | `singleShotColdStart` | `CrossEngineColdStartBenchmark`; native C++, Go, and Rust runners | One invocation in each fresh process |
 | SafeRE-specific `averageTime` operation | `SpecializedBenchmark` | One operation adapter selected from the plan |
-| `retainedMemory` | `MemoryBenchmark` and native runners | Live bytes at a declared boundary |
+| `retainedMemory` | `MemoryBenchmark` and native runners | Live bytes or, for Go, cumulative bytes allocated |
 
 `run-java-benchmarks.sh` obtains each runner's trial parameter values from the plan. No-fork
 scheduling therefore depends on the `noFork` constraint, not on a benchmark family or class-name
@@ -58,10 +58,11 @@ GC profiler. The default uses the standard timing schedule. Use `--publish` for
 the previous longer allocation schedule. Trials marked `noFork` run in the
 launcher JVM. The collector runs the default and Vector providers separately.
 
-Retained-memory rows measure live state in bytes. `compile` keeps the compiled
-pattern alive before any search. `workingMemory` starts with a fresh compiled
-pattern and prepared input. It measures additional live state after `count`
-unanchored searches from the start of the same input.
+The `compile` rows measure live bytes before any search, except for Go,
+which reports cumulative allocations during compilation.
+`workingMemory` starts with a fresh compiled pattern and prepared input.
+It measures additional live state after `count` unanchored searches from
+the start of the same input.
 
 Java reuses a matcher and resets it between calls to `Matcher.find()`. A
 successful call makes the whole match's start and end (group 0) available.
@@ -76,12 +77,13 @@ eight-search value includes the initial working state. A repeated search can
 reuse the same cache entries. This workload does not estimate peak memory
 or the maximum size of a cache.
 
-| Engine | Compiled size | Additional working memory |
+| Engine | `compile` measurement | Additional working memory |
 |---|---|---|
 | SafeRE, JDK, RE2/J | Median heap delta per compiled pattern after GC | Retained matcher, cursor adapter and changes to per-pattern caches after resetting and reusing the matcher |
 | .NET NonBacktracking | Median managed heap delta per Regex after GC | State kept by each Regex after IsMatch |
 | Rust regex | Live bytes requested from the global allocator | Net change after is_match, including search caches |
 | C++ RE2 | Live C++ new requests including the RE2 object | Net change after Match, including lazy DFA state |
+| Go `regexp` | Change in `runtime.MemStats.TotalAlloc` across compilation, including temporary allocations freed before sampling | No `workingMemory` rows |
 | Hyperscan | Database size from hs_database_size | One reusable scratch block from hs_scratch_size |
 
 The Java compile rows use a single SafeRE representation because compilation
