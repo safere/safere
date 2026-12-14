@@ -46,6 +46,22 @@ class HyperscanRegex {
     return checked(result, database, error, patterns.size());
   }
 
+  size_t database_bytes() const {
+    size_t bytes;
+    if (hs_database_size(database_.get(), &bytes) != HS_SUCCESS) {
+      throw std::runtime_error("Hyperscan database size unavailable");
+    }
+    return bytes;
+  }
+
+  static size_t scratch_bytes(const Scratch& scratch) {
+    size_t bytes;
+    if (hs_scratch_size(scratch.get(), &bytes) != HS_SUCCESS) {
+      throw std::runtime_error("Hyperscan scratch size unavailable");
+    }
+    return bytes;
+  }
+
   Scratch make_scratch() const {
     hs_scratch_t* scratch = nullptr;
     if (hs_alloc_scratch(database_.get(), &scratch) != HS_SUCCESS) {

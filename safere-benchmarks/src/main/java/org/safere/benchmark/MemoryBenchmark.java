@@ -5,9 +5,11 @@
 
 package org.safere.benchmark;
 
+import java.lang.ref.Reference;
 import java.util.Arrays;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import org.safere.Matcher;
 import org.safere.Pattern;
@@ -43,18 +45,30 @@ public final class MemoryBenchmark {
     SpecializedBenchmarkPlan plan = SpecializedBenchmarkPlan.load();
     Set<String> selected = Arrays.stream(args).collect(Collectors.toSet());
     System.out.println("=== Declarative retained-memory measurements (bytes) ===");
+    String provider = System.getProperty("safere.benchmark.scanProvider", "default");
     for (SpecializedBenchmarkPlan.Trial trial : plan.retainedMemoryTrials()) {
       if (!selected.isEmpty() && !selected.contains(trial.id())) {
         continue;
       }
+      if (!trial.variant().scanProvider().equals(provider)) {
+        if (!selected.isEmpty()) {
+          throw new IllegalArgumentException("Wrong scan provider for " + trial.id());
+        }
+        continue;
+      }
+      trial.variant().validateScanProvider();
       DeclarativeBenchmarkPlan.ExpandedWorkload workload = trial.workload();
       long bytes =
           switch (workload.operation()) {
             case COMPILE ->
-                measureRetainedSize(() ->
-                    trial
-                        .variant()
-                        .compileForBenchmark(workload.patterns().getFirst(), flagSet(workload)));
+                measureRetainedSize(
+                    () -> null,
+                    ignored ->
+                        trial
+                            .variant()
+                            .compileForBenchmark(
+                                workload.patterns().getFirst(), flagSet(workload)));
+            case WORKING_MEMORY -> measureWorkingMemory(trial);
             case DFA_CACHE_GROWTH ->
                 measureDfaCacheGrowth(
                     workload.patterns().getFirst(),
@@ -72,37 +86,56 @@ public final class MemoryBenchmark {
     return value == null ? null : ((DeclarativeBenchmarkPlan.RecipeString) value).value();
   }
 
+  private static long measureWorkingMemory(SpecializedBenchmarkPlan.Trial trial) throws Exception {
+    RegexEngineVariant variant = trial.variant();
+    var workload = trial.workload();
+    var input = variant.prepareInputs(BenchmarkData.get(), workload.inputIds()).getFirst();
+    int count =
+        ((DeclarativeBenchmarkPlan.RecipeInteger) workload.arguments().get("count")).value();
+    return measureRetainedSize(
+        () -> variant.compile(workload.patterns().getFirst()),
+        compiled -> {
+          var cursor = ((RegexEngineVariant.CompiledRegex) compiled).matcher(input);
+          for (int i = 0; i < count; i++) {
+            if (i > 0) {
+              cursor.reset();
+            }
+            cursor.find();
+          }
+          return cursor;
+        });
+  }
+
   /**
    * Measures the retained heap size of an object produced by the given factory, using the
    * heap-delta technique. Creates {@link #INSTANCES} copies, measures heap growth, divides by
    * instance count. Runs {@link #TRIALS} trials and returns the median.
    */
-  private static long measureRetainedSize(Supplier<Object> factory) throws Exception {
+  private static long measureRetainedSize(Supplier<Object> baseline, UnaryOperator<Object> factory)
+      throws Exception {
     long[] results = new long[TRIALS];
 
     for (int trial = 0; trial < TRIALS; trial++) {
       // Warm up the factory (JIT compile, class loading).
       for (int i = 0; i < 20; i++) {
-        var _ = factory.get();
+        var _ = factory.apply(baseline.get());
       }
 
-      forceGc();
-      long before = usedMemory();
-
-      // Allocate many instances to amortize per-object GC noise.
+      // Give every matcher an independent pattern so per-pattern caches count once per searcher.
+      Object[] patterns = new Object[INSTANCES];
       Object[] holders = new Object[INSTANCES];
-      for (int i = 0; i < INSTANCES; i++) {
-        holders[i] = factory.get();
-      }
-
-      forceGc();
-      long after = usedMemory();
-
-      results[trial] = Math.max(0, (after - before) / INSTANCES);
-
-      // Keep holders alive past the measurement point.
-      if (holders[INSTANCES - 1] == null) {
-        throw new AssertionError("holder should not be null");
+      try {
+        Arrays.setAll(patterns, ignored -> baseline.get());
+        forceGc();
+        long before = usedMemory();
+        for (int i = 0; i < INSTANCES; i++) {
+          holders[i] = factory.apply(patterns[i]);
+        }
+        forceGc();
+        results[trial] = Math.max(0, (usedMemory() - before) / INSTANCES);
+      } finally {
+        Reference.reachabilityFence(patterns);
+        Reference.reachabilityFence(holders);
       }
     }
 

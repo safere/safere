@@ -42,7 +42,7 @@ elif "org.safere.benchmark.BenchmarkCollectionPlan" in args and "declared-runner
     print(json.dumps("trial=Example.find@" + variant))
 elif "org.safere.benchmark.BenchmarkCollectionPlan" in args:
     allocation = "allocation-execution-runners" in args
-    profiles = ["standard"] if allocation else ["standard", "noFork", "coldStart"]
+    profiles = ["standard", "noFork"] if allocation else ["standard", "noFork", "coldStart"]
     for profile in profiles:
         for provider in ["default", "vector"]:
             variant = "safere-utf8-vector" if provider == "vector" else "safere-utf8"
@@ -123,7 +123,7 @@ class BenchmarkProviderRunnerTest(unittest.TestCase):
             with self.subTest(wrapper=wrapper):
                 result, measurements = self.run_wrapper(wrapper)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                expected = 2 if "memory" in wrapper else 6
+                expected = 4 if "memory" in wrapper else 6
                 self.assertEqual(len(measurements), expected)
                 for measurement in measurements:
                     args = measurement["args"]
@@ -188,11 +188,21 @@ class BenchmarkProviderRunnerTest(unittest.TestCase):
                     self.assertTrue(measurements)
                     self.assertTrue(all(profiler in call["args"] for call in measurements))
 
+    def test_memory_standard_schedule_respects_no_fork(self):
+        result, measurements = self.run_wrapper("run-java-memory-benchmarks.sh",
+                                                 arguments=["--declared"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(measurements), 4)
+        for measurement in measurements:
+            args = measurement["args"]
+            self.assertEqual(args[args.index("-f") + 1], "0" if "noFork" in args[-1] else "2")
+            self.assertEqual(args[args.index("-prof") + 1], "gc")
+
     def test_memory_default_selection_accepts_empty_extra_arguments(self):
         result, measurements = self.run_wrapper("run-java-memory-benchmarks.sh",
                                                  arguments=["--smoke"])
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(measurements), 2)
+        self.assertEqual(len(measurements), 4)
 
     def test_unavailable_vector_provider_stops_before_vector_measurement(self):
         for wrapper in ["run-java-benchmarks.sh", "run-java-memory-benchmarks.sh"]:

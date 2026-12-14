@@ -537,15 +537,37 @@ fn measure_cold(entry: &Value, smoke: bool) -> Value {
 }
 
 #[cfg(feature = "memory-tracking")]
-fn compiled_retained_bytes(pattern: &str) -> usize {
-    let _ = compile(pattern);
+fn retained_bytes(entry: &Value, corpus: &Corpus) -> usize {
+    let pattern = &string_list(entry, "patterns")[0];
+    let (text, count) = match required_string(entry, "operation").as_str() {
+        "compile" => (String::new(), 0),
+        "workingMemory" => (
+            corpus.input(&string_list(entry, "inputs")[0]),
+            required_usize(entry, "arguments.count"),
+        ),
+        other => panic!("unexpected retained memory operation: {other}"),
+    };
+    let search = |regex: &Regex| {
+        for _ in 0..count {
+            black_box(regex.is_match(&text));
+        }
+    };
+    search(&compile(pattern));
     RETAINED_BYTES.store(0, Ordering::SeqCst);
     TRACK_ALLOCATIONS.store(true, Ordering::SeqCst);
     let regex = compile(pattern);
+    let baseline = if count == 0 {
+        0
+    } else {
+        RETAINED_BYTES.load(Ordering::SeqCst)
+    };
+    search(&regex);
     TRACK_ALLOCATIONS.store(false, Ordering::SeqCst);
     let bytes = RETAINED_BYTES.load(Ordering::SeqCst);
     black_box(&regex);
     bytes
+        .checked_sub(baseline)
+        .expect("negative retained memory")
 }
 
 fn matches_filter(name: &str, filters: &[String]) -> bool {
@@ -627,9 +649,7 @@ fn main() {
                     json!({
                         "engine": ENGINE_ID,
                         "benchmark": id,
-                        "score": compiled_retained_bytes(
-                            &string_list(entry, "patterns")[0]
-                        ),
+                        "score": retained_bytes(entry, &corpus),
                         "error": 0,
                         "unit": "bytes",
                     })

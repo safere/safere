@@ -65,12 +65,12 @@ cmake -S "$CPP_DIR" -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE=Release \
   -DSAFERE_BUILD_HYPERSCAN="$RUN_HYPERSCAN" \
   -DFETCHCONTENT_UPDATES_DISCONNECTED="${SAFERE_CPP_UPDATES_DISCONNECTED:-ON}" -Wno-dev | tail -3
 case "$ENGINE" in
-  all) target=all ;;
-  re2) target=re2_benchmark ;;
-  pcre2-jit) target=pcre2_jit_benchmark ;;
-  hyperscan) target=hyperscan_benchmark ;;
+  all) target=(all) ;;
+  re2) target=(re2_benchmark re2_memory_benchmark) ;;
+  pcre2-jit) target=(pcre2_jit_benchmark) ;;
+  hyperscan) target=(hyperscan_benchmark) ;;
 esac
-cmake --build "$BUILD_DIR" -j8 --target "$target" | tail -3
+cmake --build "$BUILD_DIR" -j8 --target "${target[@]}" | tail -3
 
 if [ "$ENGINE" = "all" ] || [ "$ENGINE" = "re2" ]; then
   "$BUILD_DIR/re2_benchmark" --cold-self-test
@@ -87,6 +87,7 @@ fi
 if [ "$ENGINE" = "all" ] || [ "$ENGINE" = "re2" ]; then
   echo "=== Running C++ RE2 benchmarks ==="
   "$BUILD_DIR/re2_benchmark" --manifest "$MANIFEST_FILE" "$@"
+  "$BUILD_DIR/re2_memory_benchmark" --manifest "$MANIFEST_FILE" "$@"
 fi
 
 if [ "$ENGINE" = "all" ] || [ "$ENGINE" = "pcre2-jit" ]; then

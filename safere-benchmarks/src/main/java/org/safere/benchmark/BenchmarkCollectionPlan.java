@@ -69,7 +69,7 @@ final class BenchmarkCollectionPlan {
 
   List<Runner> runners() {
     Set<String> allocationOnly = allocationOnlyTrialIds();
-    return filterRunners(allRunners(), trialId -> !allocationOnly.contains(trialId), false);
+    return filterRunners(allRunners(), trialId -> !allocationOnly.contains(trialId));
   }
 
   List<Runner> runnersMatching(String benchmarkRegex) {
@@ -129,7 +129,7 @@ final class BenchmarkCollectionPlan {
     List<Runner> runners = unfilteredRunners();
     return scanProvider == null
         ? runners
-        : filterRunners(runners, id -> matchesScanProvider(id, scanProvider), false);
+        : filterRunners(runners, id -> matchesScanProvider(id, scanProvider));
   }
 
   private List<Runner> unfilteredRunners() {
@@ -184,18 +184,19 @@ final class BenchmarkCollectionPlan {
         BenchmarkData.get().getStringList("configuration.collection.allocationWorkloadPrefixes");
     Set<String> allocationOnly = allocationOnlyTrialIds();
     return filterRunners(
-        allRunners(),
-        trialId ->
-            allocationOnly.contains(trialId)
-                || prefixes.stream()
-                    .anyMatch(trialId.substring(0, trialId.lastIndexOf('@'))::startsWith),
-        true);
+        allRunners().stream().filter(runner -> !runner.profile().equals("coldStart")).toList(),
+        trialId -> {
+          int separator = trialId.lastIndexOf('@');
+          return RegexEngineVariant.fromId(trialId.substring(separator + 1))
+                  != RegexEngineVariant.RE2_FFM_STRING_CONVERSION
+              && (allocationOnly.contains(trialId)
+                  || prefixes.contains("*")
+                  || prefixes.stream().anyMatch(trialId.substring(0, separator)::startsWith));
+        });
   }
 
-  private static List<Runner> filterRunners(
-      List<Runner> runners, Predicate<String> includeTrial, boolean standardOnly) {
+  private static List<Runner> filterRunners(List<Runner> runners, Predicate<String> includeTrial) {
     return runners.stream()
-        .filter(runner -> !standardOnly || runner.profile().equals("standard"))
         .map(runner ->
             new Runner(
                 runner.profile(),

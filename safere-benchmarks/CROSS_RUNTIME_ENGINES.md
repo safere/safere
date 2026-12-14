@@ -102,8 +102,11 @@ the declared linear-time behavior. Replacement workloads are also absent
 because PCRE2 does not expose a JIT substitution operation. The engine
 self-test still checks substitution correctness outside benchmark measurement.
 
-C++ retained-memory rows are explicitly excluded because no portable,
-comparable retained-heap measurement is available across supported hosts.
+The wrapper builds a separate `re2_memory_benchmark` for retained bytes. Only
+that executable replaces C++ allocation functions. Run both binaries when
+invoking RE2 directly. PCRE2 still excludes retained-memory rows.
+See [memory measurements](SPECIALIZED_MEASUREMENT_MODES.md#memory-measurements)
+for the measurement boundary of each engine.
 
 ## Hyperscan
 

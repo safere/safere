@@ -3,8 +3,7 @@
   "configuration": {
     "collection": {
       "allocationWorkloadPrefixes": [
-        "RegexBenchmark.",
-        "SearchScalingBenchmark."
+        "*"
       ]
     },
     "crosscheckOverhead": {
@@ -15038,6 +15037,134 @@
         "retainedHeap"
       ],
       "resultConsumption": "compiledObject",
+      "measurement": {
+        "mode": "retainedMemory",
+        "timingUnit": "bytes",
+        "constraints": [
+          "retainState"
+        ]
+      }
+    },
+    {
+      "id": "MemoryBenchmark.working.simple.{count}",
+      "operation": "workingMemory",
+      "patterns": [
+        "hello"
+      ],
+      "inputs": [
+        "memory.dfaCacheText"
+      ],
+      "axes": {
+        "count": [
+          1,
+          8
+        ]
+      },
+      "arguments": {
+        "count": "{count}"
+      },
+      "inputRepresentations": [
+        "javaString",
+        "preexistingUtf8"
+      ],
+      "inputRepresentationReason": "Keep subject storage outside the retained execution state.",
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "retainedMemory",
+        "timingUnit": "bytes",
+        "constraints": [
+          "retainState"
+        ]
+      }
+    },
+    {
+      "id": "MemoryBenchmark.working.medium.{count}",
+      "operation": "workingMemory",
+      "patterns": [
+        "(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})"
+      ],
+      "inputs": [
+        "memory.dfaCacheText"
+      ],
+      "axes": {
+        "count": [
+          1,
+          8
+        ]
+      },
+      "arguments": {
+        "count": "{count}"
+      },
+      "inputRepresentations": [
+        "javaString",
+        "preexistingUtf8"
+      ],
+      "inputRepresentationReason": "Keep subject storage outside the retained execution state.",
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "retainedMemory",
+        "timingUnit": "bytes",
+        "constraints": [
+          "retainState"
+        ]
+      }
+    },
+    {
+      "id": "MemoryBenchmark.working.complex.{count}",
+      "operation": "workingMemory",
+      "patterns": [
+        "[a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,}"
+      ],
+      "inputs": [
+        "memory.dfaCacheText"
+      ],
+      "axes": {
+        "count": [
+          1,
+          8
+        ]
+      },
+      "arguments": {
+        "count": "{count}"
+      },
+      "inputRepresentations": [
+        "javaString",
+        "preexistingUtf8"
+      ],
+      "inputRepresentationReason": "Keep subject storage outside the retained execution state.",
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "retainedMemory",
+        "timingUnit": "bytes",
+        "constraints": [
+          "retainState"
+        ]
+      }
+    },
+    {
+      "id": "MemoryBenchmark.working.alternation.{count}",
+      "operation": "workingMemory",
+      "patterns": [
+        "foo|bar|baz|qux|quux|corge|grault|garply|waldo|fred|plugh|xyzzy"
+      ],
+      "inputs": [
+        "memory.dfaCacheText"
+      ],
+      "axes": {
+        "count": [
+          1,
+          8
+        ]
+      },
+      "arguments": {
+        "count": "{count}"
+      },
+      "inputRepresentations": [
+        "javaString",
+        "preexistingUtf8"
+      ],
+      "inputRepresentationReason": "Keep subject storage outside the retained execution state.",
+      "resultConsumption": "integer",
       "measurement": {
         "mode": "retainedMemory",
         "timingUnit": "bytes",

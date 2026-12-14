@@ -191,6 +191,11 @@ if [ "$MODE" = "smoke" ]; then
   PATTERN_MEMORY_COMMAND+=("${RETAINED_TRIALS%%,*}")
 fi
 run_and_capture "$OUTPUT_DIR/java-pattern-memory.txt" "${PATTERN_MEMORY_COMMAND[@]}"
+if [ "$MODE" != "smoke" ]; then
+  java --add-modules=jdk.incubator.vector -Dsafere.benchmark.scanProvider=vector \
+    -Dorg.safere.experimental.vectorScanProvider=vector "${PATTERN_MEMORY_COMMAND[@]:1}" \
+    2>&1 | tee -a "$OUTPUT_DIR/java-pattern-memory.txt"
+fi
 
 log "Writing declared report plan"
 REPORT_PLAN_ARGS=(report-plan)

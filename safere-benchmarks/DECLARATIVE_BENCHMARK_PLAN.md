@@ -270,7 +270,7 @@ Supported operations are grouped below. Names are exact JSON values.
 | Compilation and matcher state | `compile`, `compileAndFind`, `compileAndFindGroupPresent`, `compileAndMatches`, `findRotatingUtf16`, `compileAndFindRotatingUtf16`, `matcherConstruction`, `matcherResetFind`, `matcherRegionFind`, `matcherRegionMatches`, `matcherRegionTokenize`, `findInWindow` |
 | Pattern collections | `patternSetCompile`, `patternSetFind`, `patternSetMatches` |
 | UTF-8 | `utf8CaptureBounds`, `utf8DecodeFind`, `utf8Replacement` |
-| Diagnostics and memory | `analyzePattern`, `cachedAnalysis`, `compileAndAnalyze`, `dfaCacheGrowth`, `diagnosticsFind` |
+| Diagnostics and memory | `analyzePattern`, `cachedAnalysis`, `compileAndAnalyze`, `dfaCacheGrowth`, `workingMemory`, `diagnosticsFind` |
 
 Operation-specific data uses a strict `arguments` object rather than
 workload-family fields. Group-consuming operations use `group` or `groups`;

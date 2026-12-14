@@ -10,7 +10,7 @@ measurement boundary requires different JMH or process machinery.
 | `noFork` | `CrossEngineNoForkBenchmark` | In-process JMH execution (`-f 0`) |
 | `singleShotColdStart` | `CrossEngineColdStartBenchmark`; native C++, Go, and Rust runners | One invocation in each fresh process |
 | SafeRE-specific `averageTime` operation | `SpecializedBenchmark` | One operation adapter selected from the plan |
-| `retainedMemory` | `MemoryBenchmark` | Standalone heap-delta process with retained objects |
+| `retainedMemory` | `MemoryBenchmark` and native runners | Live bytes at a declared boundary |
 
 `run-java-benchmarks.sh` obtains each runner's trial parameter values from the plan. No-fork
 scheduling therefore depends on the `noFork` constraint, not on a benchmark family or class-name
@@ -42,7 +42,7 @@ before it can be included in the implemented-operation set.
 The generic SafeRE-specific runner implements PatternSet matching, direct UTF-8 capture bounds,
 decode-inclusive UTF-8 matching, byte-native replacement, borrowed UTF-8 windows, UTF-8 view
 construction, static pattern analysis, and diagnostics listener modes. Retained-memory execution
-implements compiled-pattern size and DFA-cache growth. Cases, patterns, parameters, inputs,
+covers compiled patterns, working memory and DFA cache growth. Cases, patterns, parameters, inputs,
 listener choices, anchors, and timing boundaries are all declared in `benchmark-data.json`.
 
 `CrosscheckOverheadBenchmark` is the only remaining non-generic JMH class. It measures optional
@@ -50,3 +50,35 @@ crosscheck instrumentation rather than a regex workload and remains excluded fro
 collection. Allocation profiling is applied to declared generic trials by
 `run-java-memory-benchmarks.sh --declared`; cold-start trials use
 `CrossEngineColdStartBenchmark`.
+
+## Memory measurements
+
+The Java allocation runner measures bytes allocated per operation with JMH's
+GC profiler. The default uses the standard timing schedule. Use `--publish` for
+the previous longer allocation schedule. Trials marked `noFork` run in the
+launcher JVM. The collector runs the default and Vector providers separately.
+
+Retained-memory rows measure live state in bytes. `compile` keeps the compiled
+pattern alive before any search. `workingMemory` starts with a fresh compiled
+pattern and prepared input. It measures additional live state after `count`
+unanchored boolean searches from the start of the same input. Compare the
+one-search and eight-search rows for the same engine and pattern to see how
+much more state remains after reuse. These are independent samples. The
+eight-search value includes the initial working state. A repeated search can
+reuse the same cache entries. This workload does not estimate peak memory
+or the maximum size of a cache.
+
+| Engine | Compiled size | Additional working memory |
+|---|---|---|
+| SafeRE, JDK, RE2/J | Median heap delta per compiled pattern after GC | Retained matcher, cursor adapter and changes to per-pattern caches after resetting and reusing the matcher |
+| .NET NonBacktracking | Median managed heap delta per Regex after GC | State kept by each Regex after IsMatch |
+| Rust regex | Live bytes requested from the global allocator | Net change after is_match, including search caches |
+| C++ RE2 | Live C++ new requests including the RE2 object | Net change after Match, including lazy DFA state |
+| Hyperscan | Database size from hs_database_size | One reusable scratch block from hs_scratch_size |
+
+The Java compile rows use a single SafeRE representation because compilation
+has no input. The Java working rows also exercise both UTF-8 providers.
+The original SafeRE DFA cache growth workload still scans all matches separately.
+Heap deltas include runtime object layout and can be noisy. Allocator counts
+exclude allocator overhead and stack storage. The Hyperscan API reports engine
+structures directly. Compare the values as estimates with different boundaries.

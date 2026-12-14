@@ -58,6 +58,10 @@ FetchContent_MakeAvailable(abseil-cpp re2 pcre2 json)
 add_executable(re2_benchmark native_regex_benchmark.cc)
 target_link_libraries(re2_benchmark re2::re2 nlohmann_json::nlohmann_json)
 
+add_executable(re2_memory_benchmark native_regex_benchmark.cc re2_memory.cc)
+target_compile_definitions(re2_memory_benchmark PRIVATE SAFERE_RE2_MEMORY)
+target_link_libraries(re2_memory_benchmark re2::re2 nlohmann_json::nlohmann_json)
+
 add_executable(pcre2_jit_benchmark native_regex_benchmark.cc)
 target_compile_definitions(pcre2_jit_benchmark PRIVATE SAFERE_PCRE2_JIT)
 target_link_libraries(

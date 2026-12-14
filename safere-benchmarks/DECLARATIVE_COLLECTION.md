@@ -17,7 +17,11 @@ BenchmarkCollectionPlan report-plan [--smoke]
 `runners` emits tab-separated execution profile, JMH entry point, parameter name, and planned trial
 IDs. `run-java-benchmarks.sh --declared` consumes those rows sequentially and applies standard,
 no-fork, or fresh-process settings from the selected profile. `allocation-runners` uses the
-declarative `configuration.collection.allocationWorkloadPrefixes` selection and is consumed by
+declarative `configuration.collection.allocationWorkloadPrefixes` selection. The default
+`["*"]` selects all warm SafeRE, JDK and RE2/J trials, including compile-only and specialized
+operations. Explicit prefixes restrict that set. Allocation-only rows stay in the selection.
+The GC profiler cannot see native RE2 allocations through FFM. Cold-start trials have a
+different measurement boundary. Both are excluded. Run the selection with
 `run-java-memory-benchmarks.sh --declared`.
 
 `report-plan` emits JSON containing every scheduled workload/variant pair and every declared

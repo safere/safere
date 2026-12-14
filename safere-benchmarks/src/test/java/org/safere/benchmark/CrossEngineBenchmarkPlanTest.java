@@ -1584,6 +1584,34 @@ class CrossEngineBenchmarkPlanTest {
   }
 
   @Test
+  void allocationCoversWarmJavaTrialsAndWorkingMemoryUsesBothProviders() {
+    BenchmarkCollectionPlan plan = BenchmarkCollectionPlan.load();
+    List<String> allocations =
+        plan.allocationRunners().stream().flatMap(runner -> runner.trialIds().stream()).toList();
+    assertThat(allocations)
+        .doesNotHaveDuplicates()
+        .noneMatch(id -> id.endsWith("@re2-ffm-string-conversion"))
+        .contains("CompileBenchmark.compileSimple@safere-string");
+    Set<String> selected = Set.copyOf(allocations);
+    for (var runner : plan.runners()) {
+      for (String id : runner.trialIds()) {
+        assertThat(selected.contains(id))
+            .as(id)
+            .isEqualTo(
+                !runner.profile().equals("coldStart")
+                    && !id.endsWith("@re2-ffm-string-conversion"));
+      }
+    }
+    assertThat(SpecializedBenchmarkPlan.load().retainedMemoryTrials())
+        .extracting(SpecializedBenchmarkPlan.Trial::id)
+        .contains(
+            "MemoryBenchmark.working.simple.1@safere-utf8",
+            "MemoryBenchmark.working.simple.8@safere-utf8-vector",
+            "MemoryBenchmark.working.simple.8@jdk-string",
+            "MemoryBenchmark.working.simple.8@re2j-string");
+  }
+
+  @Test
   void allocationCollectionPreservesMemoryScalingWithoutAddingTimingTrials() {
     BenchmarkCollectionPlan plan = BenchmarkCollectionPlan.load();
 

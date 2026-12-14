@@ -131,6 +131,11 @@ internal static class ResolvedPlanProgram
 
         foreach (Prepared workload in prepared)
         {
+            if (workload.MeasurementMode == "retainedMemory")
+            {
+                Console.WriteLine(JsonSerializer.Serialize(MeasureMemory(workload), JsonOptions));
+                continue;
+            }
             Validate(workload);
             BenchResult result = workload.MeasurementMode == "singleShotColdStart"
                 ? MeasureCold(workload, options.Smoke)
@@ -207,6 +212,7 @@ internal static class ResolvedPlanProgram
             "nanoseconds" => "ns/op",
             "microseconds" => "us/op",
             "milliseconds" => "ms/op",
+            "bytes" => "bytes",
             string other => throw new InvalidDataException(
                 $"Unsupported timing unit for {id}: {other}")
         };
@@ -278,7 +284,7 @@ internal static class ResolvedPlanProgram
         return operation switch
         {
             "matches" => () => boolSink = fullRegex!.IsMatch(input),
-            "find" => () => boolSink = regex.IsMatch(input),
+            "find" or "workingMemory" => () => boolSink = regex.IsMatch(input),
             "lookingAt" => () =>
             {
                 Match match = regex.Match(input);
@@ -370,6 +376,52 @@ internal static class ResolvedPlanProgram
             "string" => stringSink,
             _ => null
         };
+
+    private static BenchResult MeasureMemory(Prepared workload)
+    {
+        int searches = workload.Operation switch
+        {
+            "compile" => 0,
+            "workingMemory" => Int(workload.Workload, "arguments.count"),
+            _ => throw new InvalidDataException($"Unsupported memory operation: {workload.Id}")
+        };
+        RegexOptions options = OptionsFor(Strings(workload.Workload, "options"));
+        string source = workload.PatternSources.Single();
+        string text = workload.InputTexts.SingleOrDefault() ?? "";
+        long Sample()
+        {
+            // Keep the holder array and shared input outside both measurement boundaries.
+            var patterns = new Regex[256];
+            long before = GC.GetTotalMemory(true);
+            for (int i = 0; i < patterns.Length; ++i)
+            {
+                patterns[i] = new Regex(source, options);
+            }
+            if (searches > 0)
+            {
+                before = GC.GetTotalMemory(true);
+                foreach (Regex pattern in patterns)
+                {
+                    for (int i = 0; i < searches; ++i)
+                    {
+                        boolSink = pattern.IsMatch(text);
+                    }
+                }
+            }
+            long delta = GC.GetTotalMemory(true) - before;
+            GC.KeepAlive(patterns);
+            return Math.Max(0, delta / patterns.Length);
+        }
+
+        _ = Sample();
+        long[] samples = new long[7];
+        for (int i = 0; i < samples.Length; ++i)
+        {
+            samples[i] = Sample();
+        }
+        Array.Sort(samples);
+        return new(EngineName, workload.Id, samples[samples.Length / 2], 0, "bytes");
+    }
 
     private static BenchResult Measure(Prepared workload, bool smoke)
     {

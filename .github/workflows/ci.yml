@@ -482,6 +482,12 @@ jobs:
             -Dsafere.benchmark.corpus="$PWD/safere-benchmarks/target/benchmark-corpus" \
             -cp safere-benchmarks/target/benchmarks.jar \
             org.safere.benchmark.MemoryBenchmark
+          java -Xms256m -Xmx256m --add-modules=jdk.incubator.vector \
+            -Dsafere.benchmark.scanProvider=vector \
+            -Dorg.safere.experimental.vectorScanProvider=vector \
+            -Dsafere.benchmark.corpus="$PWD/safere-benchmarks/target/benchmark-corpus" \
+            -cp safere-benchmarks/target/benchmarks.jar \
+            org.safere.benchmark.MemoryBenchmark MemoryBenchmark.working.simple.8@safere-utf8-vector
 
       - name: Upload benchmark JVM crash diagnostics
         # A JMH fork can fail without the benchmark command exiting nonzero.
@@ -592,11 +598,13 @@ jobs:
             --manifest safere-benchmarks/target/benchmark-corpus/manifest.json \
             --smoke RegexBenchmark.literalMatch
 
-      - name: Check C++ RE2 planned exclusions
+      - name: Check C++ RE2 retained memory
         run: |
-          safere-benchmarks/cpp/build/re2_benchmark \
-            --manifest safere-benchmarks/target/benchmark-corpus/manifest.json \
-            --list-exclusions MemoryBenchmark.compileSimple
+          manifest=safere-benchmarks/target/benchmark-corpus/manifest.json
+          for workload in MemoryBenchmark.compileSimple MemoryBenchmark.working.simple.8; do
+            safere-benchmarks/cpp/build/re2_memory_benchmark --manifest "$manifest" "$workload" |
+              jq -es --arg id "$workload" 'any(.[]; .benchmark == $id and .unit == "bytes" and .score > 0)'
+          done
 
       - name: Smoke test PCRE2 JIT benchmarks
         run: |
@@ -616,7 +624,7 @@ jobs:
           engine=safere-benchmarks/cpp/build/hyperscan_benchmark
           manifest=safere-benchmarks/target/benchmark-corpus/manifest.json
           "$engine" --build-info
-          for workload in RegexBenchmark.emailFind CompileBenchmark.compileSimple PatternSetBenchmark.anchoredMatch.16; do
+          for workload in RegexBenchmark.emailFind CompileBenchmark.compileSimple PatternSetBenchmark.anchoredMatch.16 MemoryBenchmark.compileSimple MemoryBenchmark.working.simple.8; do
             result=$("$engine" --manifest "$manifest" --smoke "$workload")
             echo "$result"
             jq -es --arg id "$workload" 'any(.[]; .engine == "hyperscan" and .benchmark == $id)' <<< "$result"
@@ -702,7 +710,7 @@ jobs:
             --manifest-path safere-benchmarks/rust/Cargo.toml -- -D warnings
 
       - name: Smoke test Rust regex benchmarks
-        run: ./run-rust-benchmarks.sh --smoke RegexBenchmark.literalMatch
+        run: ./run-rust-benchmarks.sh --smoke RegexBenchmark.literalMatch MemoryBenchmark.
 
   benchmark-smoke-test-dotnet:
     needs: [changes, prepare-maven-cache]
@@ -725,7 +733,7 @@ jobs:
           dotnet-version: '8.0.x'
 
       - name: Smoke test .NET non-backtracking benchmarks
-        run: ./run-dotnet-benchmarks.sh --smoke RegexBenchmark.literalMatch
+        run: ./run-dotnet-benchmarks.sh --smoke RegexBenchmark.literalMatch MemoryBenchmark.
 
       - name: Check .NET planned exclusions
         run: ./run-dotnet-benchmarks.sh --list-exclusions UnicodeCompileBenchmark

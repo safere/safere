@@ -1653,6 +1653,7 @@ final class DeclarativeBenchmarkPlan {
     ANALYZE_PATTERN("analyzePattern", false, false, Feature.DIAGNOSTICS),
     CACHED_ANALYSIS("cachedAnalysis", false, false, Feature.DIAGNOSTICS),
     COMPILE_AND_ANALYZE("compileAndAnalyze", false, false, Feature.DIAGNOSTICS),
+    WORKING_MEMORY("workingMemory", false, true, Feature.FIND),
     DFA_CACHE_GROWTH("dfaCacheGrowth", false, true, Feature.DFA_CACHE),
     DIAGNOSTICS_FIND("diagnosticsFind", false, true, Feature.FIND, Feature.DIAGNOSTICS);
 
@@ -1721,6 +1722,13 @@ final class DeclarativeBenchmarkPlan {
                 + jsonName
                 + " cannot use result consumption "
                 + consumption.jsonName());
+      }
+      if (this == WORKING_MEMORY
+          && (measurement.mode() != MeasurementMode.RETAINED_MEMORY
+              || patterns.size() != 1
+              || inputs.size() != 1)) {
+        throw new IllegalArgumentException(
+            id + " workingMemory requires retainedMemory, one pattern and one input");
       }
       boolean compileOperation = this == COMPILE || this == PATTERN_SET_COMPILE;
       if (compileOperation
@@ -1800,7 +1808,7 @@ final class DeclarativeBenchmarkPlan {
         case COMPILE, PATTERN_SET_COMPILE -> consumption == ResultConsumption.COMPILED_OBJECT;
         case MATCHER_CONSTRUCTION, ANALYZE_PATTERN, CACHED_ANALYSIS, COMPILE_AND_ANALYZE ->
             consumption == ResultConsumption.BLACKHOLE_OBJECT;
-        case DFA_CACHE_GROWTH -> consumption == ResultConsumption.INTEGER;
+        case WORKING_MEMORY, DFA_CACHE_GROWTH -> consumption == ResultConsumption.INTEGER;
       };
     }
 
@@ -1837,6 +1845,7 @@ final class DeclarativeBenchmarkPlan {
             UTF8_REPLACEMENT ->
             Map.of("replacement", RecipeValueType.STRING);
         case SPLIT, SPLIT_LENGTH_SUM -> Map.of("limit", RecipeValueType.INTEGER);
+        case WORKING_MEMORY -> Map.of("count", RecipeValueType.INTEGER);
         case COMPILE -> Map.of("flagSet", RecipeValueType.STRING);
         case MATCHER_CONSTRUCTION -> Map.of("mode", RecipeValueType.STRING);
         case FIND_ROTATING_UTF16, COMPILE_AND_FIND_ROTATING_UTF16 ->
@@ -1861,6 +1870,7 @@ final class DeclarativeBenchmarkPlan {
         case FIND_ALL_GROUP_LENGTH_SUM, MATCHES_GROUP_LENGTH_SUM, CAPTURE_GROUPS ->
             Set.of("groups");
         case UTF8_CAPTURE_BOUNDS -> Set.of("groups", "expectedBounds");
+        case WORKING_MEMORY -> Set.of("count");
         case FIND_SAMPLED_GROUP -> Set.of("group", "count", "mode");
         case FIND_GROUP_PRESENT,
             FIND_GROUP,

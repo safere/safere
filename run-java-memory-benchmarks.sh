@@ -30,16 +30,20 @@ RE2_SHIM_DIR="$SCRIPT_DIR/safere-ffm-re2/build"
 
 # Publication-quality settings: 3 forks × (3 warmup × 5s + 5 measurement × 5s).
 # 15 samples per method — sufficient for meaningful confidence intervals.
+STANDARD_OPTS="-f 2 -wi 2 -w 500ms -i 5 -r 500ms"
 PUBLISH_OPTS="-f 3 -wi 3 -w 5 -i 5 -r 5"
 QUICK_OPTS="-f 1 -wi 3 -w 1 -i 5 -r 1"
 SMOKE_OPTS="-f 0 -wi 1 -w 1 -i 1 -r 1"
 
 # Parse mode flag.
-MODE="publish"
+MODE="standard"
 DECLARED=false
 SCAN_PROVIDER="default"
 PROVIDER_SELECTED=false
-if [ "${1:-}" = "--quick" ]; then
+if [ "${1:-}" = "--publish" ]; then
+  MODE="publish"
+  shift
+elif [ "${1:-}" = "--quick" ]; then
   MODE="quick"
   shift
 elif [ "${1:-}" = "--smoke" ]; then
@@ -122,6 +126,8 @@ if [ "$MODE" = "smoke" ]; then
 elif [ "$MODE" = "quick" ]; then
   JMH_OPTS="$QUICK_OPTS"
   echo "=== Quick mode (NOT for BENCHMARKS.md) ==="
+elif [ "$MODE" = "standard" ]; then
+  JMH_OPTS="$STANDARD_OPTS"
 else
   JMH_OPTS="$PUBLISH_OPTS"
   echo "=== Publication mode (for BENCHMARKS.md) ==="
@@ -198,12 +204,16 @@ if [ "$DECLARED" = true ]; then
       org.safere.benchmark.BenchmarkCollectionPlan \
       "${DECLARED_ARGUMENT_QUERY[@]}" \
       > "$GENERATED_JMH_ARGUMENT_FILE"
+    runner_opts="$JMH_OPTS"
+    if [ "$profile" = "noFork" ]; then
+      runner_opts="-f 0 ${JMH_OPTS#-f ? }"
+    fi
     RUNNER_COMMAND=(java \
       $JVM_ARGS \
       "@$GENERATED_JMH_ARGUMENT_FILE" \
       -jvmArgs "$JVM_ARGS" \
       -prof gc \
-      $JMH_OPTS)
+      $runner_opts)
     if [ ${#JMH_EXTRA_ARGS[@]} -gt 0 ]; then
       RUNNER_COMMAND+=(${JMH_EXTRA_ARGS[@]+"${JMH_EXTRA_ARGS[@]}"})
     fi

@@ -790,6 +790,10 @@ void run_hyperscan(const json& entry, const std::vector<std::string>& texts,
 }
 #endif
 
+#ifdef SAFERE_RE2_MEMORY
+long re2_retained_bytes(const std::string& pattern, const std::string& input, int searches);
+#endif
+
 void run_execution_plan(
     const std::vector<std::string>& filters, bool smoke, bool list,
     bool list_exclusions) {
@@ -797,6 +801,12 @@ void run_execution_plan(
     if (entry.at("engineId") != kEngineId) continue;
     std::string id = entry.at("workloadId");
     if (!matches_filter(id, filters)) continue;
+    bool memory = entry.at("measurement").at("mode") == "retainedMemory";
+#ifdef SAFERE_RE2_MEMORY
+    if (!memory) continue;
+#elif !defined(SAFERE_HYPERSCAN) && !defined(SAFERE_PCRE2_JIT)
+    if (memory) continue;
+#endif
     std::string status = entry.at("status");
     if (status == "excluded") {
       if (list_exclusions) {
@@ -819,6 +829,29 @@ void run_execution_plan(
     }
     if (list_exclusions) continue;
 
+#if defined(SAFERE_RE2_MEMORY) || defined(SAFERE_HYPERSCAN)
+    if (memory) {
+      const auto pattern = entry.at("patterns").at(0).get<std::string>();
+      const bool working = entry.at("operation") == "workingMemory";
+      const int count = working ? entry.at("arguments").at("count").get<int>() : 0;
+      const std::string input = working
+          ? load_benchmark_input(entry.at("inputs").at(0).get<std::string>())
+          : "";
+#ifdef SAFERE_RE2_MEMORY
+      print_memory_json(id, re2_retained_bytes(pattern, input, count));
+#else
+      auto regex = HyperscanRegex::compile(pattern);
+      if (working) {
+        auto scratch = regex.make_scratch();
+        for (int i = 0; i < count; ++i) regex.find(input, scratch);
+        print_memory_json(id, HyperscanRegex::scratch_bytes(scratch));
+      } else {
+        print_memory_json(id, regex.database_bytes());
+      }
+#endif
+      continue;
+    }
+#endif
     if (entry.at("measurement").at("mode") == "singleShotColdStart") {
       print_json(measure_cold(entry, smoke));
       continue;
