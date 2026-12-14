@@ -21063,7 +21063,15 @@
       "id": "NfaEpsilonBenchmark.nullableAssertions.{size}",
       "operation": "matches",
       "patterns": [
-        "(?:[a-z]?(?:\\b?|[,;]))+"
+        {
+          "java": "(?:[a-z]?(?:\\b?|[,;]))+",
+          "alternates": {
+            "pcre2": {
+              "pattern": "(?:[a-z]?(?:(?:\\b)?|[,;]))+",
+              "reason": "PCRE2 requires a group around a quantified word boundary."
+            }
+          }
+        }
       ],
       "inputs": [
         "nfaEpsilon.words.{size}"
@@ -21096,18 +21104,40 @@
       ]
     },
     {
-      "id": "NfaEpsilonBenchmark.optionalBoundaries.{count}",
+      "id": "NfaEpsilonBenchmark.optionalBoundaries.{regex}",
       "operation": "findGroupPresent",
       "patterns": [
-        "((?:(?:\\b?){{count}}(?:[a-z]+|[a-z]{2,})[,;])+)"
+        "{regex}"
       ],
       "inputs": [
         "nfaEpsilon.words.32768"
       ],
       "axes": {
-        "count": [
-          8,
-          24
+        "regex": [
+          {
+            "id": "8",
+            "value": {
+              "java": "((?:(?:\\b?){8}(?:[a-z]+|[a-z]{2,})[,;])+)",
+              "alternates": {
+                "pcre2": {
+                  "pattern": "((?:(?:(?:\\b)?){8}(?:[a-z]+|[a-z]{2,})[,;])+)",
+                  "reason": "PCRE2 requires a group around a quantified word boundary."
+                }
+              }
+            }
+          },
+          {
+            "id": "24",
+            "value": {
+              "java": "((?:(?:\\b?){24}(?:[a-z]+|[a-z]{2,})[,;])+)",
+              "alternates": {
+                "pcre2": {
+                  "pattern": "((?:(?:(?:\\b)?){24}(?:[a-z]+|[a-z]{2,})[,;])+)",
+                  "reason": "PCRE2 requires a group around a quantified word boundary."
+                }
+              }
+            }
+          }
         ]
       },
       "resultConsumption": "boolean",
@@ -21170,6 +21200,17 @@
             "jdk-string"
           ],
           "reason": "The JDK backtracking matcher throws StackOverflowError on these long repeated-token inputs."
+        },
+        {
+          "engineIds": [
+            "pcre2_jit"
+          ],
+          "when": {
+            "count": [
+              24
+            ]
+          },
+          "reason": "PCRE2 JIT exceeds its match limit with 24 optional empty branches."
         }
       ]
     },

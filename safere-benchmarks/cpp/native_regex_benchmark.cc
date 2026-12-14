@@ -766,6 +766,16 @@ int main(int argc, char* argv[]) {
       return 1;
     }
 #ifdef SAFERE_PCRE2_JIT
+    // Repeated nullable captures exceed PCRE2's default 32 KiB JIT stack.
+    RE2 repeated("(a?)*y");
+    std::string subject = std::string(262144, 'a') + "y";
+    re2::StringPiece remaining(subject);
+    if (!RE2::FullMatch(subject, repeated) ||
+        !RE2::FindAndConsume(&remaining, repeated, nullptr) || !remaining.empty() ||
+        !RE2::Replace(&subject, repeated, "done") || subject != "done") {
+      fprintf(stderr, "PCRE2 JIT self-test failed on repeated nullable captures\n");
+      return 1;
+    }
     if (pattern.jit_size() == 0) {
       fprintf(stderr, "PCRE2 JIT self-test did not generate JIT code\n");
       return 1;
