@@ -7,6 +7,7 @@ package org.safere;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -49,6 +50,52 @@ final class EngineEquivalenceFuzzerTest {
         }
       }
     }
+  }
+
+  @Test
+  void utf8ThresholdInputsCrossOnePassByteCutoff() {
+    int cutoff = Matcher.ONEPASS_TEXT_LIMIT_NO_CAPTURES;
+    // With 2-byte filler and a 6-byte literal, cutoff and cutoff + 2 avoid the ASCII 'x' remainder
+    // so both match; cutoff + 1 pins the exact boundary. All three stay under cutoff in UTF-16.
+    String atCutoff = EngineEquivalenceFuzzer.thresholdInput(cutoff, "é", "marker", 2, true);
+    String justAbove = EngineEquivalenceFuzzer.thresholdInput(cutoff + 1, "é", "marker", 2, true);
+    String aboveCutoff = EngineEquivalenceFuzzer.thresholdInput(cutoff + 2, "é", "marker", 2, true);
+    byte[] atCutoffBytes = atCutoff.getBytes(UTF_8);
+    byte[] justAboveBytes = justAbove.getBytes(UTF_8);
+    byte[] aboveCutoffBytes = aboveCutoff.getBytes(UTF_8);
+    assertThat(atCutoffBytes).hasSize(cutoff);
+    assertThat(justAboveBytes).hasSize(cutoff + 1);
+    assertThat(aboveCutoffBytes).hasSize(cutoff + 2);
+    assertThat(aboveCutoff).hasSizeLessThan(cutoff);
+
+    Pattern pattern = Pattern.compile("^[aé😀]*marker$");
+    List<OperationDiagnostics> events = new ArrayList<>();
+    var previous = Pattern.diagnostics();
+    Pattern.setDiagnostics(
+        new SafeReMatchDiagnostics() {
+          @Override
+          public void onOperationCompleted(OperationDiagnostics event) {
+            events.add(event);
+          }
+        });
+    try {
+      assertThat(pattern.matcher(Utf8Input.validated(atCutoffBytes)).matches()).isTrue();
+      assertThat(pattern.matcher(Utf8Input.validated(justAboveBytes)).matches()).isFalse();
+      assertThat(pattern.matcher(Utf8Input.validated(aboveCutoffBytes)).matches()).isTrue();
+      assertThat(pattern.matcher(aboveCutoff).matches()).isTrue();
+    } finally {
+      Pattern.setDiagnostics(previous);
+    }
+    assertThat(events)
+        .extracting(
+            OperationDiagnostics::operation,
+            OperationDiagnostics::inputLength,
+            OperationDiagnostics::boundaryStrategy)
+        .containsExactly(
+            tuple(MatchOperation.MATCHES, cutoff, MatchStrategy.ONE_PASS),
+            tuple(MatchOperation.MATCHES, cutoff + 1, MatchStrategy.DFA),
+            tuple(MatchOperation.MATCHES, cutoff + 2, MatchStrategy.DFA),
+            tuple(MatchOperation.MATCHES, aboveCutoff.length(), MatchStrategy.ONE_PASS));
   }
 
   /**
