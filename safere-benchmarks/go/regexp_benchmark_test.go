@@ -30,15 +30,15 @@ func TestJavaZeroSplitLimitMeansUnlimitedAndDropsTrailingEmptyParts(t *testing.T
 	}
 }
 
-func TestGroupLengthSumCountsUTF16Units(t *testing.T) {
+func TestGroupLengthSumCountsUTF8Bytes(t *testing.T) {
 	text := "aé有😀,é有😀"
 	re := regexp.MustCompile("(a)?(é有😀)")
 	total := 0
 	for _, match := range re.FindAllStringSubmatchIndex(text, -1) {
-		total += groupLengthSum(text, match, []int{1, 2})
+		total += groupLengthSum(match, []int{1, 2})
 	}
-	if total != 9 {
-		t.Fatalf("group length sum %d, want 9", total)
+	if total != 19 {
+		t.Fatalf("group length sum %d, want 19", total)
 	}
 }
 

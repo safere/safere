@@ -189,7 +189,7 @@ fn group_length_sum(captures: &regex::Captures<'_>, groups: &[usize]) -> usize {
     groups
         .iter()
         .filter_map(|group| captures.get(*group))
-        .map(|capture| capture.as_str().encode_utf16().count())
+        .map(|capture| capture.len())
         .sum()
 }
 
@@ -685,12 +685,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn group_length_sum_counts_utf16_units() {
+    fn group_length_sum_counts_utf8_bytes() {
         let total: usize = compile("(a)?(é有😀)")
             .captures_iter("aé有😀,é有😀")
             .map(|captures| group_length_sum(&captures, &[1, 2]))
             .sum();
-        assert_eq!(total, 9);
+        assert_eq!(total, 19);
     }
 
     #[test]

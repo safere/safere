@@ -25332,7 +25332,8 @@
       },
       "expected": {
         "type": "integer",
-        "value": 384
+        "value": 384,
+        "utf8Bytes": 768
       },
       "arguments": {
         "groups": [
@@ -25575,7 +25576,8 @@
       },
       "expected": {
         "type": "integer",
-        "value": 3072
+        "value": 3072,
+        "utf8Bytes": 6144
       },
       "arguments": {
         "groups": [

@@ -142,17 +142,12 @@ func compileFull(pattern string) *regexp.Regexp {
 	return regexp.MustCompile(`\A(?:` + pattern + `)\z`)
 }
 
-func groupLengthSum(text string, indices []int, groups []int) int {
+func groupLengthSum(indices []int, groups []int) int {
 	total := 0
 	for _, group := range groups {
 		offset := group * 2
 		if offset+1 < len(indices) && indices[offset] >= 0 {
-			for _, r := range text[indices[offset]:indices[offset+1]] {
-				total++
-				if r >= 0x10000 {
-					total++
-				}
-			}
+			total += indices[offset+1] - indices[offset]
 		}
 	}
 	return total
@@ -260,7 +255,7 @@ func prepare(entry planEntry) func() any {
 		return func() any {
 			total := 0
 			for _, candidate := range texts {
-				total += groupLengthSum(candidate, full.FindStringSubmatchIndex(candidate), groups)
+				total += groupLengthSum(full.FindStringSubmatchIndex(candidate), groups)
 			}
 			return total
 		}
@@ -276,7 +271,7 @@ func prepare(entry planEntry) func() any {
 		return func() any {
 			total := 0
 			for _, match := range re.FindAllStringSubmatchIndex(text, -1) {
-				total += groupLengthSum(text, match, groups)
+				total += groupLengthSum(match, groups)
 			}
 			return total
 		}

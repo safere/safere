@@ -500,22 +500,6 @@ int capture_bounds(
   return total;
 }
 
-int group_length_sum(const std::vector<re2::StringPiece>& matches,
-                     const std::vector<int>& groups) {
-  if (matches.empty()) return 0;
-  int total = 0;
-  for (int group : groups) {
-    const auto& capture = matches[group];
-    // In valid UTF-8 each leading byte starts one code point. Four-byte
-    // sequences need a second UTF-16 code unit for the surrogate pair.
-    for (size_t i = 0; i < capture.size(); ++i) {
-      unsigned char byte = capture.data()[i];
-      if ((byte & 0xc0) != 0x80) total += byte >= 0xf0 ? 2 : 1;
-    }
-  }
-  return total;
-}
-
 json execute_workload(
     const json& entry, const std::vector<std::unique_ptr<RE2>>& regexes,
     const std::vector<std::string>& texts) {
@@ -552,7 +536,11 @@ json execute_workload(
     for (const auto& candidate : texts) {
       auto matches = next_match(
           regex, candidate, 0, capture_count, RE2::ANCHOR_BOTH);
-      total += group_length_sum(matches, groups);
+      for (int selected : groups) {
+        if (!matches.empty() && matches[selected].data() != nullptr) {
+          total += matches[selected].size();
+        }
+      }
     }
     return total;
   }
@@ -611,7 +599,11 @@ json execute_workload(
     if (operation == "findAllCount") count++;
     if (operation == "findAllLengthSum") total += matches[0].size();
     if (operation == "findAllGroupLengthSum") {
-      total += group_length_sum(matches, groups);
+      for (int selected : groups) {
+        if (matches[selected].data() != nullptr) {
+          total += matches[selected].size();
+        }
+      }
     }
     if (operation == "splitLengthSum") {
       if (limit > 0 && static_cast<int>(split_parts.size()) == limit - 1) {
@@ -1059,11 +1051,11 @@ int main(int argc, char* argv[]) {
     const json arguments = {{"groups", {1, 2}}};
     if (execute_workload(
             {{"operation", "findAllGroupLengthSum"}, {"arguments", arguments}},
-            captures, {"aé有😀,é有😀"}) != 9 ||
+            captures, {"aé有😀,é有😀"}) != 19 ||
         execute_workload(
             {{"operation", "matchesGroupLengthSum"}, {"arguments", arguments}},
-            captures, {"aé有😀", "é有😀"}) != 9) {
-      fprintf(stderr, "%s self-test failed UTF-16 capture lengths\n", kEngineId);
+            captures, {"aé有😀", "é有😀"}) != 19) {
+      fprintf(stderr, "%s self-test failed UTF-8 capture lengths\n", kEngineId);
       return 1;
     }
     RE2 empty("");

@@ -6,6 +6,7 @@
 package org.safere.benchmark;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -19,6 +20,60 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class ResolvedBenchmarkPlanTest {
+
+  @Test
+  void captureLengthSumsUseNativeTextUnits() {
+    for (String operation : List.of("findAllGroupLengthSum", "matchesGroupLengthSum")) {
+      JsonObject data = normalizedData();
+      JsonObject workload = data.getAsJsonArray("workloads").get(0).getAsJsonObject();
+      workload.addProperty("operation", operation);
+      workload.addProperty("resultConsumption", "integer");
+      workload.add("arguments", JsonParser.parseString("{\"groups\":[1]}"));
+      workload.add(
+          "expected", JsonParser.parseString("{\"type\":\"integer\",\"value\":3,\"utf8Bytes\":6}"));
+      data.remove("patternProfiles");
+      workload.add("patterns", JsonParser.parseString("[\"(é😀)\"]"));
+      data.getAsJsonArray("inputs")
+          .get(0)
+          .getAsJsonObject()
+          .getAsJsonObject("recipe")
+          .addProperty("text", "é😀");
+
+      JsonObject plan = ResolvedBenchmarkPlan.create(data);
+      for (String engine :
+          List.of(
+              "re2_cpp",
+              "pcre2_jit",
+              "go_regexp",
+              "rust_regex",
+              "safere-string",
+              "safere-utf8",
+              "safere-utf8-vector",
+              "jdk-string",
+              "dotnet_nonbacktracking")) {
+        JsonObject row = entry(plan, "Synthetic.find@" + engine);
+        assertThat(row.get("status").getAsString()).as(engine).isEqualTo("runnable");
+        JsonObject expected = row.getAsJsonObject("expected");
+        boolean bytes = Set.of("re2_cpp", "pcre2_jit", "go_regexp", "rust_regex").contains(engine);
+        assertThat(expected.get("value").getAsInt()).as(engine).isEqualTo(bytes ? 6 : 3);
+        assertThat(expected.has("utf8Bytes")).isFalse();
+      }
+    }
+  }
+
+  @Test
+  void byteLengthOverrideRequiresACaptureSum() {
+    JsonObject data = normalizedData();
+    data.getAsJsonArray("workloads")
+        .get(0)
+        .getAsJsonObject()
+        .add(
+            "expected",
+            JsonParser.parseString("{\"type\":\"boolean\",\"value\":true,\"utf8Bytes\":1}"));
+    assertThatIllegalArgumentException()
+        .isThrownBy(() -> ResolvedBenchmarkPlan.create(data))
+        .withMessageContaining("capture length");
+  }
 
   @Test
   void retainedMemoryRejectsOrdinarySearchOperations() {

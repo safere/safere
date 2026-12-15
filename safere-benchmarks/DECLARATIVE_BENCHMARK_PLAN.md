@@ -272,9 +272,17 @@ Supported operations are grouped below. Names are exact JSON values.
 | UTF-8 | `utf8CaptureBounds`, `utf8DecodeFind`, `utf8Replacement` |
 | Diagnostics and memory | `analyzePattern`, `cachedAnalysis`, `compileAndAnalyze`, `dfaCacheGrowth`, `workingMemory`, `diagnosticsFind` |
 
-`findAllGroupLengthSum` and `matchesGroupLengthSum` sum the lengths of the
-selected captures in UTF-16 code units, like Java's `String.length()`.
-Unmatched groups contribute zero. `utf8CaptureBounds` uses byte offsets.
+`findAllGroupLengthSum` and `matchesGroupLengthSum` consume selected captures
+in [native text units](PERFORMANCE_GUIDE.md#comparing-engines-across-runtimes).
+Unmatched groups contribute zero. Java and .NET count UTF-16 code units.
+This includes Java adapters that return a `String` from UTF-8 input.
+C++, Go, and Rust count UTF-8 bytes. `utf8CaptureBounds` uses byte offsets.
+
+When the sums differ, declare both totals in a fixed integer expectation.
+For example, one capture of `éαβ` uses
+`"expected": {"type": "integer", "value": 3, "utf8Bytes": 6}`.
+The planner selects the appropriate total for each runner and emits it as
+`expected.value`. Without `utf8Bytes`, all runners use the same total.
 
 Operation-specific data uses a strict `arguments` object rather than
 workload-family fields. Group-consuming operations use `group` or `groups`;

@@ -406,7 +406,13 @@ final class ResolvedBenchmarkPlan {
     if (workload.expected() != null) {
       JsonObject expected = new JsonObject();
       expected.addProperty("type", workload.expected().type().jsonName());
-      expected.add("value", workload.expected().value());
+      // Java adapters return String even when the input is UTF-8. .NET also uses UTF-16.
+      Integer bytes = workload.expected().utf8Bytes();
+      if (bytes != null && Set.of("cpp", "go", "rust").contains(engine.runner())) {
+        expected.addProperty("value", bytes);
+      } else {
+        expected.add("value", workload.expected().value());
+      }
       entry.add("expected", expected);
     }
     entry.add("lifecycle", lifecycle(workload.lifecycle()));
