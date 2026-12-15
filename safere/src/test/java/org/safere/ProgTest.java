@@ -15,11 +15,36 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Tests for {@link Prog}. */
 @DisabledForCrosscheck("implementation test uses package-private SafeRE internals")
 class ProgTest {
+
+  @Tag("work-counter")
+  @ParameterizedTest
+  @ValueSource(strings = {"a{0,1000}", "a{0,1000}?", "[ab]{0,1000}"})
+  void flatteningBoundedRepeatsScalesWithProgramSize(String repeat) {
+    // Adjacent repeats coalesce. All optional branches can skip to the same exit.
+    for (int copies : List.of(1, 4, 12)) {
+      Regexp source = Parser.parse(repeat.repeat(copies), ParseFlags.LIKE_PERL);
+      Prog prog = new Prog(Compiler.compile(source));
+      int size = prog.size();
+      long work = WorkCounter.countProgramPreparationForTesting(prog::flatten);
+      assertThat(work).as("copies=%d", copies).isBetween(1L, 8L * size);
+    }
+  }
+
+  @Tag("work-counter")
+  @Test
+  void epsilonCycleAnalysisReusesScratchSpaceAcrossBoundedRepeatBranches() {
+    Prog prog = Compiler.compile(Parser.parse("a{0,1000}".repeat(12), ParseFlags.LIKE_PERL));
+    long work = WorkCounter.countProgramPreparationForTesting(prog::epsilonCycleAlts);
+    assertThat(work).isBetween(1L, 8L * prog.size());
+  }
 
   @Test
   void greedyAndLazyLoopMetadataCoexistRegardlessOfFirstAccess() {
@@ -120,6 +145,24 @@ class ProgTest {
         }
       }
     }
+  }
+
+  @Test
+  void findingACycleClearsPendingBranchesBeforeTheNextSearch() {
+    Prog prog = new Prog();
+    for (int i = 0; i < 5; i++) {
+      prog.allocInst();
+    }
+    prog.mutableInst(0).initFail();
+    prog.mutableInst(1).initAlt(1, 2);
+    prog.mutableInst(2).initAlt(3, 4);
+    prog.mutableInst(3).initMatch(0);
+    prog.mutableInst(4).initMatch(1);
+    prog.setStart(1);
+    prog.setStartUnanchored(1);
+    prog.freeze();
+
+    assertThat(prog.epsilonCycleAlts()).containsExactly(false, true, false, false, false);
   }
 
   @Test

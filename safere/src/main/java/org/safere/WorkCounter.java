@@ -13,6 +13,7 @@ final class WorkCounter {
 
   private static final class Counter {
     private long units;
+    private long programPreparationUnits;
     private long forwardDfaSteps;
     private long innerLiteralProbes;
     private long startScanCalls;
@@ -39,6 +40,18 @@ final class WorkCounter {
 
   static long countForTesting(Runnable task) {
     return count(task).units;
+  }
+
+  // Lazy program preparation can run during the first match. Keep it separate from engine work.
+  static long countProgramPreparationForTesting(Runnable task) {
+    return count(task).programPreparationUnits;
+  }
+
+  static void recordProgramPreparation(long units) {
+    Counter counter = COUNTER.get();
+    if (counter != null) {
+      counter.programPreparationUnits += units;
+    }
   }
 
   static long countWithForwardDfaStepsForTesting(Runnable task) {

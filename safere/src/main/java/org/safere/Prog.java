@@ -592,15 +592,27 @@ final class Prog {
   private boolean[] computeEpsilonCycleAlts(boolean[] reachable) {
     int n = size();
     boolean[] inCycle = new boolean[n];
+    boolean[] visited = new boolean[n];
+    if (WorkCounterConfig.ENABLED) WorkCounter.recordProgramPreparation(n);
+    IntArrayList queue = new IntArrayList();
 
     for (int i = 0; i < n; i++) {
       Inst inst = inst(i);
       if (!reachable[i] || (inst.op != InstOp.ALT && inst.op != InstOp.ALT_MATCH)) {
         continue;
       }
-      if (canReachSelfViaEpsilon(i, reachable)) {
-        inCycle[i] = true;
+      // Each search starts at the successors, so visiting i proves a nonempty cycle.
+      // Keep the queue as a list of touched slots, including pending work on early exit.
+      addEpsilonSuccessors(i, reachable, visited, queue);
+      for (int j = 0; j < queue.size() && !visited[i]; j++) {
+        addEpsilonSuccessors(queue.get(j), reachable, visited, queue);
       }
+      inCycle[i] = visited[i];
+      if (WorkCounterConfig.ENABLED) WorkCounter.recordProgramPreparation(queue.size());
+      for (int j = 0; j < queue.size(); j++) {
+        visited[queue.get(j)] = false;
+      }
+      queue.clear();
     }
     return inCycle;
   }
@@ -704,39 +716,16 @@ final class Prog {
     return reachable;
   }
 
-  /**
-   * Returns true if instruction {@code target} can reach itself via a path that consists entirely
-   * of epsilon transitions (ALT, ALT_MATCH, NOP, CAPTURE, EMPTY_WIDTH). CHAR_RANGE and MATCH
-   * consume input or terminate, so they break any epsilon path.
-   */
-  private boolean canReachSelfViaEpsilon(int target, boolean[] reachable) {
-    int n = size();
-    boolean[] visited = new boolean[n];
-    ArrayDeque<Integer> stack = new ArrayDeque<>();
-
-    // Seed with epsilon successors of target (don't count target itself as a starting node).
-    addEpsilonSuccessors(target, reachable, visited, stack);
-
-    while (!stack.isEmpty()) {
-      int id = stack.pop();
-      if (id == target) {
-        return true;
-      }
-      addEpsilonSuccessors(id, reachable, visited, stack);
-    }
-    return false;
-  }
-
   private void addEpsilonSuccessors(
-      int id, boolean[] reachable, boolean[] visited, ArrayDeque<Integer> stack) {
+      int id, boolean[] reachable, boolean[] visited, IntArrayList queue) {
     Inst inst = inst(id);
     switch (inst.op) {
       case ALT, ALT_MATCH -> {
-        addEpsilonSuccessor(inst.out, reachable, visited, stack);
-        addEpsilonSuccessor(inst.out1, reachable, visited, stack);
+        addEpsilonSuccessor(inst.out, reachable, visited, queue);
+        addEpsilonSuccessor(inst.out1, reachable, visited, queue);
       }
       case NOP, CAPTURE, LOOP_ENTER, EMPTY_WIDTH, PREVIOUS_MATCH_END -> {
-        addEpsilonSuccessor(inst.out, reachable, visited, stack);
+        addEpsilonSuccessor(inst.out, reachable, visited, queue);
       }
       default -> {
         // CHAR_RANGE, MATCH, FAIL: not epsilon transitions.
@@ -745,10 +734,10 @@ final class Prog {
   }
 
   private static void addEpsilonSuccessor(
-      int id, boolean[] reachable, boolean[] visited, ArrayDeque<Integer> stack) {
+      int id, boolean[] reachable, boolean[] visited, IntArrayList queue) {
     if (id > 0 && id < reachable.length && reachable[id] && !visited[id]) {
       visited[id] = true;
-      stack.push(id);
+      queue.add(id);
     }
   }
 
@@ -920,6 +909,7 @@ final class Prog {
       reachable[id] = true;
       reachableList.add(id);
 
+      if (WorkCounterConfig.ENABLED) WorkCounter.recordProgramPreparation(1);
       Inst inst = instructions.get(id);
       switch (inst.op) {
         case ALT, ALT_MATCH -> {
@@ -999,6 +989,7 @@ final class Prog {
       }
       reachable[id] = true;
       reachableList.add(id);
+      if (WorkCounterConfig.ENABLED) WorkCounter.recordProgramPreparation(1);
 
       if (id != root && rootmap[id] != -1) {
         continue;
@@ -1030,13 +1021,18 @@ final class Prog {
 
     for (int idx = 0; idx < reachableList.size(); idx++) {
       int i = reachableList.get(idx);
+      // An existing root cannot be promoted again. A bounded repeat can reach the same
+      // exit from every optional branch, with one predecessor per branch.
+      if (rootmap[i] != -1) {
+        continue;
+      }
       for (int edge = predecessors.head[i]; edge != -1; edge = predecessors.nextEdge[edge]) {
         int pred = predecessors.predInst[edge];
+        if (WorkCounterConfig.ENABLED) WorkCounter.recordProgramPreparation(1);
         if (!reachable[pred]) {
-          if (rootmap[i] == -1) {
-            rootmap[i] = roots.size();
-            roots.add(i);
-          }
+          rootmap[i] = roots.size();
+          roots.add(i);
+          break;
         }
       }
     }
@@ -1072,6 +1068,7 @@ final class Prog {
       }
       reachable[id] = true;
       reachableList.add(id);
+      if (WorkCounterConfig.ENABLED) WorkCounter.recordProgramPreparation(1);
 
       if (id != root && rootmap[id] != -1) {
         Inst nop = new Inst();
