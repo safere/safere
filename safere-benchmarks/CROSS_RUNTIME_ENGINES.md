@@ -88,7 +88,9 @@ requirements are the same as for C++ RE2.
 The host must permit allocation of executable memory for JIT code. The runner
 rejects any selected pattern that does not produce JIT code; see the
 [PCRE2 JIT documentation](https://pcre2project.github.io/pcre2/doc/pcre2jit/)
-for platform constraints and behavior.
+for platform constraints and behavior. Each thread reuses a JIT stack that
+starts at 32 KiB and can grow to 32 MiB for long runs of nullable captures.
+Stack exhaustion fails the run.
 
 Run every native workload supported by the PCRE2 adapter:
 
@@ -98,7 +100,9 @@ Run every native workload supported by the PCRE2 adapter:
 
 The `linearTime` pathological workload family is intentionally absent from
 PCRE2 output. Those patterns can exhaust PCRE2's match limit and do not measure
-the declared linear-time behavior. Replacement workloads are also absent
+the declared linear-time behavior. The runner also excludes
+`NfaEpsilonBenchmark.optionalEmptyBranches.24` because it exceeds the match
+limit even with the larger stack. Replacement workloads are also absent
 because PCRE2 does not expose a JIT substitution operation. The engine
 self-test still checks substitution correctness outside benchmark measurement.
 
@@ -164,16 +168,22 @@ Corpus trials count matching inputs. Window searches use the declared byte
 range without copying the input.
 
 Setup compiles the database for matching trials. The adapter reuses scratch
-space unless the workload requests a fresh matcher per invocation. In that
-case, each timed scan allocates and frees its own scratch space. Steady-state
-and cold compile-only trials compile the database without scratch allocation.
+space for `findInWindow` because SafeRE calls `Pattern.find` on a pre-sliced
+`Utf8Input` without creating a matcher. For other searches, each timed scan
+allocates and frees scratch only when the workload requests a fresh matcher
+per invocation.
+
+Steady-state and cold compile-only trials compile the database without
+scratch allocation.
 `compileAndFind` and `compileAndMatches` time compilation, scratch allocation,
 and the first scan together.
 
 `PatternSetBenchmark` uses `hs_compile_multi` with a distinct ID per pattern
 and `HS_FLAG_SINGLEMATCH`. Anchored sets require matches at the start of the
-input. The timed operation collects and sorts all matching IDs, including
-separate IDs for duplicate expressions.
+input. Boolean trials stop at the first match. For ID trials, setup reserves
+a reusable buffer for the entire set. Each timed scan clears the buffer,
+collects and sorts all matching IDs (including separate IDs for duplicate
+expressions), and consumes the result by reference.
 
 Hyperscan can report overlapping matches and multiple end positions. Counting
 those events would change the meaning of repeated `find`. The planner excludes

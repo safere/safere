@@ -1,0 +1,401 @@
+curated/01-literal/sherlock-en,count,dotnet/nobacktrack,11.0.1
+curated/01-literal/sherlock-en,count,hyperscan,5.4.2 2026-12-12
+curated/01-literal/sherlock-en,count,java/hotspot,26.0.2+10-55
+curated/01-literal/sherlock-en,count,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/01-literal/sherlock-en,count,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/01-literal/sherlock-en,count,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/01-literal/sherlock-en,count,re2,2026-12-08
+curated/01-literal/sherlock-en,count,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/01-literal/sherlock-en,count,rust/regex,1.13.2
+curated/01-literal/sherlock-casei-en,count,dotnet/nobacktrack,11.0.1
+curated/01-literal/sherlock-casei-en,count,hyperscan,5.4.2 2026-12-12
+curated/01-literal/sherlock-casei-en,count,java/hotspot,26.0.2+10-55
+curated/01-literal/sherlock-casei-en,count,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/01-literal/sherlock-casei-en,count,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/01-literal/sherlock-casei-en,count,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/01-literal/sherlock-casei-en,count,re2,2026-12-08
+curated/01-literal/sherlock-casei-en,count,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/01-literal/sherlock-casei-en,count,rust/regex,1.13.2
+curated/01-literal/sherlock-ru,count,dotnet/nobacktrack,11.0.1
+curated/01-literal/sherlock-ru,count,hyperscan,5.4.2 2026-12-12
+curated/01-literal/sherlock-ru,count,java/hotspot,26.0.2+10-55
+curated/01-literal/sherlock-ru,count,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/01-literal/sherlock-ru,count,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/01-literal/sherlock-ru,count,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/01-literal/sherlock-ru,count,re2,2026-12-08
+curated/01-literal/sherlock-ru,count,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/01-literal/sherlock-ru,count,rust/regex,1.13.2
+curated/01-literal/sherlock-casei-ru,count,dotnet/nobacktrack,11.0.1
+curated/01-literal/sherlock-casei-ru,count,hyperscan,5.4.2 2026-12-12
+curated/01-literal/sherlock-casei-ru,count,java/hotspot,26.0.2+10-55
+curated/01-literal/sherlock-casei-ru,count,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/01-literal/sherlock-casei-ru,count,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/01-literal/sherlock-casei-ru,count,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/01-literal/sherlock-casei-ru,count,re2,2026-12-08
+curated/01-literal/sherlock-casei-ru,count,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/01-literal/sherlock-casei-ru,count,rust/regex,1.13.2
+curated/01-literal/sherlock-zh,count,dotnet/nobacktrack,11.0.1
+curated/01-literal/sherlock-zh,count,hyperscan,5.4.2 2026-12-12
+curated/01-literal/sherlock-zh,count,java/hotspot,26.0.2+10-55
+curated/01-literal/sherlock-zh,count,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/01-literal/sherlock-zh,count,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/01-literal/sherlock-zh,count,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/01-literal/sherlock-zh,count,re2,2026-12-08
+curated/01-literal/sherlock-zh,count,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/01-literal/sherlock-zh,count,rust/regex,1.13.2
+curated/02-literal-alternate/sherlock-en,count,dotnet/nobacktrack,11.0.1
+curated/02-literal-alternate/sherlock-en,count,hyperscan,5.4.2 2026-12-12
+curated/02-literal-alternate/sherlock-en,count,java/hotspot,26.0.2+10-55
+curated/02-literal-alternate/sherlock-en,count,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/02-literal-alternate/sherlock-en,count,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/02-literal-alternate/sherlock-en,count,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/02-literal-alternate/sherlock-en,count,re2,2026-12-08
+curated/02-literal-alternate/sherlock-en,count,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/02-literal-alternate/sherlock-en,count,rust/regex,1.13.2
+curated/02-literal-alternate/sherlock-casei-en,count,dotnet/nobacktrack,11.0.1
+curated/02-literal-alternate/sherlock-casei-en,count,hyperscan,5.4.2 2026-12-12
+curated/02-literal-alternate/sherlock-casei-en,count,java/hotspot,26.0.2+10-55
+curated/02-literal-alternate/sherlock-casei-en,count,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/02-literal-alternate/sherlock-casei-en,count,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/02-literal-alternate/sherlock-casei-en,count,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/02-literal-alternate/sherlock-casei-en,count,re2,2026-12-08
+curated/02-literal-alternate/sherlock-casei-en,count,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/02-literal-alternate/sherlock-casei-en,count,rust/regex,1.13.2
+curated/02-literal-alternate/sherlock-ru,count,dotnet/nobacktrack,11.0.1
+curated/02-literal-alternate/sherlock-ru,count,hyperscan,5.4.2 2026-12-12
+curated/02-literal-alternate/sherlock-ru,count,java/hotspot,26.0.2+10-55
+curated/02-literal-alternate/sherlock-ru,count,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/02-literal-alternate/sherlock-ru,count,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/02-literal-alternate/sherlock-ru,count,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/02-literal-alternate/sherlock-ru,count,re2,2026-12-08
+curated/02-literal-alternate/sherlock-ru,count,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/02-literal-alternate/sherlock-ru,count,rust/regex,1.13.2
+curated/02-literal-alternate/sherlock-casei-ru,count,dotnet/nobacktrack,11.0.1
+curated/02-literal-alternate/sherlock-casei-ru,count,hyperscan,5.4.2 2026-12-12
+curated/02-literal-alternate/sherlock-casei-ru,count,java/hotspot,26.0.2+10-55
+curated/02-literal-alternate/sherlock-casei-ru,count,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/02-literal-alternate/sherlock-casei-ru,count,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/02-literal-alternate/sherlock-casei-ru,count,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/02-literal-alternate/sherlock-casei-ru,count,re2,2026-12-08
+curated/02-literal-alternate/sherlock-casei-ru,count,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/02-literal-alternate/sherlock-casei-ru,count,rust/regex,1.13.2
+curated/02-literal-alternate/sherlock-zh,count,dotnet/nobacktrack,11.0.1
+curated/02-literal-alternate/sherlock-zh,count,hyperscan,5.4.2 2026-12-12
+curated/02-literal-alternate/sherlock-zh,count,java/hotspot,26.0.2+10-55
+curated/02-literal-alternate/sherlock-zh,count,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/02-literal-alternate/sherlock-zh,count,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/02-literal-alternate/sherlock-zh,count,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/02-literal-alternate/sherlock-zh,count,re2,2026-12-08
+curated/02-literal-alternate/sherlock-zh,count,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/02-literal-alternate/sherlock-zh,count,rust/regex,1.13.2
+curated/03-date/ascii,count-spans,hyperscan,5.4.2 2026-12-12
+curated/03-date/ascii,count-spans,java/hotspot,26.0.2+10-55
+curated/03-date/ascii,count-spans,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/03-date/ascii,count-spans,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/03-date/ascii,count-spans,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/03-date/ascii,count-spans,re2,2026-12-08
+curated/03-date/ascii,count-spans,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/03-date/ascii,count-spans,rust/regex,1.13.2
+curated/03-date/unicode,count-spans,dotnet/nobacktrack,11.0.1
+curated/03-date/unicode,count-spans,java/hotspot,26.0.2+10-55
+curated/03-date/unicode,count-spans,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/03-date/unicode,count-spans,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/03-date/unicode,count-spans,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/03-date/unicode,count-spans,rust/regex,1.13.2
+curated/03-date/compile-ascii,compile,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/03-date/compile-ascii,compile,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/03-date/compile-ascii,compile,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/03-date/compile-ascii,compile,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/03-date/compile-ascii,compile,hyperscan,5.4.2 2026-12-12
+curated/03-date/compile-ascii,compile,java/hotspot,26.0.2+10-55
+curated/03-date/compile-ascii,compile,re2,2026-12-08
+curated/03-date/compile-ascii,compile,rust/regex,1.13.2
+curated/03-date/compile-unicode,compile,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/03-date/compile-unicode,compile,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/03-date/compile-unicode,compile,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/03-date/compile-unicode,compile,dotnet/nobacktrack,11.0.1
+curated/03-date/compile-unicode,compile,hyperscan,5.4.2 2026-12-12
+curated/03-date/compile-unicode,compile,java/hotspot,26.0.2+10-55
+curated/03-date/compile-unicode,compile,rust/regex,1.13.2
+curated/04-ruff-noqa/real,grep-captures,dotnet/nobacktrack,11.0.1
+curated/04-ruff-noqa/real,grep-captures,java/hotspot,26.0.2+10-55
+curated/04-ruff-noqa/real,grep-captures,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/04-ruff-noqa/real,grep-captures,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/04-ruff-noqa/real,grep-captures,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/04-ruff-noqa/real,grep-captures,re2,2026-12-08
+curated/04-ruff-noqa/real,grep-captures,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/04-ruff-noqa/real,grep-captures,rust/regex,1.13.2
+curated/04-ruff-noqa/tweaked,grep-captures,dotnet/nobacktrack,11.0.1
+curated/04-ruff-noqa/tweaked,grep-captures,java/hotspot,26.0.2+10-55
+curated/04-ruff-noqa/tweaked,grep-captures,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/04-ruff-noqa/tweaked,grep-captures,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/04-ruff-noqa/tweaked,grep-captures,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/04-ruff-noqa/tweaked,grep-captures,re2,2026-12-08
+curated/04-ruff-noqa/tweaked,grep-captures,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/04-ruff-noqa/tweaked,grep-captures,rust/regex,1.13.2
+curated/04-ruff-noqa/compile-real,compile,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/04-ruff-noqa/compile-real,compile,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/04-ruff-noqa/compile-real,compile,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/04-ruff-noqa/compile-real,compile,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/04-ruff-noqa/compile-real,compile,dotnet/nobacktrack,11.0.1
+curated/04-ruff-noqa/compile-real,compile,hyperscan,5.4.2 2026-12-12
+curated/04-ruff-noqa/compile-real,compile,java/hotspot,26.0.2+10-55
+curated/04-ruff-noqa/compile-real,compile,re2,2026-12-08
+curated/04-ruff-noqa/compile-real,compile,rust/regex,1.13.2
+curated/05-lexer-veryl/single,count-captures,dotnet/nobacktrack,11.0.1
+curated/05-lexer-veryl/single,count-captures,java/hotspot,26.0.2+10-55
+curated/05-lexer-veryl/single,count-captures,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/05-lexer-veryl/single,count-captures,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/05-lexer-veryl/single,count-captures,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/05-lexer-veryl/single,count-captures,re2,2026-12-08
+curated/05-lexer-veryl/single,count-captures,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/05-lexer-veryl/single,count-captures,rust/regex,1.13.2
+curated/05-lexer-veryl/compile-single,compile,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/05-lexer-veryl/compile-single,compile,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/05-lexer-veryl/compile-single,compile,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/05-lexer-veryl/compile-single,compile,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/05-lexer-veryl/compile-single,compile,dotnet/nobacktrack,11.0.1
+curated/05-lexer-veryl/compile-single,compile,hyperscan,5.4.2 2026-12-12
+curated/05-lexer-veryl/compile-single,compile,java/hotspot,26.0.2+10-55
+curated/05-lexer-veryl/compile-single,compile,re2,2026-12-08
+curated/05-lexer-veryl/compile-single,compile,rust/regex,1.13.2
+curated/05-lexer-veryl/multi,count-spans,hyperscan,5.4.2 2026-12-12
+curated/05-lexer-veryl/multi,count-spans,rust/regex,1.13.2
+curated/06-cloud-flare-redos/original,count-spans,dotnet/nobacktrack,11.0.1
+curated/06-cloud-flare-redos/original,count-spans,hyperscan,5.4.2 2026-12-12
+curated/06-cloud-flare-redos/original,count-spans,java/hotspot,26.0.2+10-55
+curated/06-cloud-flare-redos/original,count-spans,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/06-cloud-flare-redos/original,count-spans,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/06-cloud-flare-redos/original,count-spans,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/06-cloud-flare-redos/original,count-spans,re2,2026-12-08
+curated/06-cloud-flare-redos/original,count-spans,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/06-cloud-flare-redos/original,count-spans,rust/regex,1.13.2
+curated/06-cloud-flare-redos/simplified-short,count-spans,dotnet/nobacktrack,11.0.1
+curated/06-cloud-flare-redos/simplified-short,count-spans,hyperscan,5.4.2 2026-12-12
+curated/06-cloud-flare-redos/simplified-short,count-spans,java/hotspot,26.0.2+10-55
+curated/06-cloud-flare-redos/simplified-short,count-spans,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/06-cloud-flare-redos/simplified-short,count-spans,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/06-cloud-flare-redos/simplified-short,count-spans,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/06-cloud-flare-redos/simplified-short,count-spans,re2,2026-12-08
+curated/06-cloud-flare-redos/simplified-short,count-spans,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/06-cloud-flare-redos/simplified-short,count-spans,rust/regex,1.13.2
+curated/06-cloud-flare-redos/simplified-long,count-spans,dotnet/nobacktrack,11.0.1
+curated/06-cloud-flare-redos/simplified-long,count-spans,hyperscan,5.4.2 2026-12-12
+curated/06-cloud-flare-redos/simplified-long,count-spans,java/hotspot,26.0.2+10-55
+curated/06-cloud-flare-redos/simplified-long,count-spans,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/06-cloud-flare-redos/simplified-long,count-spans,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/06-cloud-flare-redos/simplified-long,count-spans,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/06-cloud-flare-redos/simplified-long,count-spans,re2,2026-12-08
+curated/06-cloud-flare-redos/simplified-long,count-spans,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/06-cloud-flare-redos/simplified-long,count-spans,rust/regex,1.13.2
+curated/07-unicode-character-data/parse-line,grep-captures,dotnet/nobacktrack,11.0.1
+curated/07-unicode-character-data/parse-line,grep-captures,java/hotspot,26.0.2+10-55
+curated/07-unicode-character-data/parse-line,grep-captures,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/07-unicode-character-data/parse-line,grep-captures,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/07-unicode-character-data/parse-line,grep-captures,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/07-unicode-character-data/parse-line,grep-captures,re2,2026-12-08
+curated/07-unicode-character-data/parse-line,grep-captures,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/07-unicode-character-data/parse-line,grep-captures,rust/regex,1.13.2
+curated/07-unicode-character-data/compile,compile,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/07-unicode-character-data/compile,compile,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/07-unicode-character-data/compile,compile,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/07-unicode-character-data/compile,compile,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/07-unicode-character-data/compile,compile,dotnet/nobacktrack,11.0.1
+curated/07-unicode-character-data/compile,compile,hyperscan,5.4.2 2026-12-12
+curated/07-unicode-character-data/compile,compile,java/hotspot,26.0.2+10-55
+curated/07-unicode-character-data/compile,compile,re2,2026-12-08
+curated/07-unicode-character-data/compile,compile,rust/regex,1.13.2
+curated/08-words/all-english,count-spans,dotnet/nobacktrack,11.0.1
+curated/08-words/all-english,count-spans,hyperscan,5.4.2 2026-12-12
+curated/08-words/all-english,count-spans,java/hotspot,26.0.2+10-55
+curated/08-words/all-english,count-spans,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/08-words/all-english,count-spans,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/08-words/all-english,count-spans,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/08-words/all-english,count-spans,re2,2026-12-08
+curated/08-words/all-english,count-spans,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/08-words/all-english,count-spans,rust/regex,1.13.2
+curated/08-words/all-russian,count-spans,dotnet/nobacktrack,11.0.1
+curated/08-words/all-russian,count-spans,java/hotspot,26.0.2+10-55
+curated/08-words/all-russian,count-spans,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/08-words/all-russian,count-spans,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/08-words/all-russian,count-spans,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/08-words/all-russian,count-spans,rust/regex,1.13.2
+curated/08-words/long-english,count-spans,dotnet/nobacktrack,11.0.1
+curated/08-words/long-english,count-spans,hyperscan,5.4.2 2026-12-12
+curated/08-words/long-english,count-spans,java/hotspot,26.0.2+10-55
+curated/08-words/long-english,count-spans,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/08-words/long-english,count-spans,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/08-words/long-english,count-spans,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/08-words/long-english,count-spans,re2,2026-12-08
+curated/08-words/long-english,count-spans,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/08-words/long-english,count-spans,rust/regex,1.13.2
+curated/08-words/long-russian,count-spans,dotnet/nobacktrack,11.0.1
+curated/08-words/long-russian,count-spans,java/hotspot,26.0.2+10-55
+curated/08-words/long-russian,count-spans,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/08-words/long-russian,count-spans,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/08-words/long-russian,count-spans,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/08-words/long-russian,count-spans,rust/regex,1.13.2
+curated/09-aws-keys/full,grep-captures,dotnet/nobacktrack,11.0.1
+curated/09-aws-keys/full,grep-captures,java/hotspot,26.0.2+10-55
+curated/09-aws-keys/full,grep-captures,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/09-aws-keys/full,grep-captures,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/09-aws-keys/full,grep-captures,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/09-aws-keys/full,grep-captures,re2,2026-12-08
+curated/09-aws-keys/full,grep-captures,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/09-aws-keys/full,grep-captures,rust/regex,1.13.2
+curated/09-aws-keys/quick,grep,dotnet/nobacktrack,11.0.1
+curated/09-aws-keys/quick,grep,hyperscan,5.4.2 2026-12-12
+curated/09-aws-keys/quick,grep,java/hotspot,26.0.2+10-55
+curated/09-aws-keys/quick,grep,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/09-aws-keys/quick,grep,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/09-aws-keys/quick,grep,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/09-aws-keys/quick,grep,re2,2026-12-08
+curated/09-aws-keys/quick,grep,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/09-aws-keys/quick,grep,rust/regex,1.13.2
+curated/09-aws-keys/compile-full,compile,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/09-aws-keys/compile-full,compile,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/09-aws-keys/compile-full,compile,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/09-aws-keys/compile-full,compile,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/09-aws-keys/compile-full,compile,dotnet/nobacktrack,11.0.1
+curated/09-aws-keys/compile-full,compile,java/hotspot,26.0.2+10-55
+curated/09-aws-keys/compile-full,compile,re2,2026-12-08
+curated/09-aws-keys/compile-full,compile,rust/regex,1.13.2
+curated/09-aws-keys/compile-quick,compile,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/09-aws-keys/compile-quick,compile,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/09-aws-keys/compile-quick,compile,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/09-aws-keys/compile-quick,compile,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/09-aws-keys/compile-quick,compile,dotnet/nobacktrack,11.0.1
+curated/09-aws-keys/compile-quick,compile,hyperscan,5.4.2 2026-12-12
+curated/09-aws-keys/compile-quick,compile,java/hotspot,26.0.2+10-55
+curated/09-aws-keys/compile-quick,compile,re2,2026-12-08
+curated/09-aws-keys/compile-quick,compile,rust/regex,1.13.2
+curated/10-bounded-repeat/letters-en,count,dotnet/nobacktrack,11.0.1
+curated/10-bounded-repeat/letters-en,count,hyperscan,5.4.2 2026-12-12
+curated/10-bounded-repeat/letters-en,count,java/hotspot,26.0.2+10-55
+curated/10-bounded-repeat/letters-en,count,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/10-bounded-repeat/letters-en,count,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/10-bounded-repeat/letters-en,count,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/10-bounded-repeat/letters-en,count,re2,2026-12-08
+curated/10-bounded-repeat/letters-en,count,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/10-bounded-repeat/letters-en,count,rust/regex,1.13.2
+curated/10-bounded-repeat/letters-ru,count,dotnet/nobacktrack,11.0.1
+curated/10-bounded-repeat/letters-ru,count,hyperscan,5.4.2 2026-12-12
+curated/10-bounded-repeat/letters-ru,count,java/hotspot,26.0.2+10-55
+curated/10-bounded-repeat/letters-ru,count,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/10-bounded-repeat/letters-ru,count,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/10-bounded-repeat/letters-ru,count,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/10-bounded-repeat/letters-ru,count,re2,2026-12-08
+curated/10-bounded-repeat/letters-ru,count,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/10-bounded-repeat/letters-ru,count,rust/regex,1.13.2
+curated/10-bounded-repeat/context,count,dotnet/nobacktrack,11.0.1
+curated/10-bounded-repeat/context,count,hyperscan,5.4.2 2026-12-12
+curated/10-bounded-repeat/context,count,java/hotspot,26.0.2+10-55
+curated/10-bounded-repeat/context,count,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/10-bounded-repeat/context,count,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/10-bounded-repeat/context,count,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/10-bounded-repeat/context,count,re2,2026-12-08
+curated/10-bounded-repeat/context,count,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/10-bounded-repeat/context,count,rust/regex,1.13.2
+curated/10-bounded-repeat/capitals,count,dotnet/nobacktrack,11.0.1
+curated/10-bounded-repeat/capitals,count,hyperscan,5.4.2 2026-12-12
+curated/10-bounded-repeat/capitals,count,java/hotspot,26.0.2+10-55
+curated/10-bounded-repeat/capitals,count,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/10-bounded-repeat/capitals,count,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/10-bounded-repeat/capitals,count,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/10-bounded-repeat/capitals,count,re2,2026-12-08
+curated/10-bounded-repeat/capitals,count,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/10-bounded-repeat/capitals,count,rust/regex,1.13.2
+curated/10-bounded-repeat/compile-context,compile,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/10-bounded-repeat/compile-context,compile,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/10-bounded-repeat/compile-context,compile,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/10-bounded-repeat/compile-context,compile,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/10-bounded-repeat/compile-context,compile,dotnet/nobacktrack,11.0.1
+curated/10-bounded-repeat/compile-context,compile,hyperscan,5.4.2 2026-12-12
+curated/10-bounded-repeat/compile-context,compile,java/hotspot,26.0.2+10-55
+curated/10-bounded-repeat/compile-context,compile,re2,2026-12-08
+curated/10-bounded-repeat/compile-context,compile,rust/regex,1.13.2
+curated/10-bounded-repeat/compile-capitals,compile,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/10-bounded-repeat/compile-capitals,compile,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/10-bounded-repeat/compile-capitals,compile,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/10-bounded-repeat/compile-capitals,compile,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/10-bounded-repeat/compile-capitals,compile,dotnet/nobacktrack,11.0.1
+curated/10-bounded-repeat/compile-capitals,compile,hyperscan,5.4.2 2026-12-12
+curated/10-bounded-repeat/compile-capitals,compile,java/hotspot,26.0.2+10-55
+curated/10-bounded-repeat/compile-capitals,compile,re2,2026-12-08
+curated/10-bounded-repeat/compile-capitals,compile,rust/regex,1.13.2
+curated/11-unstructured-to-json/extract,grep-captures,dotnet/nobacktrack,11.0.1
+curated/11-unstructured-to-json/extract,grep-captures,java/hotspot,26.0.2+10-55
+curated/11-unstructured-to-json/extract,grep-captures,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/11-unstructured-to-json/extract,grep-captures,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/11-unstructured-to-json/extract,grep-captures,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/11-unstructured-to-json/extract,grep-captures,re2,2026-12-08
+curated/11-unstructured-to-json/extract,grep-captures,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/11-unstructured-to-json/extract,grep-captures,rust/regex,1.13.2
+curated/11-unstructured-to-json/compile,compile,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/11-unstructured-to-json/compile,compile,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/11-unstructured-to-json/compile,compile,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/11-unstructured-to-json/compile,compile,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/11-unstructured-to-json/compile,compile,dotnet/nobacktrack,11.0.1
+curated/11-unstructured-to-json/compile,compile,hyperscan,5.4.2 2026-12-12
+curated/11-unstructured-to-json/compile,compile,java/hotspot,26.0.2+10-55
+curated/11-unstructured-to-json/compile,compile,re2,2026-12-08
+curated/11-unstructured-to-json/compile,compile,rust/regex,1.13.2
+curated/12-dictionary/single,count,dotnet/nobacktrack,11.0.1
+curated/12-dictionary/single,count,java/hotspot,26.0.2+10-55
+curated/12-dictionary/single,count,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/12-dictionary/single,count,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/12-dictionary/single,count,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/12-dictionary/single,count,re2,2026-12-08
+curated/12-dictionary/single,count,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/12-dictionary/single,count,rust/regex,1.13.2
+curated/12-dictionary/multi,count,hyperscan,5.4.2 2026-12-12
+curated/12-dictionary/multi,count,rust/regex,1.13.2
+curated/12-dictionary/compile-single,compile,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/12-dictionary/compile-single,compile,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/12-dictionary/compile-single,compile,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/12-dictionary/compile-single,compile,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/12-dictionary/compile-single,compile,dotnet/nobacktrack,11.0.1
+curated/12-dictionary/compile-single,compile,java/hotspot,26.0.2+10-55
+curated/12-dictionary/compile-single,compile,re2,2026-12-08
+curated/12-dictionary/compile-single,compile,rust/regex,1.13.2
+curated/12-dictionary/compile-multi,compile,hyperscan,5.4.2 2026-12-12
+curated/12-dictionary/compile-multi,compile,rust/regex,1.13.2
+curated/13-noseyparker/single,count,dotnet/nobacktrack,11.0.1
+curated/13-noseyparker/single,count,hyperscan,5.4.2 2026-12-12
+curated/13-noseyparker/single,count,java/hotspot,26.0.2+10-55
+curated/13-noseyparker/single,count,rust/regex,1.13.2
+curated/13-noseyparker/multi,count,hyperscan,5.4.2 2026-12-12
+curated/13-noseyparker/multi,count,rust/regex,1.13.2
+curated/13-noseyparker/compile-single,compile,dotnet/nobacktrack,11.0.1
+curated/13-noseyparker/compile-single,compile,hyperscan,5.4.2 2026-12-12
+curated/13-noseyparker/compile-single,compile,java/hotspot,26.0.2+10-55
+curated/13-noseyparker/compile-single,compile,rust/regex,1.13.2
+curated/13-noseyparker/compile-multi,compile,hyperscan,5.4.2 2026-12-12
+curated/13-noseyparker/compile-multi,compile,rust/regex,1.13.2
+curated/14-quadratic/1x,count,dotnet/nobacktrack,11.0.1
+curated/14-quadratic/1x,count,hyperscan,5.4.2 2026-12-12
+curated/14-quadratic/1x,count,java/hotspot,26.0.2+10-55
+curated/14-quadratic/1x,count,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/14-quadratic/1x,count,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/14-quadratic/1x,count,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/14-quadratic/1x,count,re2,2026-12-08
+curated/14-quadratic/1x,count,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/14-quadratic/1x,count,rust/regex,1.13.2
+curated/14-quadratic/2x,count,dotnet/nobacktrack,11.0.1
+curated/14-quadratic/2x,count,hyperscan,5.4.2 2026-12-12
+curated/14-quadratic/2x,count,java/hotspot,26.0.2+10-55
+curated/14-quadratic/2x,count,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/14-quadratic/2x,count,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/14-quadratic/2x,count,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/14-quadratic/2x,count,re2,2026-12-08
+curated/14-quadratic/2x,count,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/14-quadratic/2x,count,rust/regex,1.13.2
+curated/14-quadratic/10x,count,dotnet/nobacktrack,11.0.1
+curated/14-quadratic/10x,count,hyperscan,5.4.2 2026-12-12
+curated/14-quadratic/10x,count,java/hotspot,26.0.2+10-55
+curated/14-quadratic/10x,count,safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/14-quadratic/10x,count,safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)
+curated/14-quadratic/10x,count,safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)
+curated/14-quadratic/10x,count,re2,2026-12-08
+curated/14-quadratic/10x,count,re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)
+curated/14-quadratic/10x,count,rust/regex,1.13.2

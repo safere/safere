@@ -1,0 +1,402 @@
+name,model,rebar_version,engine,engine_version,err,haystack_len,iters,total,median,mad,mean,stddev,min,max
+curated/01-literal/sherlock-en,count,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,899232,38424,4.62s,74.00us,600.00ns,77.81us,14.64us,72.00us,830.40us
+curated/01-literal/sherlock-en,count,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,899232,105211,4.57s,27.46us,0.99us,28.45us,8.34us,23.87us,1.49ms
+curated/01-literal/sherlock-en,count,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,899232,7611,5.32s,375.30us,14.34us,393.43us,50.80us,356.35us,1.82ms
+curated/01-literal/sherlock-en,count,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,899232,21914,5.37s,125.95us,9.47us,136.43us,37.10us,110.34us,2.27ms
+curated/01-literal/sherlock-en,count,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,899232,31979,5.32s,89.86us,1.02us,93.60us,18.82us,86.78us,2.21ms
+curated/01-literal/sherlock-en,count,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,899232,31267,5.32s,90.24us,384.00ns,95.69us,23.53us,88.58us,2.57ms
+curated/01-literal/sherlock-en,count,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,899232,33216,4.57s,86.64us,1.19us,90.23us,19.36us,81.82us,1.90ms
+curated/01-literal/sherlock-en,count,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,899232,7707,5.22s,373.25us,6.66us,388.62us,60.91us,357.38us,2.21ms
+curated/01-literal/sherlock-en,count,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,899232,99850,4.57s,28.40us,160.00ns,29.98us,6.93us,28.11us,766.79us
+curated/01-literal/sherlock-casei-en,count,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,899232,26639,4.61s,105.80us,2.40us,112.35us,25.16us,100.20us,2.28ms
+curated/01-literal/sherlock-casei-en,count,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,899232,100458,4.57s,27.77us,1.04us,29.79us,8.23us,24.33us,773.07us
+curated/01-literal/sherlock-casei-en,count,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,899232,986,5.06s,2.99ms,45.06us,3.04ms,158.29us,2.88ms,4.84ms
+curated/01-literal/sherlock-casei-en,count,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,899232,7866,5.21s,370.18us,8.19us,380.76us,35.63us,356.35us,1.14ms
+curated/01-literal/sherlock-casei-en,count,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,899232,5204,5.27s,558.08us,15.36us,575.42us,54.31us,523.26us,1.43ms
+curated/01-literal/sherlock-casei-en,count,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,899232,35179,5.57s,82.56us,2.43us,85.08us,13.27us,76.54us,851.97us
+curated/01-literal/sherlock-casei-en,count,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,899232,7691,4.51s,381.81us,5.54us,389.99us,36.88us,369.19us,1.93ms
+curated/01-literal/sherlock-casei-en,count,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,899232,144,5.21s,20.61ms,196.61us,20.87ms,791.70us,20.19ms,24.51ms
+curated/01-literal/sherlock-casei-en,count,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,899232,31190,4.56s,93.16us,194.00ns,96.11us,14.36us,92.57us,863.98us
+curated/01-literal/sherlock-ru,count,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,1570556,38906,4.61s,75.40us,2.60us,76.85us,12.16us,71.80us,821.30us
+curated/01-literal/sherlock-ru,count,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,1570556,8308,4.56s,353.82us,6.63us,361.01us,35.01us,338.26us,1.94ms
+curated/01-literal/sherlock-ru,count,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,1570556,7392,5.22s,395.78us,7.68us,405.17us,42.28us,386.05us,2.79ms
+curated/01-literal/sherlock-ru,count,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,1570556,19469,5.27s,149.25us,256.00ns,153.69us,17.34us,145.92us,902.14us
+curated/01-literal/sherlock-ru,count,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,1570556,30123,5.32s,95.87us,1.79us,99.36us,16.68us,93.44us,854.02us
+curated/01-literal/sherlock-ru,count,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,1570556,29848,5.37s,96.00us,1.28us,100.28us,14.50us,93.44us,867.33us
+curated/01-literal/sherlock-ru,count,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,1570556,1363,4.51s,2.17ms,19.79us,2.20ms,96.14us,2.11ms,3.78ms
+curated/01-literal/sherlock-ru,count,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,1570556,7116,5.21s,410.11us,9.22us,420.97us,54.21us,395.26us,2.29ms
+curated/01-literal/sherlock-ru,count,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,1570556,57497,4.57s,49.69us,450.00ns,52.11us,9.55us,48.88us,755.44us
+curated/01-literal/sherlock-casei-ru,count,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,1570556,14597,4.66s,198.30us,4.40us,204.77us,22.53us,191.50us,949.80us
+curated/01-literal/sherlock-casei-ru,count,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,1570556,11599,4.56s,253.55us,5.20us,258.57us,24.92us,243.39us,1.07ms
+curated/01-literal/sherlock-casei-ru,count,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,1570556,341,5.17s,8.78ms,114.69us,8.81ms,301.08us,8.36ms,12.58ms
+curated/01-literal/sherlock-casei-ru,count,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,1570556,2564,5.27s,1.15ms,12.29us,1.17ms,68.77us,1.12ms,2.70ms
+curated/01-literal/sherlock-casei-ru,count,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,1570556,2717,5.27s,1.09ms,18.43us,1.10ms,77.22us,1.02ms,2.81ms
+curated/01-literal/sherlock-casei-ru,count,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,1570556,2685,5.32s,1.11ms,18.43us,1.12ms,68.70us,1.01ms,2.34ms
+curated/01-literal/sherlock-casei-ru,count,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,1570556,1731,4.51s,1.71ms,10.59us,1.73ms,59.77us,1.69ms,2.52ms
+curated/01-literal/sherlock-casei-ru,count,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,1570556,94,5.26s,31.72ms,557.06us,32.00ms,1.01ms,31.03ms,38.54ms
+curated/01-literal/sherlock-casei-ru,count,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,1570556,14674,4.51s,198.04us,3.63us,204.40us,26.18us,192.84us,1.65ms
+curated/01-literal/sherlock-zh,count,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,813478,209556,4.77s,13.70us,100.00ns,14.12us,4.53us,13.30us,760.20us
+curated/01-literal/sherlock-zh,count,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,813478,207771,4.62s,13.77us,228.00ns,14.38us,4.67us,13.01us,732.65us
+curated/01-literal/sherlock-zh,count,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,813478,16769,5.17s,174.08us,256.00ns,178.50us,19.54us,170.24us,939.01us
+curated/01-literal/sherlock-zh,count,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,813478,55293,5.42s,52.80us,128.00ns,54.15us,11.46us,51.58us,1.70ms
+curated/01-literal/sherlock-zh,count,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,813478,37211,5.32s,77.44us,896.00ns,80.43us,16.40us,74.50us,2.11ms
+curated/01-literal/sherlock-zh,count,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,813478,37125,5.32s,77.82us,896.00ns,80.62us,18.01us,74.24us,2.65ms
+curated/01-literal/sherlock-zh,count,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,813478,9333,4.51s,314.23us,6.43us,321.38us,31.57us,307.11us,1.61ms
+curated/01-literal/sherlock-zh,count,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,813478,44313,5.27s,67.58us,2.69us,67.55us,16.95us,58.88us,1.60ms
+curated/01-literal/sherlock-zh,count,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,813478,130113,4.57s,22.34us,61.00ns,22.99us,6.03us,21.45us,949.68us
+curated/02-literal-alternate/sherlock-en,count,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,899232,8671,4.61s,338.70us,7.00us,345.53us,28.34us,326.90us,1.15ms
+curated/02-literal-alternate/sherlock-en,count,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,899232,50678,4.57s,57.62us,764.00ns,59.12us,9.70us,54.13us,816.40us
+curated/02-literal-alternate/sherlock-en,count,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,899232,204,5.06s,14.27ms,278.53us,14.72ms,867.25us,13.86ms,17.89ms
+curated/02-literal-alternate/sherlock-en,count,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,899232,1273,5.27s,2.32ms,36.86us,2.36ms,123.68us,2.26ms,4.64ms
+curated/02-literal-alternate/sherlock-en,count,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,899232,1118,5.27s,2.65ms,24.58us,2.68ms,101.73us,2.56ms,3.67ms
+curated/02-literal-alternate/sherlock-en,count,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,899232,16871,5.57s,172.29us,2.82us,177.34us,19.59us,164.10us,934.91us
+curated/02-literal-alternate/sherlock-en,count,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,899232,2817,4.51s,1.05ms,11.20us,1.07ms,57.08us,1.02ms,1.80ms
+curated/02-literal-alternate/sherlock-en,count,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,899232,49,5.36s,62.19ms,262.14us,62.44ms,1.18ms,61.60ms,69.86ms
+curated/02-literal-alternate/sherlock-en,count,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,899232,36686,4.57s,79.70us,1.15us,81.69us,12.28us,77.76us,809.97us
+curated/02-literal-alternate/sherlock-casei-en,count,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,899232,16420,4.66s,178.70us,4.70us,181.90us,21.07us,166.70us,938.60us
+curated/02-literal-alternate/sherlock-casei-en,count,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,899232,49646,4.56s,57.79us,1.09us,60.35us,11.15us,54.53us,841.43us
+curated/02-literal-alternate/sherlock-casei-en,count,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,899232,181,5.11s,16.50ms,180.22us,16.65ms,470.42us,16.11ms,19.07ms
+curated/02-literal-alternate/sherlock-casei-en,count,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,899232,981,5.27s,3.03ms,40.96us,3.06ms,142.33us,2.88ms,5.14ms
+curated/02-literal-alternate/sherlock-casei-en,count,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,899232,858,5.32s,3.46ms,40.96us,3.50ms,151.77us,3.33ms,4.75ms
+curated/02-literal-alternate/sherlock-casei-en,count,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,899232,863,5.37s,3.44ms,36.86us,3.48ms,117.55us,3.31ms,4.64ms
+curated/02-literal-alternate/sherlock-casei-en,count,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,899232,2927,4.51s,1.01ms,11.34us,1.03ms,61.49us,0.97ms,2.56ms
+curated/02-literal-alternate/sherlock-casei-en,count,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,899232,43,5.42s,69.86ms,262.14us,70.00ms,930.61us,69.21ms,75.50ms
+curated/02-literal-alternate/sherlock-casei-en,count,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,899232,9018,4.51s,323.06us,3.10us,332.56us,29.43us,312.18us,1.20ms
+curated/02-literal-alternate/sherlock-ru,count,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,1570556,1064,4.61s,2.79ms,52.80us,2.82ms,134.25us,2.65ms,4.67ms
+curated/02-literal-alternate/sherlock-ru,count,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,1570556,10541,4.56s,276.32us,6.08us,284.51us,30.79us,265.58us,1.55ms
+curated/02-literal-alternate/sherlock-ru,count,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,1570556,200,5.12s,14.55ms,131.07us,15.02ms,1.69ms,14.17ms,23.20ms
+curated/02-literal-alternate/sherlock-ru,count,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,1570556,973,5.32s,3.06ms,40.96us,3.08ms,122.14us,2.95ms,4.01ms
+curated/02-literal-alternate/sherlock-ru,count,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,1570556,351,5.32s,8.50ms,81.92us,8.55ms,226.43us,8.35ms,10.60ms
+curated/02-literal-alternate/sherlock-ru,count,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,1570556,348,5.37s,8.57ms,65.54us,8.63ms,205.49us,8.40ms,10.52ms
+curated/02-literal-alternate/sherlock-ru,count,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,1570556,1710,4.51s,1.74ms,30.32us,1.75ms,79.38us,1.68ms,3.21ms
+curated/02-literal-alternate/sherlock-ru,count,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,1570556,40,5.42s,75.04ms,262.14us,75.40ms,1.18ms,74.45ms,81.53ms
+curated/02-literal-alternate/sherlock-ru,count,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,1570556,12024,4.56s,242.35us,1.43us,249.41us,26.68us,239.47us,1.80ms
+curated/02-literal-alternate/sherlock-casei-ru,count,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,1570556,298,4.61s,10.06ms,142.50us,10.10ms,229.37us,9.74ms,11.28ms
+curated/02-literal-alternate/sherlock-casei-ru,count,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,1570556,6502,4.56s,454.23us,8.54us,461.35us,36.02us,438.33us,1.86ms
+curated/02-literal-alternate/sherlock-casei-ru,count,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,1570556,88,5.16s,34.01ms,196.61us,34.18ms,689.54us,33.49ms,39.06ms
+curated/02-literal-alternate/sherlock-casei-ru,count,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,1570556,910,5.37s,3.27ms,47.10us,3.29ms,135.91us,3.12ms,4.83ms
+curated/02-literal-alternate/sherlock-casei-ru,count,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,1570556,353,5.32s,8.45ms,90.11us,8.51ms,260.43us,8.15ms,10.52ms
+curated/02-literal-alternate/sherlock-casei-ru,count,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,1570556,369,5.37s,8.09ms,65.54us,8.15ms,202.01us,7.91ms,9.45ms
+curated/02-literal-alternate/sherlock-casei-ru,count,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,1570556,1688,4.51s,1.75ms,25.81us,1.78ms,88.42us,1.69ms,2.59ms
+curated/02-literal-alternate/sherlock-casei-ru,count,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,1570556,23,5.52s,133.43ms,393.22us,133.90ms,1.41ms,132.78ms,138.94ms
+curated/02-literal-alternate/sherlock-casei-ru,count,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,1570556,2855,4.51s,1.04ms,12.45us,1.05ms,48.94us,0.99ms,2.08ms
+curated/02-literal-alternate/sherlock-zh,count,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,813478,90550,4.67s,31.80us,500.00ns,32.94us,7.38us,30.60us,856.90us
+curated/02-literal-alternate/sherlock-zh,count,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,813478,64494,4.57s,45.21us,768.00ns,46.45us,8.78us,42.09us,764.99us
+curated/02-literal-alternate/sherlock-zh,count,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,813478,451,5.06s,6.68ms,90.11us,6.65ms,365.13us,5.65ms,9.60ms
+curated/02-literal-alternate/sherlock-zh,count,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,813478,1244,5.26s,2.39ms,73.73us,2.41ms,134.18us,2.22ms,3.77ms
+curated/02-literal-alternate/sherlock-zh,count,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,813478,926,5.26s,3.19ms,49.15us,3.24ms,147.09us,3.10ms,4.29ms
+curated/02-literal-alternate/sherlock-zh,count,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,813478,917,5.21s,3.24ms,36.86us,3.27ms,105.75us,3.13ms,4.09ms
+curated/02-literal-alternate/sherlock-zh,count,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,813478,3430,4.51s,864.23us,9.09us,874.69us,45.22us,836.84us,1.67ms
+curated/02-literal-alternate/sherlock-zh,count,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,813478,102,5.26s,29.49ms,180.22us,29.61ms,561.89us,29.13ms,34.28ms
+curated/02-literal-alternate/sherlock-zh,count,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,813478,45782,4.57s,63.95us,99.00ns,65.45us,9.40us,63.57us,792.68us
+curated/03-date/ascii,count-spans,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,268796,907,5.21s,3.28ms,35.63us,3.31ms,114.58us,3.16ms,4.51ms
+curated/03-date/ascii,count-spans,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,268796,23,5.54s,132.64ms,393.22us,133.23ms,1.83ms,130.55ms,138.15ms
+curated/03-date/ascii,count-spans,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,268796,883,5.42s,3.36ms,65.54us,3.40ms,139.75us,3.17ms,4.26ms
+curated/03-date/ascii,count-spans,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,268796,824,5.51s,3.61ms,53.25us,3.64ms,168.06us,3.41ms,5.88ms
+curated/03-date/ascii,count-spans,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,268796,847,5.47s,3.51ms,45.06us,3.54ms,121.80us,3.37ms,4.55ms
+curated/03-date/ascii,count-spans,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,268796,754,4.51s,3.95ms,68.09us,3.98ms,140.25us,3.75ms,4.93ms
+curated/03-date/ascii,count-spans,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,268796,3,8.42s,1.09s,2.10ms,1.10s,9.43ms,1.09s,1.11s
+curated/03-date/ascii,count-spans,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,268796,1454,4.51s,2.03ms,28.12us,2.06ms,95.54us,1.94ms,2.98ms
+curated/03-date/unicode,count-spans,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,268796,683,4.66s,4.36ms,54.20us,4.39ms,160.87us,4.21ms,5.84ms
+curated/03-date/unicode,count-spans,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,268796,18,5.62s,168.56ms,524.29us,169.30ms,2.02ms,167.25ms,174.85ms
+curated/03-date/unicode,count-spans,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,268796,893,5.52s,3.33ms,57.34us,3.36ms,131.66us,3.12ms,4.30ms
+curated/03-date/unicode,count-spans,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,268796,856,5.57s,3.47ms,57.34us,3.50ms,148.10us,3.27ms,4.59ms
+curated/03-date/unicode,count-spans,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,268796,838,5.62s,3.54ms,61.44us,3.58ms,156.98us,3.38ms,5.05ms
+curated/03-date/unicode,count-spans,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,268796,1414,4.56s,2.09ms,22.13us,2.12ms,108.96us,2.00ms,3.58ms
+curated/03-date/compile-ascii,compile,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,,3105,5.27s,904.19us,49.15us,0.96ms,347.51us,804.86us,5.63ms
+curated/03-date/compile-ascii,compile,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,,2425,5.32s,1.18ms,51.20us,1.23ms,244.36us,1.06ms,4.51ms
+curated/03-date/compile-ascii,compile,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,,2506,5.32s,1.14ms,34.82us,1.20ms,234.89us,1.06ms,4.64ms
+curated/03-date/compile-ascii,compile,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,,2450,5.32s,1.18ms,34.82us,1.22ms,228.38us,1.09ms,4.05ms
+curated/03-date/compile-ascii,compile,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,,3,6.17s,1.21s,3.81ms,1.20s,18.51ms,1.18s,1.22s
+curated/03-date/compile-ascii,compile,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,,57261,5.32s,49.09us,768.00ns,52.28us,40.63us,46.14us,2.45ms
+curated/03-date/compile-ascii,compile,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,,1346,4.52s,1.37ms,28.76us,1.40ms,89.05us,1.29ms,2.47ms
+curated/03-date/compile-ascii,compile,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,,1630,4.51s,1.65ms,37.36us,1.69ms,134.22us,1.58ms,3.79ms
+curated/03-date/compile-unicode,compile,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,,906,5.42s,3.16ms,163.84us,3.31ms,486.17us,2.86ms,7.83ms
+curated/03-date/compile-unicode,compile,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,,966,5.37s,3.01ms,61.44us,3.10ms,384.11us,2.86ms,7.25ms
+curated/03-date/compile-unicode,compile,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,,961,5.37s,3.01ms,69.63us,3.12ms,508.23us,2.84ms,13.21ms
+curated/03-date/compile-unicode,compile,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,,165,4.56s,12.08ms,3.41ms,17.85ms,10.60ms,8.25ms,55.71ms
+curated/03-date/compile-unicode,compile,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,,1,6.12s,3.01s,0.00ns,3.01s,0.00ns,3.01s,3.01s
+curated/03-date/compile-unicode,compile,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,,51739,5.27s,54.72us,640.00ns,57.86us,39.26us,51.46us,2.46ms
+curated/03-date/compile-unicode,compile,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,,421,4.51s,6.61ms,157.98us,6.74ms,407.61us,6.33ms,9.88ms
+curated/04-ruff-noqa/real,grep-captures,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,32514634,51,4.71s,59.26ms,661.60us,59.72ms,1.27ms,57.82ms,62.60ms
+curated/04-ruff-noqa/real,grep-captures,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,32514634,3,8.67s,1.10s,0.00ns,1.09s,8.90ms,1.08s,1.10s
+curated/04-ruff-noqa/real,grep-captures,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,32514634,49,6.02s,59.70ms,458.75us,61.79ms,10.22ms,58.85ms,131.60ms
+curated/04-ruff-noqa/real,grep-captures,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,32514634,44,5.97s,67.63ms,1.54ms,68.17ms,3.81ms,64.88ms,89.65ms
+curated/04-ruff-noqa/real,grep-captures,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,32514634,43,6.27s,68.16ms,655.36us,69.85ms,8.14ms,66.98ms,120.98ms
+curated/04-ruff-noqa/real,grep-captures,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,32514634,42,4.71s,72.83ms,615.12us,72.96ms,918.26us,70.84ms,75.65ms
+curated/04-ruff-noqa/real,grep-captures,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,32514634,2,11.43s,1.98s,11.53ms,1.98s,11.53ms,1.97s,1.99s
+curated/04-ruff-noqa/real,grep-captures,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,32514634,124,4.61s,24.23ms,214.52us,24.31ms,370.23us,23.60ms,26.20ms
+curated/04-ruff-noqa/tweaked,grep-captures,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,32514634,61,4.71s,49.17ms,462.60us,49.63ms,2.37ms,48.05ms,62.44ms
+curated/04-ruff-noqa/tweaked,grep-captures,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,32514634,16,6.12s,187.30ms,11.40ms,191.23ms,12.01ms,175.37ms,206.57ms
+curated/04-ruff-noqa/tweaked,grep-captures,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,32514634,54,5.97s,54.76ms,753.66us,56.12ms,5.19ms,53.41ms,91.23ms
+curated/04-ruff-noqa/tweaked,grep-captures,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,32514634,28,6.12s,109.71ms,1.84ms,110.68ms,3.05ms,105.51ms,116.26ms
+curated/04-ruff-noqa/tweaked,grep-captures,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,32514634,28,6.02s,107.02ms,1.05ms,107.28ms,1.91ms,104.86ms,114.43ms
+curated/04-ruff-noqa/tweaked,grep-captures,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,32514634,68,4.61s,44.31ms,854.49us,44.43ms,1.36ms,42.49ms,49.73ms
+curated/04-ruff-noqa/tweaked,grep-captures,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,32514634,45,5.87s,67.04ms,851.97us,67.80ms,1.82ms,65.80ms,76.28ms
+curated/04-ruff-noqa/tweaked,grep-captures,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,32514634,119,4.61s,25.33ms,136.83us,25.38ms,287.44us,24.80ms,26.40ms
+curated/04-ruff-noqa/compile-real,compile,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,,75674,5.47s,2.32us,36.00ns,2.74us,19.13us,2.16us,2.60ms
+curated/04-ruff-noqa/compile-real,compile,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,,83720,5.52s,16.67us,288.00ns,18.02us,31.70us,15.58us,2.70ms
+curated/04-ruff-noqa/compile-real,compile,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,,81421,5.52s,17.22us,288.00ns,18.50us,29.78us,16.08us,2.83ms
+curated/04-ruff-noqa/compile-real,compile,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,,81016,5.52s,17.25us,288.00ns,18.65us,29.93us,16.13us,2.46ms
+curated/04-ruff-noqa/compile-real,compile,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,,6567,4.56s,341.60us,17.20us,436.24us,280.18us,306.40us,1.97ms
+curated/04-ruff-noqa/compile-real,compile,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,,6794,4.51s,417.03us,12.84us,424.03us,37.28us,382.07us,1.27ms
+curated/04-ruff-noqa/compile-real,compile,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,,82290,5.47s,500.00ns,33.00ns,811.00ns,8.41us,429.00ns,2.30ms
+curated/04-ruff-noqa/compile-real,compile,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,,143586,4.62s,8.84us,173.00ns,9.36us,4.52us,8.20us,740.17us
+curated/04-ruff-noqa/compile-real,compile,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,,38813,4.56s,67.79us,1.53us,71.03us,14.46us,63.06us,1.45ms
+curated/05-lexer-veryl/single,count-captures,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,150600,12,4.86s,248.40ms,1.74ms,252.20ms,10.24ms,244.88ms,281.07ms
+curated/05-lexer-veryl/single,count-captures,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,150600,125,5.16s,23.82ms,294.91us,24.10ms,0.97ms,23.20ms,28.44ms
+curated/05-lexer-veryl/single,count-captures,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,150600,44,5.62s,67.90ms,524.29us,68.33ms,1.27ms,67.37ms,75.10ms
+curated/05-lexer-veryl/single,count-captures,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,150600,43,5.67s,70.78ms,262.14us,70.95ms,767.05us,69.73ms,74.58ms
+curated/05-lexer-veryl/single,count-captures,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,150600,43,5.72s,70.12ms,262.14us,70.37ms,835.31us,69.21ms,74.06ms
+curated/05-lexer-veryl/single,count-captures,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,150600,19,4.81s,164.48ms,650.43us,164.33ms,946.34us,162.45ms,165.96ms
+curated/05-lexer-veryl/single,count-captures,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,150600,4,8.47s,0.99s,14.16ms,0.99s,17.06ms,0.97s,1.01s
+curated/05-lexer-veryl/single,count-captures,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,150600,156,4.56s,19.19ms,221.03us,19.28ms,545.09us,18.69ms,23.98ms
+curated/05-lexer-veryl/compile-single,compile,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,,32017,5.37s,83.33us,2.56us,93.40us,69.92us,75.52us,2.90ms
+curated/05-lexer-veryl/compile-single,compile,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,,13936,5.32s,201.47us,10.75us,214.76us,141.98us,177.92us,13.25ms
+curated/05-lexer-veryl/compile-single,compile,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,,14295,5.32s,197.38us,7.94us,209.38us,117.93us,177.92us,9.40ms
+curated/05-lexer-veryl/compile-single,compile,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,,14342,5.32s,197.63us,8.45us,208.69us,88.25us,176.13us,2.71ms
+curated/05-lexer-veryl/compile-single,compile,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,,113,4.61s,14.71ms,2.59ms,25.47ms,20.06ms,10.33ms,91.67ms
+curated/05-lexer-veryl/compile-single,compile,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,,179,4.56s,16.67ms,226.86us,16.76ms,428.24us,16.15ms,19.50ms
+curated/05-lexer-veryl/compile-single,compile,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,,62199,5.32s,11.17us,224.00ns,12.32us,27.44us,10.42us,2.36ms
+curated/05-lexer-veryl/compile-single,compile,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,,8765,4.51s,182.33us,3.84us,186.45us,29.55us,168.01us,1.74ms
+curated/05-lexer-veryl/compile-single,compile,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,,9084,4.51s,307.06us,7.80us,314.48us,29.48us,289.91us,1.24ms
+curated/05-lexer-veryl/multi,count-spans,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,150600,256,4.56s,11.63ms,73.69us,11.74ms,825.45us,11.38ms,23.52ms
+curated/05-lexer-veryl/multi,count-spans,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,150600,1213,4.51s,2.45ms,25.64us,2.47ms,86.90us,2.36ms,3.36ms
+curated/06-cloud-flare-redos/original,count-spans,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,107,1000000,2.15s,500.00ns,0.00ns,515.00ns,937.00ns,500.00ns,726.90us
+curated/06-cloud-flare-redos/original,count-spans,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,107,1000000,3.65s,1.55us,21.00ns,1.62us,1.45us,1.47us,716.43us
+curated/06-cloud-flare-redos/original,count-spans,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,107,47582,5.27s,15.10us,160.00ns,15.97us,18.85us,14.54us,1.70ms
+curated/06-cloud-flare-redos/original,count-spans,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,107,82096,5.52s,285.00ns,3.00ns,402.00ns,7.89us,272.00ns,1.71ms
+curated/06-cloud-flare-redos/original,count-spans,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,107,70256,5.47s,315.00ns,36.00ns,453.00ns,8.23us,267.00ns,1.56ms
+curated/06-cloud-flare-redos/original,count-spans,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,107,68092,5.57s,373.00ns,37.00ns,482.00ns,9.28us,264.00ns,1.79ms
+curated/06-cloud-flare-redos/original,count-spans,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,107,1000000,1.29s,354.00ns,1.00ns,362.00ns,398.00ns,346.00ns,211.65us
+curated/06-cloud-flare-redos/original,count-spans,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,107,69415,5.37s,10.46us,96.00ns,10.88us,8.92us,9.73us,1.93ms
+curated/06-cloud-flare-redos/original,count-spans,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,107,1000000,1.29s,364.00ns,2.00ns,373.00ns,414.00ns,353.00ns,187.58us
+curated/06-cloud-flare-redos/simplified-short,count-spans,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,102,1000000,2.14s,500.00ns,0.00ns,516.00ns,908.00ns,400.00ns,707.70us
+curated/06-cloud-flare-redos/simplified-short,count-spans,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,102,1000000,3.65s,1.58us,22.00ns,1.62us,1.76us,1.50us,759.47us
+curated/06-cloud-flare-redos/simplified-short,count-spans,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,102,68163,5.37s,21.18us,32.00ns,22.06us,16.33us,21.06us,1.73ms
+curated/06-cloud-flare-redos/simplified-short,count-spans,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,102,89152,5.52s,261.00ns,3.00ns,330.00ns,1.27us,255.00ns,234.24us
+curated/06-cloud-flare-redos/simplified-short,count-spans,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,102,86959,5.47s,272.00ns,2.00ns,327.00ns,1.03us,260.00ns,142.59us
+curated/06-cloud-flare-redos/simplified-short,count-spans,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,102,85539,5.52s,272.00ns,2.00ns,359.00ns,5.53us,262.00ns,1.55ms
+curated/06-cloud-flare-redos/simplified-short,count-spans,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,102,1000000,1.24s,346.00ns,3.00ns,359.00ns,349.00ns,332.00ns,87.08us
+curated/06-cloud-flare-redos/simplified-short,count-spans,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,102,99527,5.42s,7.30us,88.00ns,7.55us,2.98us,7.01us,661.50us
+curated/06-cloud-flare-redos/simplified-short,count-spans,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,102,1000000,708.01ms,79.00ns,1.00ns,82.00ns,164.00ns,72.00ns,31.93us
+curated/06-cloud-flare-redos/simplified-long,count-spans,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,10001,74310,4.67s,39.30us,300.00ns,40.19us,7.21us,38.10us,745.50us
+curated/06-cloud-flare-redos/simplified-long,count-spans,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,10001,19466,4.56s,148.82us,3.96us,154.04us,19.26us,140.69us,924.29us
+curated/06-cloud-flare-redos/simplified-long,count-spans,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,10001,20,5.61s,157.29ms,524.29us,157.65ms,1.27ms,156.24ms,161.22ms
+curated/06-cloud-flare-redos/simplified-long,count-spans,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,10001,70047,5.47s,20.77us,32.00ns,21.45us,10.19us,20.32us,2.05ms
+curated/06-cloud-flare-redos/simplified-long,count-spans,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,10001,70731,5.47s,20.64us,64.00ns,21.21us,9.90us,20.13us,2.03ms
+curated/06-cloud-flare-redos/simplified-long,count-spans,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,10001,70710,5.47s,20.64us,64.00ns,21.27us,12.44us,20.13us,2.01ms
+curated/06-cloud-flare-redos/simplified-long,count-spans,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,10001,129700,4.57s,22.62us,402.00ns,23.08us,5.65us,22.17us,732.38us
+curated/06-cloud-flare-redos/simplified-long,count-spans,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,10001,3784,5.12s,778.24us,17.41us,791.95us,60.75us,736.26us,1.81ms
+curated/06-cloud-flare-redos/simplified-long,count-spans,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,10001,1000000,1.14s,270.00ns,3.00ns,280.00ns,779.00ns,240.00ns,706.13us
+curated/07-unicode-character-data/parse-line,grep-captures,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,1913704,47,4.67s,63.63ms,540.30us,64.27ms,1.86ms,62.59ms,70.39ms
+curated/07-unicode-character-data/parse-line,grep-captures,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,1913704,366,5.16s,7.95ms,122.88us,8.20ms,0.99ms,7.62ms,16.29ms
+curated/07-unicode-character-data/parse-line,grep-captures,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,1913704,309,5.36s,9.55ms,163.84us,9.72ms,563.19us,9.27ms,12.01ms
+curated/07-unicode-character-data/parse-line,grep-captures,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,1913704,305,5.32s,9.65ms,114.69us,9.82ms,1.10ms,9.34ms,24.51ms
+curated/07-unicode-character-data/parse-line,grep-captures,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,1913704,305,5.32s,9.68ms,114.69us,9.84ms,781.91us,9.42ms,21.17ms
+curated/07-unicode-character-data/parse-line,grep-captures,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,1913704,134,4.56s,22.34ms,167.05us,22.46ms,352.32us,21.83ms,23.89ms
+curated/07-unicode-character-data/parse-line,grep-captures,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,1913704,17,5.67s,179.83ms,1.05ms,180.36ms,1.72ms,177.21ms,183.76ms
+curated/07-unicode-character-data/parse-line,grep-captures,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,1913704,500,4.51s,5.95ms,67.17us,6.01ms,221.00us,5.76ms,7.62ms
+curated/07-unicode-character-data/compile,compile,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,,92850,5.47s,3.77us,92.00ns,4.24us,20.16us,3.48us,2.17ms
+curated/07-unicode-character-data/compile,compile,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,,59190,5.37s,23.94us,288.00ns,25.53us,34.11us,23.04us,2.28ms
+curated/07-unicode-character-data/compile,compile,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,,59644,5.42s,23.49us,288.00ns,25.08us,31.33us,22.30us,2.44ms
+curated/07-unicode-character-data/compile,compile,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,,59194,5.42s,23.71us,320.00ns,25.44us,37.02us,22.34us,2.26ms
+curated/07-unicode-character-data/compile,compile,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,,16817,4.56s,116.20us,7.10us,136.21us,74.52us,102.10us,1.37ms
+curated/07-unicode-character-data/compile,compile,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,,1937,4.51s,1.50ms,21.14us,1.52ms,97.92us,1.43ms,3.06ms
+curated/07-unicode-character-data/compile,compile,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,,114712,5.52s,737.00ns,43.00ns,924.00ns,11.06us,621.00ns,2.25ms
+curated/07-unicode-character-data/compile,compile,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,,106906,4.57s,17.66us,284.00ns,18.70us,5.31us,16.54us,707.80us
+curated/07-unicode-character-data/compile,compile,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,,70618,4.57s,33.01us,449.00ns,34.07us,7.48us,30.07us,773.50us
+curated/08-words/all-english,count-spans,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,76401,2433,4.61s,1.22ms,15.10us,1.23ms,56.39us,1.16ms,1.98ms
+curated/08-words/all-english,count-spans,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,76401,5400,4.51s,546.90us,7.56us,555.51us,39.36us,523.69us,1.34ms
+curated/08-words/all-english,count-spans,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,76401,2780,5.06s,1.07ms,16.38us,1.08ms,60.18us,1.02ms,1.89ms
+curated/08-words/all-english,count-spans,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,76401,3160,5.21s,926.72us,10.24us,948.47us,84.54us,899.07us,2.07ms
+curated/08-words/all-english,count-spans,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,76401,3176,5.22s,925.70us,12.29us,943.74us,96.79us,826.37us,1.96ms
+curated/08-words/all-english,count-spans,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,76401,3396,5.22s,862.21us,14.34us,882.51us,98.75us,815.10us,2.26ms
+curated/08-words/all-english,count-spans,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,76401,2157,4.51s,1.38ms,17.94us,1.39ms,72.69us,1.29ms,2.14ms
+curated/08-words/all-english,count-spans,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,76401,798,5.11s,3.74ms,77.82us,3.76ms,306.05us,3.36ms,6.68ms
+curated/08-words/all-english,count-spans,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,76401,3844,4.51s,770.91us,8.09us,780.49us,49.00us,729.69us,2.23ms
+curated/08-words/all-russian,count-spans,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,123942,2502,4.56s,1.18ms,14.45us,1.20ms,56.26us,1.14ms,1.95ms
+curated/08-words/all-russian,count-spans,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,123942,3090,5.11s,0.96ms,18.43us,0.97ms,74.02us,891.90us,1.86ms
+curated/08-words/all-russian,count-spans,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,123942,4121,5.27s,711.68us,11.26us,727.23us,55.45us,683.01us,1.54ms
+curated/08-words/all-russian,count-spans,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,123942,2068,5.26s,1.43ms,32.77us,1.45ms,113.64us,1.34ms,2.83ms
+curated/08-words/all-russian,count-spans,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,123942,2026,5.26s,1.45ms,34.82us,1.48ms,117.19us,1.37ms,2.95ms
+curated/08-words/all-russian,count-spans,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,123942,423,4.51s,7.06ms,82.66us,7.09ms,196.79us,6.82ms,7.97ms
+curated/08-words/long-english,count-spans,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,76401,6018,4.56s,490.20us,6.90us,498.10us,36.82us,464.00us,1.24ms
+curated/08-words/long-english,count-spans,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,76401,16864,4.57s,172.44us,1.41us,177.83us,22.96us,169.62us,1.63ms
+curated/08-words/long-english,count-spans,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,76401,2484,5.17s,1.18ms,20.48us,1.21ms,86.50us,1.13ms,2.66ms
+curated/08-words/long-english,count-spans,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,76401,11070,5.27s,262.66us,2.82us,270.54us,37.66us,252.16us,2.49ms
+curated/08-words/long-english,count-spans,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,76401,9143,5.27s,320.51us,4.10us,327.57us,39.47us,266.75us,2.46ms
+curated/08-words/long-english,count-spans,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,76401,10989,5.27s,265.73us,3.07us,272.50us,37.01us,237.57us,3.08ms
+curated/08-words/long-english,count-spans,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,76401,34947,4.56s,83.08us,448.00ns,85.78us,12.19us,82.47us,817.96us
+curated/08-words/long-english,count-spans,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,76401,1320,5.12s,2.25ms,28.67us,2.27ms,103.49us,2.10ms,3.83ms
+curated/08-words/long-english,count-spans,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,76401,30350,4.57s,95.51us,197.00ns,98.78us,12.70us,95.21us,832.03us
+curated/08-words/long-russian,count-spans,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,123942,4321,4.61s,682.70us,12.60us,693.87us,48.59us,644.50us,1.50ms
+curated/08-words/long-russian,count-spans,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,123942,2332,5.11s,1.26ms,24.58us,1.29ms,92.06us,1.18ms,2.40ms
+curated/08-words/long-russian,count-spans,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,123942,8683,5.32s,334.34us,7.17us,344.93us,46.18us,321.02us,3.03ms
+curated/08-words/long-russian,count-spans,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,123942,3604,5.26s,821.25us,13.31us,831.50us,65.67us,781.31us,3.59ms
+curated/08-words/long-russian,count-spans,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,123942,3596,5.26s,816.13us,14.34us,833.43us,80.41us,782.34us,3.61ms
+curated/08-words/long-russian,count-spans,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,123942,723,4.51s,4.13ms,31.74us,4.15ms,113.49us,4.04ms,5.00ms
+curated/09-aws-keys/full,grep-captures,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,32514634,63,4.76s,47.90ms,467.60us,48.02ms,805.73us,46.82ms,51.02ms
+curated/09-aws-keys/full,grep-captures,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,32514634,3,8.88s,1.11s,2.10ms,1.11s,5.50ms,1.11s,1.12s
+curated/09-aws-keys/full,grep-captures,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,32514634,44,6.22s,69.01ms,0.98ms,69.38ms,1.88ms,66.72ms,77.73ms
+curated/09-aws-keys/full,grep-captures,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,32514634,55,6.02s,54.72ms,1.51ms,55.01ms,1.87ms,51.12ms,59.24ms
+curated/09-aws-keys/full,grep-captures,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,32514634,56,6.12s,54.10ms,0.95ms,53.91ms,1.34ms,51.51ms,57.21ms
+curated/09-aws-keys/full,grep-captures,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,32514634,43,4.66s,71.02ms,438.84us,71.35ms,914.20us,70.37ms,74.59ms
+curated/09-aws-keys/full,grep-captures,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,32514634,2,11.18s,2.02s,5.24ms,2.02s,5.24ms,2.01s,2.02s
+curated/09-aws-keys/full,grep-captures,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,32514634,138,4.61s,21.36ms,371.54us,21.88ms,1.36ms,20.60ms,27.71ms
+curated/09-aws-keys/quick,grep,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,32514634,84,4.71s,35.82ms,570.20us,36.02ms,1.62ms,33.46ms,44.49ms
+curated/09-aws-keys/quick,grep,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,32514634,109,4.66s,27.67ms,257.39us,27.75ms,503.04us,26.74ms,30.09ms
+curated/09-aws-keys/quick,grep,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,32514634,8,6.67s,372.77ms,1.05ms,376.44ms,10.35ms,371.20ms,403.70ms
+curated/09-aws-keys/quick,grep,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,32514634,53,5.92s,55.71ms,655.36us,57.58ms,9.93ms,54.53ms,128.19ms
+curated/09-aws-keys/quick,grep,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,32514634,70,5.72s,43.02ms,1.02ms,43.14ms,1.93ms,40.30ms,55.25ms
+curated/09-aws-keys/quick,grep,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,32514634,71,5.77s,41.94ms,655.36us,42.29ms,1.23ms,40.63ms,49.02ms
+curated/09-aws-keys/quick,grep,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,32514634,75,4.61s,39.75ms,324.73us,40.06ms,806.39us,38.80ms,42.71ms
+curated/09-aws-keys/quick,grep,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,32514634,46,5.92s,64.85ms,1.08ms,65.26ms,1.68ms,62.52ms,69.60ms
+curated/09-aws-keys/quick,grep,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,32514634,143,4.61s,20.95ms,129.78us,21.12ms,543.93us,20.68ms,24.19ms
+curated/09-aws-keys/compile-full,compile,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,,76685,5.42s,9.07us,192.00ns,9.94us,26.46us,8.43us,2.47ms
+curated/09-aws-keys/compile-full,compile,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,,38601,5.37s,73.22us,1.15us,77.53us,46.90us,68.99us,2.53ms
+curated/09-aws-keys/compile-full,compile,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,,38855,5.42s,72.96us,1.15us,77.01us,45.83us,68.61us,2.44ms
+curated/09-aws-keys/compile-full,compile,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,,38693,5.42s,72.83us,1.15us,77.34us,48.97us,68.35us,2.65ms
+curated/09-aws-keys/compile-full,compile,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,,2725,4.56s,401.50us,17.20us,414.70us,49.32us,356.00us,1.18ms
+curated/09-aws-keys/compile-full,compile,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,,112429,5.52s,1.57us,50.00ns,1.79us,12.27us,1.37us,2.20ms
+curated/09-aws-keys/compile-full,compile,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,,12297,4.51s,88.09us,2.60us,90.79us,15.83us,79.29us,837.80us
+curated/09-aws-keys/compile-full,compile,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,,22529,4.51s,100.40us,1.92us,103.48us,14.34us,94.73us,832.72us
+curated/09-aws-keys/compile-quick,compile,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,,94121,5.42s,1.88us,36.00ns,2.18us,17.13us,1.76us,2.31ms
+curated/09-aws-keys/compile-quick,compile,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,,59861,5.42s,11.73us,224.00ns,12.90us,33.58us,10.88us,2.29ms
+curated/09-aws-keys/compile-quick,compile,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,,61203,5.42s,11.47us,208.00ns,12.59us,31.48us,10.64us,2.24ms
+curated/09-aws-keys/compile-quick,compile,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,,61228,5.42s,11.47us,208.00ns,12.63us,32.83us,10.61us,2.51ms
+curated/09-aws-keys/compile-quick,compile,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,,15005,4.56s,152.60us,9.90us,170.21us,70.02us,129.40us,1.00ms
+curated/09-aws-keys/compile-quick,compile,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,,366,4.51s,8.06ms,118.33us,8.12ms,276.96us,7.77ms,9.84ms
+curated/09-aws-keys/compile-quick,compile,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,,80299,5.37s,288.00ns,6.00ns,357.00ns,0.99us,263.00ns,80.00us
+curated/09-aws-keys/compile-quick,compile,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,,89728,4.56s,11.14us,182.00ns,11.57us,4.67us,10.24us,748.04us
+curated/09-aws-keys/compile-quick,compile,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,,110502,4.57s,18.87us,312.00ns,19.61us,6.40us,17.34us,823.26us
+curated/10-bounded-repeat/letters-en,count,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,151522,3081,4.57s,0.96ms,8.50us,0.97ms,58.78us,923.80us,2.42ms
+curated/10-bounded-repeat/letters-en,count,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,151522,12589,4.52s,233.30us,1.64us,238.22us,22.03us,224.64us,1.01ms
+curated/10-bounded-repeat/letters-en,count,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,151522,2291,5.06s,1.29ms,14.34us,1.31ms,67.98us,1.25ms,2.06ms
+curated/10-bounded-repeat/letters-en,count,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,151522,2594,5.21s,1.13ms,26.62us,1.16ms,80.31us,1.05ms,2.01ms
+curated/10-bounded-repeat/letters-en,count,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,151522,2650,5.21s,1.12ms,16.38us,1.13ms,63.56us,1.06ms,2.02ms
+curated/10-bounded-repeat/letters-en,count,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,151522,2920,5.21s,1.01ms,12.29us,1.03ms,57.80us,0.97ms,1.82ms
+curated/10-bounded-repeat/letters-en,count,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,151522,8780,4.51s,335.08us,3.85us,341.64us,34.81us,319.18us,2.06ms
+curated/10-bounded-repeat/letters-en,count,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,151522,449,5.11s,6.46ms,73.73us,6.68ms,915.94us,6.23ms,13.60ms
+curated/10-bounded-repeat/letters-en,count,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,151522,12547,4.51s,234.30us,3.43us,239.02us,22.53us,228.04us,0.99ms
+curated/10-bounded-repeat/letters-ru,count,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,248919,2293,4.56s,1.28ms,22.20us,1.31ms,77.16us,1.24ms,2.07ms
+curated/10-bounded-repeat/letters-ru,count,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,248919,3012,4.87s,0.98ms,13.06us,1.00ms,65.02us,941.68us,2.40ms
+curated/10-bounded-repeat/letters-ru,count,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,248919,2007,5.06s,1.47ms,12.29us,1.49ms,78.76us,1.42ms,2.47ms
+curated/10-bounded-repeat/letters-ru,count,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,248919,3356,5.26s,873.47us,16.38us,892.92us,73.28us,839.68us,3.04ms
+curated/10-bounded-repeat/letters-ru,count,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,248919,1518,5.21s,1.95ms,20.48us,1.98ms,100.84us,1.89ms,2.90ms
+curated/10-bounded-repeat/letters-ru,count,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,248919,1522,5.27s,1.94ms,18.43us,1.97ms,101.50us,1.86ms,3.23ms
+curated/10-bounded-repeat/letters-ru,count,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,248919,48,4.61s,56.30ms,7.28ms,63.02ms,12.24ms,47.44ms,81.63ms
+curated/10-bounded-repeat/letters-ru,count,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,248919,294,5.11s,10.13ms,65.54us,10.21ms,296.54us,9.90ms,12.52ms
+curated/10-bounded-repeat/letters-ru,count,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,248919,7213,4.51s,404.95us,3.08us,415.87us,32.71us,399.68us,1.16ms
+curated/10-bounded-repeat/context,count,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,7384531,22,4.76s,141.95ms,872.00us,142.53ms,1.60ms,140.41ms,147.14ms
+curated/10-bounded-repeat/context,count,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,7384531,169,4.57s,17.76ms,172.83us,17.80ms,353.66us,17.01ms,19.33ms
+curated/10-bounded-repeat/context,count,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,7384531,38,5.47s,79.95ms,393.22us,80.17ms,1.18ms,78.91ms,86.38ms
+curated/10-bounded-repeat/context,count,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,7384531,18,6.72s,172.88ms,1.57ms,173.45ms,3.15ms,169.08ms,181.14ms
+curated/10-bounded-repeat/context,count,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,7384531,18,6.47s,173.02ms,1.57ms,173.85ms,2.66ms,170.92ms,180.36ms
+curated/10-bounded-repeat/context,count,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,7384531,16,6.48s,183.37ms,4.85ms,188.12ms,14.75ms,175.90ms,224.92ms
+curated/10-bounded-repeat/context,count,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,7384531,24,4.66s,127.63ms,1.57ms,127.74ms,2.04ms,124.09ms,132.65ms
+curated/10-bounded-repeat/context,count,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,7384531,9,6.27s,336.59ms,2.10ms,339.68ms,6.28ms,333.45ms,352.85ms
+curated/10-bounded-repeat/context,count,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,7384531,35,4.61s,87.98ms,362.99us,88.12ms,658.13us,87.30ms,90.24ms
+curated/10-bounded-repeat/capitals,count,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,7384531,229,4.61s,13.03ms,93.90us,13.12ms,343.13us,12.64ms,15.80ms
+curated/10-bounded-repeat/capitals,count,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,7384531,1067,4.56s,2.78ms,34.73us,2.81ms,139.21us,2.68ms,5.28ms
+curated/10-bounded-repeat/capitals,count,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,7384531,48,5.42s,62.91ms,458.75us,63.34ms,1.45ms,61.87ms,68.68ms
+curated/10-bounded-repeat/capitals,count,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,7384531,110,5.62s,27.07ms,229.38us,27.47ms,1.13ms,26.28ms,32.83ms
+curated/10-bounded-repeat/capitals,count,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,7384531,123,5.52s,24.28ms,262.14us,24.39ms,601.11us,23.66ms,27.89ms
+curated/10-bounded-repeat/capitals,count,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,7384531,123,5.52s,24.35ms,163.84us,24.44ms,438.80us,24.05ms,28.38ms
+curated/10-bounded-repeat/capitals,count,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,7384531,387,4.56s,7.70ms,39.64us,7.76ms,196.16us,7.47ms,9.45ms
+curated/10-bounded-repeat/capitals,count,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,7384531,13,5.97s,232.52ms,1.31ms,233.01ms,2.55ms,229.90ms,238.81ms
+curated/10-bounded-repeat/capitals,count,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,7384531,323,4.56s,9.23ms,47.19us,9.30ms,182.26us,9.13ms,10.62ms
+curated/10-bounded-repeat/compile-context,compile,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,,68202,5.47s,9.49us,304.00ns,11.23us,25.27us,8.42us,2.29ms
+curated/10-bounded-repeat/compile-context,compile,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,,24016,5.37s,114.43us,3.07us,124.56us,64.02us,106.88us,2.58ms
+curated/10-bounded-repeat/compile-context,compile,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,,25108,5.32s,113.28us,1.92us,119.18us,58.81us,107.14us,2.54ms
+curated/10-bounded-repeat/compile-context,compile,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,,25083,5.32s,113.54us,1.92us,119.28us,57.75us,107.65us,2.55ms
+curated/10-bounded-repeat/compile-context,compile,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,,7274,4.56s,177.90us,7.10us,207.36us,108.19us,159.80us,1.29ms
+curated/10-bounded-repeat/compile-context,compile,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,,96,4.56s,31.14ms,277.23us,31.25ms,473.74us,30.13ms,32.71ms
+curated/10-bounded-repeat/compile-context,compile,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,,74755,5.47s,288.00ns,12.00ns,601.00ns,11.99us,241.00ns,2.42ms
+curated/10-bounded-repeat/compile-context,compile,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,,7408,4.51s,113.69us,2.63us,118.96us,20.91us,105.55us,882.06us
+curated/10-bounded-repeat/compile-context,compile,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,,38846,4.56s,55.57us,792.00ns,58.05us,12.75us,52.64us,1.59ms
+curated/10-bounded-repeat/compile-capitals,compile,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,,77895,5.47s,8.34us,256.00ns,9.82us,21.59us,7.46us,2.34ms
+curated/10-bounded-repeat/compile-capitals,compile,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,,21582,5.32s,128.38us,2.94us,138.63us,71.23us,119.94us,2.52ms
+curated/10-bounded-repeat/compile-capitals,compile,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,,22210,5.32s,126.98us,2.18us,134.72us,68.10us,120.45us,2.73ms
+curated/10-bounded-repeat/compile-capitals,compile,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,,22073,5.32s,128.51us,1.66us,135.56us,72.57us,122.37us,2.70ms
+curated/10-bounded-repeat/compile-capitals,compile,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,,23241,4.57s,31.90us,1.90us,37.32us,31.91us,27.90us,1.16ms
+curated/10-bounded-repeat/compile-capitals,compile,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,,3484,4.51s,826.36us,16.66us,842.60us,60.31us,779.90us,1.65ms
+curated/10-bounded-repeat/compile-capitals,compile,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,,89856,5.42s,122.00ns,6.00ns,179.00ns,790.00ns,107.00ns,49.22us
+curated/10-bounded-repeat/compile-capitals,compile,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,,4414,4.51s,150.33us,5.03us,156.73us,19.73us,135.88us,461.03us
+curated/10-bounded-repeat/compile-capitals,compile,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,,31751,4.56s,71.49us,886.00ns,74.08us,11.97us,67.57us,832.33us
+curated/11-unstructured-to-json/extract,grep-captures,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,23952,3939,4.61s,744.90us,15.20us,761.23us,57.26us,696.60us,1.53ms
+curated/11-unstructured-to-json/extract,grep-captures,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,23952,21197,5.17s,135.68us,1.28us,141.21us,43.37us,130.69us,1.43ms
+curated/11-unstructured-to-json/extract,grep-captures,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,23952,22877,5.27s,125.95us,768.00ns,130.88us,42.44us,122.11us,1.72ms
+curated/11-unstructured-to-json/extract,grep-captures,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,23952,21560,5.32s,131.07us,1.02us,138.86us,44.60us,128.26us,2.08ms
+curated/11-unstructured-to-json/extract,grep-captures,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,23952,22380,5.32s,127.36us,1.15us,133.79us,43.83us,124.54us,2.11ms
+curated/11-unstructured-to-json/extract,grep-captures,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,23952,11970,4.51s,246.36us,3.73us,250.55us,22.63us,234.12us,1.05ms
+curated/11-unstructured-to-json/extract,grep-captures,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,23952,940,5.06s,3.16ms,28.67us,3.19ms,138.39us,3.04ms,5.17ms
+curated/11-unstructured-to-json/extract,grep-captures,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,23952,12987,4.51s,226.77us,3.57us,230.92us,22.00us,219.17us,1.02ms
+curated/11-unstructured-to-json/compile,compile,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,,57053,5.32s,3.08us,80.00ns,3.49us,13.90us,2.85us,2.31ms
+curated/11-unstructured-to-json/compile,compile,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,,81090,5.47s,17.31us,224.00ns,18.64us,45.05us,16.29us,9.91ms
+curated/11-unstructured-to-json/compile,compile,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,,81194,5.47s,17.22us,256.00ns,18.59us,45.97us,16.10us,10.35ms
+curated/11-unstructured-to-json/compile,compile,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,,81150,5.62s,17.41us,224.00ns,18.56us,28.57us,16.27us,2.25ms
+curated/11-unstructured-to-json/compile,compile,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,,3388,4.56s,465.65us,55.00us,703.58us,702.36us,387.30us,5.09ms
+curated/11-unstructured-to-json/compile,compile,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,,1944,4.51s,1.49ms,19.21us,1.51ms,73.58us,1.43ms,2.31ms
+curated/11-unstructured-to-json/compile,compile,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,,70261,5.42s,573.00ns,27.00ns,883.00ns,3.73us,512.00ns,685.06us
+curated/11-unstructured-to-json/compile,compile,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,,130219,4.57s,11.33us,245.00ns,11.99us,5.34us,10.51us,732.29us
+curated/11-unstructured-to-json/compile,compile,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,,83703,4.57s,23.49us,401.00ns,24.79us,6.97us,21.43us,749.11us
+curated/12-dictionary/single,count,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,61436,6699,4.76s,431.70us,11.10us,447.46us,49.54us,410.80us,1.31ms
+curated/12-dictionary/single,count,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,61436,4,6.92s,838.86ms,8.91ms,837.81ms,11.07ms,822.08ms,851.44ms
+curated/12-dictionary/single,count,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,61436,31706,6.62s,91.52us,384.00ns,94.44us,13.40us,89.09us,845.82us
+curated/12-dictionary/single,count,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,61436,31810,6.62s,91.26us,768.00ns,94.13us,13.63us,88.58us,821.25us
+curated/12-dictionary/single,count,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,61436,31666,6.72s,91.39us,384.00ns,94.56us,14.24us,88.32us,830.46us
+curated/12-dictionary/single,count,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,61436,231,4.56s,12.93ms,110.93us,13.03ms,322.03us,12.54ms,14.87ms
+curated/12-dictionary/single,count,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,61436,13,5.87s,230.69ms,2.10ms,230.87ms,2.16ms,227.54ms,235.14ms
+curated/12-dictionary/single,count,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,61436,34474,4.56s,85.03us,71.00ns,86.98us,12.04us,83.10us,853.72us
+curated/12-dictionary/multi,count,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,61436,322958,4.72s,9.05us,42.00ns,9.24us,3.00us,8.66us,703.48us
+curated/12-dictionary/multi,count,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,61436,8062,4.56s,361.25us,6.75us,372.08us,42.97us,341.59us,1.96ms
+curated/12-dictionary/compile-single,compile,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,,207,5.32s,14.02ms,294.91us,14.52ms,1.28ms,13.55ms,24.58ms
+curated/12-dictionary/compile-single,compile,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,,508,5.47s,5.72ms,135.17us,5.90ms,735.67us,5.31ms,15.45ms
+curated/12-dictionary/compile-single,compile,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,,496,5.52s,5.83ms,286.72us,6.05ms,750.69us,5.30ms,9.96ms
+curated/12-dictionary/compile-single,compile,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,,519,5.52s,5.61ms,139.26us,5.79ms,560.69us,5.30ms,9.67ms
+curated/12-dictionary/compile-single,compile,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,,38,4.61s,70.65ms,6.39ms,70.80ms,8.63ms,49.38ms,92.00ms
+curated/12-dictionary/compile-single,compile,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,,12049,5.17s,239.10us,6.40us,248.52us,119.00us,218.11us,9.52ms
+curated/12-dictionary/compile-single,compile,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,,325,4.51s,5.45ms,86.40us,5.54ms,336.58us,5.17ms,9.69ms
+curated/12-dictionary/compile-single,compile,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,,319,4.51s,9.12ms,243.96us,9.27ms,465.79us,8.63ms,11.10ms
+curated/12-dictionary/compile-multi,compile,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,,112,4.56s,26.63ms,438.08us,26.77ms,852.27us,25.32ms,29.91ms
+curated/12-dictionary/compile-multi,compile,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,,184,4.56s,15.14ms,370.56us,15.30ms,629.07us,14.30ms,18.34ms
+curated/13-noseyparker/single,count,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,32514634,22,4.86s,139.44ms,413.05us,139.75ms,1.10ms,137.58ms,142.42ms
+curated/13-noseyparker/single,count,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,32514634,326,4.86s,9.14ms,114.67us,9.21ms,270.17us,8.91ms,10.34ms
+curated/13-noseyparker/single,count,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,32514634,1,178.02s,42.41s,0.00ns,42.41s,0.00ns,42.41s,42.41s
+curated/13-noseyparker/single,count,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,32514634,10,5.01s,328.73ms,7.66ms,327.46ms,7.94ms,318.21ms,339.14ms
+curated/13-noseyparker/multi,count,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,32514634,321,4.76s,9.17ms,167.00us,9.35ms,452.71us,8.84ms,12.32ms
+curated/13-noseyparker/multi,count,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,32514634,8,4.86s,401.51ms,4.59ms,399.39ms,10.08ms,382.44ms,412.72ms
+curated/13-noseyparker/compile-single,compile,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,,42,4.71s,69.22ms,21.04ms,63.79ms,22.04ms,30.36ms,94.52ms
+curated/13-noseyparker/compile-single,compile,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,,11,4.81s,280.64ms,1.83ms,279.70ms,3.01ms,274.25ms,283.72ms
+curated/13-noseyparker/compile-single,compile,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,,30252,5.22s,46.53us,1.02us,50.17us,52.87us,42.88us,2.24ms
+curated/13-noseyparker/compile-single,compile,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,,1064,4.51s,2.50ms,28.81us,2.53ms,109.31us,2.43ms,3.48ms
+curated/13-noseyparker/compile-multi,compile,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,,18,4.61s,169.06ms,1.00ms,169.39ms,1.81ms,165.84ms,174.49ms
+curated/13-noseyparker/compile-multi,compile,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,,906,4.51s,2.97ms,36.80us,3.01ms,142.26us,2.85ms,4.27ms
+curated/14-quadratic/1x,count,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,100,264744,4.83s,10.80us,200.00ns,11.19us,3.94us,10.50us,735.30us
+curated/14-quadratic/1x,count,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,100,1000000,2.09s,745.00ns,9.00ns,764.00ns,862.00ns,668.00ns,701.41us
+curated/14-quadratic/1x,count,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,100,63792,5.32s,11.44us,128.00ns,11.84us,6.48us,10.64us,748.54us
+curated/14-quadratic/1x,count,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,100,61724,5.37s,11.81us,80.00ns,12.25us,10.42us,11.39us,1.63ms
+curated/14-quadratic/1x,count,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,100,60172,5.42s,12.13us,80.00ns,12.57us,10.96us,11.76us,2.22ms
+curated/14-quadratic/1x,count,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,100,59526,5.37s,12.14us,48.00ns,12.76us,16.13us,11.76us,1.97ms
+curated/14-quadratic/1x,count,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,100,247099,4.62s,11.71us,127.00ns,12.09us,4.26us,11.18us,718.24us
+curated/14-quadratic/1x,count,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,100,17609,5.21s,165.89us,2.05us,170.07us,27.68us,157.18us,1.97ms
+curated/14-quadratic/1x,count,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,100,492251,4.81s,5.91us,17.00ns,6.05us,3.13us,5.75us,706.90us
+curated/14-quadratic/2x,count,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,200,75174,4.67s,38.40us,100.00ns,39.73us,7.65us,38.20us,798.00us
+curated/14-quadratic/2x,count,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,200,1000000,3.50s,1.42us,16.00ns,1.48us,1.27us,1.27us,699.25us
+curated/14-quadratic/2x,count,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,200,37989,5.22s,38.34us,128.00ns,39.56us,18.76us,36.99us,1.65ms
+curated/14-quadratic/2x,count,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,200,32530,5.42s,44.42us,64.00ns,46.11us,15.55us,41.98us,1.95ms
+curated/14-quadratic/2x,count,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,200,33025,5.27s,44.03us,576.00ns,45.38us,15.55us,42.30us,1.97ms
+curated/14-quadratic/2x,count,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,200,33225,5.32s,43.33us,192.00ns,45.13us,17.48us,42.24us,2.58ms
+curated/14-quadratic/2x,count,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,200,86118,4.57s,33.96us,141.00ns,34.78us,7.63us,32.90us,776.52us
+curated/14-quadratic/2x,count,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,200,4560,5.12s,645.12us,7.17us,657.12us,55.35us,619.52us,2.20ms
+curated/14-quadratic/2x,count,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,200,124078,4.57s,23.62us,17.00ns,24.13us,5.74us,23.54us,732.12us
+curated/14-quadratic/10x,count,0.1.0 (rev c04b3d1c45),dotnet/nobacktrack,11.0.1,,1000,3458,4.56s,851.80us,11.50us,867.13us,61.77us,833.30us,2.32ms
+curated/14-quadratic/10x,count,0.1.0 (rev c04b3d1c45),hyperscan,5.4.2 2026-12-12,,1000,419029,4.73s,6.90us,77.00ns,7.12us,3.18us,6.24us,730.83us
+curated/14-quadratic/10x,count,0.1.0 (rev c04b3d1c45),java/hotspot,26.0.2+10-55,,1000,3278,5.12s,898.05us,6.14us,914.13us,71.17us,873.47us,3.18ms
+curated/14-quadratic/10x,count,0.1.0 (rev c04b3d1c45),safere/string,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,1000,13802,5.27s,209.15us,3.07us,216.94us,56.22us,199.68us,1.94ms
+curated/14-quadratic/10x,count,0.1.0 (rev c04b3d1c45),safere/utf8,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar),,1000,14023,5.27s,205.82us,2.56us,213.56us,54.17us,196.86us,2.02ms
+curated/14-quadratic/10x,count,0.1.0 (rev c04b3d1c45),safere/utf8-vector,1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector),,1000,13520,5.27s,214.27us,3.84us,221.47us,55.97us,194.56us,2.00ms
+curated/14-quadratic/10x,count,0.1.0 (rev c04b3d1c45),re2,2026-12-08,,1000,5100,4.51s,579.80us,5.25us,588.17us,42.01us,562.30us,1.93ms
+curated/14-quadratic/10x,count,0.1.0 (rev c04b3d1c45),re2j,1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55),,1000,191,5.11s,15.60ms,98.30us,15.74ms,410.05us,15.43ms,18.84ms
+curated/14-quadratic/10x,count,0.1.0 (rev c04b3d1c45),rust/regex,1.13.2,,1000,4845,4.51s,611.73us,4.06us,619.17us,34.32us,607.50us,1.56ms

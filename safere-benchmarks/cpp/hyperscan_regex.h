@@ -76,11 +76,11 @@ class HyperscanRegex {
     return scan(text, scratch, stop, nullptr) == HS_SCAN_TERMINATED;
   }
 
-  std::vector<unsigned> matching_ids(std::string_view text,
-                                     const Scratch& scratch) const {
+  void matching_ids(std::string_view text, const Scratch& scratch,
+                    std::vector<unsigned>& ids) const {
+    ids.clear();
     // SINGLEMATCH bounds the number of callbacks. Reserve before entering C
     // so that recording a match cannot throw across the callback boundary.
-    std::vector<unsigned> ids;
     ids.reserve(count_);
     auto collect = [](unsigned id, unsigned long long, unsigned long long,
                       unsigned, void* context) {
@@ -89,7 +89,6 @@ class HyperscanRegex {
     };
     scan(text, scratch, collect, &ids);
     std::sort(ids.begin(), ids.end());
-    return ids;
   }
 
  private:
@@ -120,7 +119,9 @@ class HyperscanRegex {
     if (text.size() > std::numeric_limits<unsigned>::max()) {
       throw std::length_error("Hyperscan block exceeds unsigned length");
     }
-    hs_error_t result = hs_scan(database_.get(), text.data(), text.size(), 0,
+    // hs_scan requires a non-null pointer even for a zero-length block.
+    const char* data = text.empty() ? "" : text.data();
+    hs_error_t result = hs_scan(database_.get(), data, text.size(), 0,
                                 scratch.get(), callback, context);
     if (result == HS_SCAN_TERMINATED || result == HS_SUCCESS) return result;
     throw std::runtime_error("Hyperscan scan failed: " + std::to_string(result));

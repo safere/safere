@@ -59,6 +59,40 @@ class ResolvedBenchmarkPlanTest {
   }
 
   @Test
+  void pcre2GroupsOptionalBoundariesAndExcludesOnlyTheMatchLimitTrial() throws IOException {
+    Path source =
+        Files.exists(Path.of("benchmark-data.json"))
+            ? Path.of("benchmark-data.json")
+            : Path.of("safere-benchmarks/benchmark-data.json");
+    JsonObject plan =
+        ResolvedBenchmarkPlan.create(
+            PatternProfiles.normalizeInline(
+                JsonParser.parseString(Files.readString(source)).getAsJsonObject()));
+    for (String trial :
+        List.of(
+            "nullableAssertions.1024",
+            "nullableAssertions.32768",
+            "optionalBoundaries.8",
+            "optionalBoundaries.24")) {
+      String id = "NfaEpsilonBenchmark." + trial;
+      JsonObject row = entry(plan, id + "@pcre2_jit");
+      assertThat(row.get("status").getAsString()).isEqualTo("runnable");
+      String canonical =
+          entry(plan, id + "@safere-string").getAsJsonArray("patterns").get(0).getAsString();
+      assertThat(canonical).contains("\\b?");
+      assertThat(row.getAsJsonArray("patterns").get(0).getAsString())
+          .isEqualTo(canonical.replace("\\b?", "(?:\\b)?"));
+    }
+    String prefix = "NfaEpsilonBenchmark.optionalEmptyBranches.";
+    assertThat(entry(plan, prefix + "8@pcre2_jit").get("status").getAsString())
+        .isEqualTo("runnable");
+    JsonObject excluded = entry(plan, prefix + "24@pcre2_jit");
+    assertThat(excluded.get("status").getAsString()).isEqualTo("excluded");
+    assertThat(excluded.getAsJsonObject("exclusion").get("reason").getAsString())
+        .contains("match limit");
+  }
+
+  @Test
   void nullableRepeatedFindExcludesGoAndRustNativeIteration() throws IOException {
     Path source =
         Files.exists(Path.of("benchmark-data.json"))
@@ -262,6 +296,13 @@ class ResolvedBenchmarkPlanTest {
       assertThat(entry(plan, workload + "@hyperscan").get("status").getAsString())
           .as(workload)
           .isEqualTo("runnable");
+    }
+    for (int size : List.of(1024, 32768)) {
+      String id = "NfaEpsilonBenchmark.nullableAssertions." + size;
+      JsonObject row = entry(plan, id + "@hyperscan");
+      assertThat(row.get("status").getAsString()).as(id).isEqualTo("runnable");
+      assertThat(row.getAsJsonArray("patterns"))
+          .isEqualTo(entry(plan, id + "@pcre2_jit").getAsJsonArray("patterns"));
     }
     for (String anchor : List.of("anchored", "unanchored")) {
       for (String outcome : List.of("Match", "NoMatch")) {

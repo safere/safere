@@ -721,7 +721,12 @@ void run_hyperscan(const json& entry, const std::vector<std::string>& texts,
     if (result == "boolean") {
       measure_trial(entry, smoke, [&] { return set.find(text, scratch); });
     } else {
-      measure_trial(entry, smoke, [&] { return set.matching_ids(text, scratch); });
+      std::vector<unsigned> ids;
+      ids.reserve(count);
+      measure_trial(entry, smoke, [&]() -> const std::vector<unsigned>& {
+        set.matching_ids(text, scratch, ids);
+        return ids;
+      });
     }
     return;
   }
@@ -777,7 +782,9 @@ void run_hyperscan(const json& entry, const std::vector<std::string>& texts,
              op != "matchesCorpus" && op != "lookingAt") {
     throw std::invalid_argument("unsupported Hyperscan operation: " + op);
   }
-  if (entry.at("lifecycle").at("matcher") == "newPerInvocation") {
+  // SafeRE searches the pre-sliced window with Pattern.find, without a matcher.
+  if (op != "findInWindow" &&
+      entry.at("lifecycle").at("matcher") == "newPerInvocation") {
     measure_search(entry, smoke, subjects, [&](std::string_view candidate) {
       return regex.find(candidate, regex.make_scratch());
     });
@@ -957,6 +964,7 @@ int main(int argc, char* argv[]) {
     auto whole = anchored("a|ab", true);
     if (!matches("a|ab", "xxab") || matches("a|ab", "xxx") ||
         !matches("a", std::string("x\0a", 3)) || !matches("a*", "") ||
+        !matches("a*", std::string_view{}) || matches("a", std::string_view{}) ||
         !matches("^.$", "有") || !matches(prefix, "bx") || matches(prefix, "xb") ||
         !matches(whole, "ab") || matches(whole, "abc") || matches(whole, "a\n") ||
         matches(whole, "xab")) {
@@ -965,9 +973,17 @@ int main(int argc, char* argv[]) {
     }
     auto set = HyperscanRegex::compile_set({"b", "a", "a", anchored("b", false)});
     auto scratch = set.make_scratch();
-    if (set.matching_ids("aaab", scratch) != std::vector<unsigned>({0, 1, 2}) ||
-        !set.matching_ids("x", scratch).empty()) {
+    std::vector<unsigned> ids;
+    set.matching_ids("aaab", scratch, ids);
+    if (ids != std::vector<unsigned>({0, 1, 2})) {
       fprintf(stderr, "Hyperscan pattern set self-test failed\n");
+      return 1;
+    }
+
+    auto capacity = ids.capacity();
+    set.matching_ids("x", scratch, ids);
+    if (!ids.empty() || ids.capacity() != capacity) {
+      fprintf(stderr, "Hyperscan pattern set buffer reuse self-test failed\n");
       return 1;
     }
 
@@ -1002,6 +1018,16 @@ int main(int argc, char* argv[]) {
       return 1;
     }
 #ifdef SAFERE_PCRE2_JIT
+    // Repeated nullable captures exceed PCRE2's default 32 KiB JIT stack.
+    RE2 repeated("(a?)*y");
+    std::string subject = std::string(262144, 'a') + "y";
+    re2::StringPiece remaining(subject);
+    if (!RE2::FullMatch(subject, repeated) ||
+        !RE2::FindAndConsume(&remaining, repeated, nullptr) || !remaining.empty() ||
+        !RE2::Replace(&subject, repeated, "done") || subject != "done") {
+      fprintf(stderr, "PCRE2 JIT self-test failed on repeated nullable captures\n");
+      return 1;
+    }
     if (pattern.jit_size() == 0) {
       fprintf(stderr, "PCRE2 JIT self-test did not generate JIT code\n");
       return 1;

@@ -1,0 +1,3 @@
+401 unique planned results; no errors; all have samples
+Counter({'rust/regex': 52, 'java/hotspot': 47, 'dotnet/nobacktrack': 45, 'safere/string': 45, 'safere/utf8': 45, 'safere/utf8-vector': 45, 're2': 41, 're2j': 41, 'hyperscan': 40})
+Single sample results: 2
