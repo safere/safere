@@ -13,7 +13,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -30,14 +30,30 @@ jobs:
             cmake --version
             c++ --version
             git --version
+            gh api --help | grep -F -- --slurp
+            uv --version
+            go version
+            cargo --version
+            rustc --version
+            dotnet --version
           '
 
-      - name: Run MatcherTest inside the image
+      - name: Test the library, repo-assist, and benchmark runners inside the image
         shell: bash
         run: |
-          git archive HEAD .mvn pom.xml safere tools/machine-run |
+          git archive HEAD .mvn pom.xml safere 'safere-*' tools '*.sh' \
+              .agents/skills/repo-assist .github/scripts |
             docker run --rm -i safere-dev:check sh -ec '
               tar -xf -
               ./tools/machine-run -- mvn -f safere/pom.xml -Dtest=MatcherTest \
                 --batch-mode --no-transfer-progress test
+              skill=.agents/skills/repo-assist
+              ./tools/machine-run -- uv run --project "$skill" --locked pytest "$skill/tests"
+              ./tools/machine-run -- python .github/scripts/test_snapshot_freshness.py
+              for dir in tools safere-benchmarks/scripts safere-fuzz/scripts; do
+                ./tools/machine-run -- python -m unittest discover -s "$dir"
+              done
+              ./collect-benchmark-results.sh --smoke --cross-language --skip-openjdk-regex
+              ./run-vector-benchmarks.sh --fastbuild --smoke --end-to-end \
+                --trials pair/first/absent/1024/0,range/first/absent/1024/0
             '
