@@ -55,12 +55,18 @@ class InnerLiteralActivationWorkTest {
       "line:[^\\r\\n]*done",
       "pre:[^;]*;done",
       "clé:[^;]*fin",
+      "record:[^;]*Z",
       "😀[^;]*終終"
     };
-    String[] prefixes = {"record:", "line:", "pre:", "clé:", "😀"};
-    String[] failures = {";", "\n", ";bad;", ";", ";"};
+    String[] prefixes = {"record:", "line:", "pre:", "clé:", "record:", "😀"};
+    String[] failures = {";", "\n", ";bad;", ";", ";", ";"};
     String[] tails = {
-      "record:target_val=200", "line:target_done", "pre:target;done", "clé:é😀fin", "😀é終終"
+      "record:target_val=200",
+      "line:target_done",
+      "pre:target;done",
+      "clé:é😀fin",
+      "record:okZ",
+      "😀é終終"
     };
     for (int i = 0; i < regexes.length; i++) {
       Pattern pattern = Pattern.compile(regexes[i]);
@@ -74,6 +80,20 @@ class InnerLiteralActivationWorkTest {
               .as("failed /%s/, gap=%d must avoid scanning later candidates", regexes[i], gap)
               .isLessThan(input.length() / 8L);
         }
+      }
+    }
+  }
+
+  @Test
+  void failedDelimiterStartsHandOffToSuffixNarrowing() {
+    for (String regex : List.of("R[^;]*Z", "R[a-z]*Z", "\\[\\d+\\]")) {
+      Pattern pattern = Pattern.compile(regex);
+      String input = "Rabc;[123;".repeat(1_024) + "RokZ[123]";
+      for (Runnable operation : operations(pattern, input)) {
+        assertThat(WorkCounter.countInnerLiteralProbesForTesting(operation)).as(regex).isOne();
+        assertThat(WorkCounter.countForwardDfaStepsForTesting(operation))
+            .as(regex)
+            .isLessThan(input.length() / 8L);
       }
     }
   }
@@ -148,12 +168,12 @@ class InnerLiteralActivationWorkTest {
   @Test
   void repeatedSearchesRearmOnlyVisitedFailureNotifications() {
     String prefix = "abcdefghijklmnopqrst:";
-    Pattern pattern = Pattern.compile(prefix + "[^;]*ZZ");
+    Pattern pattern = Pattern.compile(prefix + "[^;]*Z");
     StringBuilder noise = new StringBuilder((prefix + "x;").repeat(4));
     for (int length = 1; length < prefix.length(); length++) {
       noise.append(prefix, 0, length).append('!');
     }
-    String input = noise + prefix + "x".repeat(512) + "ZZ";
+    String input = noise + prefix + "x".repeat(512) + "Z";
     long backoff = AdaptiveBackoff.NEUTRAL;
     for (int i = 0; i < AcceleratorPolicy.LITERAL.strikeBudget(); i++) {
       backoff =

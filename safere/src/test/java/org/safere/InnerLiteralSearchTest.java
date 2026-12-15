@@ -65,7 +65,7 @@ class InnerLiteralSearchTest {
   }
 
   @Test
-  void oneCodePointSuffixesLeaveThePatternToTheStartRegister() {
+  void singleCodePointDelimitersLeaveThePatternToTheStartRegister() {
     for (String regex :
         List.of(
             "\"[^\"]*\"",
@@ -74,17 +74,24 @@ class InnerLiteralSearchTest {
             "\\[\\d+\\]",
             "\\{([^}]+)\\}",
             "(\\{[\\s\\S]*\\})",
-            "😀[^;]*終")) {
+            "😀[^;]*終",
+            "😀[^;]*🚀")) {
       Pattern pattern = Pattern.compile(regex);
       assertThat(InnerLiteralSearch.compile(pattern.ast(), pattern.rejectPrefilter()))
           .as(regex)
-          .isNull();
+          .isNotNull();
       assertThat(pattern.startRegisterSearch(pattern.getOrCreateThreadCache()))
           .as(regex)
           .isNotNull();
     }
     for (String regex :
-        List.of("<<tag.*?>>", "record:[^;\\r\\n]*val=200", "a;[^;]*;b", "😀[^;]*終終")) {
+        List.of(
+            "<<tag.*?>>",
+            "record:[^;\\r\\n]*val=200",
+            "a;[^;]*;b",
+            "😀[^;]*終終",
+            "record:[^;]*Z",
+            "😀a[^;]*🚀")) {
       Pattern pattern = Pattern.compile(regex);
       assertThat(InnerLiteralSearch.compile(pattern.ast(), pattern.rejectPrefilter()))
           .as(regex)

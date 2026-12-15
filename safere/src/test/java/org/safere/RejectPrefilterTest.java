@@ -105,6 +105,8 @@ class RejectPrefilterTest {
       RejectPrefilter prefilter = RejectPrefilter.Literal.create(literal);
       for (String text :
           List.of(
+              "k".repeat(4096),
+              "k".repeat(4096) + literal,
               line.repeat(300),
               line.repeat(300) + literal,
               literal + line.repeat(300),

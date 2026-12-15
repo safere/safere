@@ -280,13 +280,13 @@ public final class Pattern implements Serializable {
           && dfaGroupZeroReliable()
           && forwardDfaSupported()
           && canUseReverseDfa()
-          // Inner-literal narrowing of the forward DFA is worth more than the reverse pass.
-          && innerLiteralSearch == null) {
+          && (innerLiteralSearch == null || innerLiteralSearch.prefersStartRegister())) {
         cache.startRegister =
             StartRegisterSearch.create(
                 flatDfaProg(),
                 dfaStartAcceleration() ? stringStartAccelerator : null,
-                dfaStartAcceleration() ? utf8StartAccelerator : null);
+                dfaStartAcceleration() ? utf8StartAccelerator : null,
+                innerLiteralSearch != null);
       }
     }
     return cache.startRegister;

@@ -550,7 +550,7 @@ class StartRegisterSearchTest {
 
   /**
    * Inner-literal narrowing (see {@code InnerLiteralActivationWorkTest}) lives in the forward DFA,
-   * so patterns that have it keep the forward and reverse DFA.
+   * so longer literals keep the forward and reverse DFA.
    */
   @ParameterizedTest
   @ValueSource(strings = {"<<tag.*?>>", "record:[^\\r\\n;]*val=200"})
