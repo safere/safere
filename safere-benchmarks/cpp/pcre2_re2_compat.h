@@ -115,7 +115,7 @@ class RE2 {
     uint32_t options = anchor == UNANCHORED ? 0 : PCRE2_ANCHORED;
     int result = pcre2_jit_match(
         code, reinterpret_cast<PCRE2_SPTR>(text.data()), end, start,
-        options, match_data, nullptr);
+        options, match_data, match_context());
     if (result < 0) {
       return handle_match_failure(result);
     }
@@ -215,13 +215,38 @@ class RE2 {
     exit(1);
   }
 
+  // Matches on a thread never overlap. Reuse the stack across patterns,
+  // including those compiled inside a measured operation.
+  static pcre2_match_context* match_context() {
+    struct Scratch {
+      pcre2_match_context* context = pcre2_match_context_create(nullptr);
+      pcre2_jit_stack* stack =
+          pcre2_jit_stack_create(32 * 1024, 32 * 1024 * 1024, nullptr);
+
+      Scratch() {
+        if (context == nullptr || stack == nullptr) {
+          fprintf(stderr, "ERROR: PCRE2 JIT scratch allocation failed\n");
+          exit(1);
+        }
+        pcre2_jit_stack_assign(context, nullptr, stack);
+      }
+
+      ~Scratch() {
+        pcre2_match_context_free(context);
+        pcre2_jit_stack_free(stack);
+      }
+    };
+    static thread_local Scratch scratch;
+    return scratch.context;
+  }
+
   int match(std::string_view text, size_t start, bool anchored) const {
     if (!ok() || start > text.size()) {
       return PCRE2_ERROR_NOMATCH;
     }
     return pcre2_jit_match(
         code_, reinterpret_cast<PCRE2_SPTR>(text.data()), text.size(), start,
-        anchored ? PCRE2_ANCHORED : 0, match_data_, nullptr);
+        anchored ? PCRE2_ANCHORED : 0, match_data_, match_context());
   }
 
   void ensure_end_anchored_code() const {
@@ -324,14 +349,14 @@ class RE2 {
     std::vector<PCRE2_UCHAR> output(output_length);
     int result = pcre2_substitute(
         pattern.code_, reinterpret_cast<PCRE2_SPTR>(text->data()),
-        text->size(), 0, options, pattern.match_data_, nullptr,
+        text->size(), 0, options, pattern.match_data_, match_context(),
         reinterpret_cast<PCRE2_SPTR>(replacement.data()), replacement.size(),
         output.data(), &output_length);
     if (result == PCRE2_ERROR_NOMEMORY) {
       output.resize(output_length);
       result = pcre2_substitute(
           pattern.code_, reinterpret_cast<PCRE2_SPTR>(text->data()),
-          text->size(), 0, options, pattern.match_data_, nullptr,
+          text->size(), 0, options, pattern.match_data_, match_context(),
           reinterpret_cast<PCRE2_SPTR>(replacement.data()), replacement.size(),
           output.data(), &output_length);
     }

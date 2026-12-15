@@ -370,6 +370,160 @@ class StartRegisterSearchTest {
   }
 
   @Test
+  void repeatedHandoffsPauseTheSearch() {
+    StartRegisterSearch search = search("(?i)alpha|bravo|charlie|delta|echo");
+    // Starts with branch initials so the search leaves its start state and hands off at 1024.
+    InputScanner filler = new StringInputScanner("bxyz cdef gijk ".repeat(200));
+    int handoffs = 0;
+    while (handoffs < 100
+        && search.find(filler, 0, AdaptiveBackoff.NEUTRAL) <= StartRegisterSearch.HANDOFF) {
+      handoffs++;
+    }
+    assertThat(handoffs)
+        .isEqualTo(StartRegisterSearch.INITIAL_CREDIT / StartRegisterSearch.HANDOFF_COST);
+    for (int i = 1; i < StartRegisterSearch.RETRY_INTERVAL; i++) {
+      assertThat(search.find(filler, 0, AdaptiveBackoff.NEUTRAL))
+          .isEqualTo(StartRegisterSearch.SKIPPED);
+    }
+    assertThat(search.find(filler, 0, AdaptiveBackoff.NEUTRAL))
+        .isLessThanOrEqualTo(StartRegisterSearch.HANDOFF);
+    assertThat(search.find(filler, 0, AdaptiveBackoff.NEUTRAL))
+        .isLessThanOrEqualTo(StartRegisterSearch.HANDOFF);
+    assertThat(search.find(filler, 0, AdaptiveBackoff.NEUTRAL))
+        .isEqualTo(StartRegisterSearch.SKIPPED);
+  }
+
+  @Test
+  void startLoopHandoffsAlsoPauseTheSearch() {
+    StartRegisterSearch search =
+        StartRegisterSearch.create(
+            Pattern.compile("[\\p{IsAlphabetic}]+\\d+").flatDfaProg(), null, null);
+    InputScanner digits = new StringInputScanner("0123456789 ".repeat(64));
+    int handoffs = 0;
+    while (handoffs < 100
+        && search.find(digits, 0, AdaptiveBackoff.NEUTRAL) <= StartRegisterSearch.HANDOFF) {
+      handoffs++;
+    }
+    assertThat(handoffs)
+        .isEqualTo(StartRegisterSearch.INITIAL_CREDIT / StartRegisterSearch.HANDOFF_COST);
+    assertThat(search.find(digits, 0, AdaptiveBackoff.NEUTRAL))
+        .isEqualTo(StartRegisterSearch.SKIPPED);
+  }
+
+  @Test
+  void handoffCreditRecoversOnQuickMatches() {
+    StartRegisterSearch search = search("(?i)alpha|bravo|charlie|delta|echo");
+    InputScanner filler = new StringInputScanner("bxyz cdef gijk ".repeat(200));
+    InputScanner hit = new StringInputScanner("Alpha ");
+    assertThat(search.find(filler, 0, AdaptiveBackoff.NEUTRAL))
+        .isLessThanOrEqualTo(StartRegisterSearch.HANDOFF);
+    assertThat(search.creditForTesting())
+        .isEqualTo(StartRegisterSearch.INITIAL_CREDIT - StartRegisterSearch.HANDOFF_COST);
+    assertThat(search.find(hit, 0, AdaptiveBackoff.NEUTRAL)).isEqualTo(5L);
+    assertThat(search.creditForTesting())
+        .isEqualTo(
+            StartRegisterSearch.INITIAL_CREDIT
+                - StartRegisterSearch.HANDOFF_COST
+                + StartRegisterSearch.HIT_GAIN);
+  }
+
+  @Test
+  void eventHeavyUnacceleratedSearchesPauseAndRecover() {
+    StartRegisterSearch search = search("\\b[a-z]{12,}\\b");
+    String match = "abcdefghijkl";
+    // Each short word takes 1 event; the match takes 1 event on entry and 1 at end of text.
+    String atBudget = "ab ".repeat(StartRegisterSearch.MAX_EVENTS_PER_SEARCH - 2) + match;
+    long atBudgetMatch = ((long) atBudget.indexOf(match) << 32) | atBudget.length();
+    assertThat(search.find(new StringInputScanner(atBudget), 0, AdaptiveBackoff.NEUTRAL))
+        .isEqualTo(atBudgetMatch);
+    assertThat(search.creditForTesting())
+        .isEqualTo(StartRegisterSearch.INITIAL_CREDIT + StartRegisterSearch.HIT_GAIN);
+
+    // One more short word crosses MAX_EVENTS_PER_SEARCH and charges FALLBACK_COST per match.
+    StartRegisterSearch fresh = search("\\b[a-z]{12,}\\b");
+    String overBudget = "ab ".repeat(StartRegisterSearch.MAX_EVENTS_PER_SEARCH - 1) + match;
+    long overBudgetMatch = ((long) overBudget.indexOf(match) << 32) | overBudget.length();
+    InputScanner scanner = new StringInputScanner(overBudget);
+    int answered = 0;
+    while (answered < 100 && fresh.find(scanner, 0, AdaptiveBackoff.NEUTRAL) == overBudgetMatch) {
+      answered++;
+    }
+    assertThat(answered)
+        .isEqualTo(StartRegisterSearch.INITIAL_CREDIT / StartRegisterSearch.FALLBACK_COST);
+    for (int i = 1; i < StartRegisterSearch.RETRY_INTERVAL; i++) {
+      assertThat(fresh.find(scanner, 0, AdaptiveBackoff.NEUTRAL))
+          .isEqualTo(StartRegisterSearch.SKIPPED);
+    }
+    // After the retry interval, a quick match succeeds and earns credit back.
+    InputScanner quick = new StringInputScanner(match);
+    assertThat(fresh.find(quick, 0, AdaptiveBackoff.NEUTRAL)).isEqualTo(match.length());
+    assertThat(fresh.creditForTesting())
+        .isEqualTo(StartRegisterSearch.RETRY_CREDIT + StartRegisterSearch.HIT_GAIN);
+  }
+
+  @Test
+  void veryEventHeavySearchScalesCreditPenalty() {
+    StartRegisterSearch search = search("\\b[a-z]{12,}\\b");
+    String match = "abcdefghijkl";
+    int shortWords = 80;
+    String input = "ab ".repeat(shortWords) + match;
+    int events = shortWords + 2;
+    long expectedMatch = ((long) input.indexOf(match) << 32) | input.length();
+    assertThat(search.find(new StringInputScanner(input), 0, AdaptiveBackoff.NEUTRAL))
+        .isEqualTo(expectedMatch);
+    assertThat(search.creditForTesting())
+        .isEqualTo(
+            StartRegisterSearch.INITIAL_CREDIT
+                - events / StartRegisterSearch.MAX_EVENTS_PER_SEARCH);
+
+    // Penalty is capped at MAX_EVENT_COST so a single spike does not pause a fresh search, while a
+    // second consecutive one does.
+    StartRegisterSearch capped = search("\\b[a-z]{12,}\\b");
+    InputScanner extreme = new StringInputScanner("ab ".repeat(200) + match);
+    long extremeMatch = ((long) (200 * 3) << 32) | (200 * 3 + match.length());
+    assertThat(capped.find(extreme, 0, AdaptiveBackoff.NEUTRAL)).isEqualTo(extremeMatch);
+    assertThat(capped.creditForTesting())
+        .isEqualTo(StartRegisterSearch.INITIAL_CREDIT - StartRegisterSearch.MAX_EVENT_COST);
+    assertThat(capped.find(extreme, 0, AdaptiveBackoff.NEUTRAL)).isEqualTo(extremeMatch);
+    assertThat(capped.find(extreme, 0, AdaptiveBackoff.NEUTRAL))
+        .isEqualTo(StartRegisterSearch.SKIPPED);
+  }
+
+  @Test
+  void eventHeavyUnacceleratedNoMatchLosesCredit() {
+    StartRegisterSearch search = search("\\b[a-z]{12,}\\b");
+    InputScanner input = new StringInputScanner("ab ".repeat(12));
+    assertThat(search.find(input, 0, AdaptiveBackoff.NEUTRAL))
+        .isEqualTo(StartRegisterSearch.NO_MATCH);
+    assertThat(search.creditForTesting())
+        .isEqualTo(StartRegisterSearch.INITIAL_CREDIT - StartRegisterSearch.FALLBACK_COST);
+  }
+
+  @Test
+  void acceleratedEventHeavySearchKeepsEarningCredit() {
+    StartRegisterSearch search = search(" [0-9]{4,}");
+    InputScanner input = new StringInputScanner("1111x 1x_".repeat(112).substring(0, 1000));
+    assertThat(search.find(input, 0, AdaptiveBackoff.NEUTRAL))
+        .isEqualTo(StartRegisterSearch.NO_MATCH);
+    assertThat(search.searchEventsForTesting())
+        .isGreaterThan(StartRegisterSearch.MAX_EVENTS_PER_SEARCH);
+    assertThat(search.creditForTesting())
+        .isEqualTo(StartRegisterSearch.INITIAL_CREDIT + StartRegisterSearch.HIT_GAIN);
+  }
+
+  @Test
+  void backoffPatternsAgreeWithReverseDfaAcrossStringAndUtf8() {
+    String asciiSparse = ("ab cd ef gh ij kl mn op qr st ".repeat(8) + "abcdefghijkl ").repeat(24);
+    String cyrSparse = ("аб вг де жз ий кл мн оп рс ту ".repeat(8) + "абвгдежзийкл ").repeat(24);
+    String altSparse = ("bxyz cdef gijk ".repeat(100) + "Bravo ").repeat(20);
+    assertAgrees("[A-Za-z]{8,13}", 0, asciiSparse);
+    assertAgrees("\\b[A-Za-z]{12,}\\b", 0, asciiSparse);
+    assertAgrees("(?U)\\b\\w{12,}\\b", 0, asciiSparse);
+    assertAgrees("(?U)\\b\\w{12,}\\b", 0, cyrSparse);
+    assertAgrees("(?i)alpha|bravo|charlie|delta|echo", 0, altSparse);
+  }
+
+  @Test
   void wideRowsCanGrowWithinTheCacheBudget() {
     String input = "z" + "a".repeat(1100);
     Pattern pattern = Pattern.compile(input + "|q" + wideClass(1450));

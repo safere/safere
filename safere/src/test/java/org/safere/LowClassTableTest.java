@@ -156,27 +156,71 @@ class LowClassTableTest {
   }
 
   @Test
-  void utf8StartRegisterSearchPreparesLowColumnsOnlyForStringSearches() {
-    Pattern pattern = Pattern.compile("([а-я]+)");
+  void utf8StartRegisterSearchWidensLowColumnsOnFirstLowNonAsciiCodePoint() {
+    Pattern pattern = Pattern.compile("([а-я]+|a)");
+    Utf8Matcher asciiUtf8 = pattern.matcher(Utf8Input.validated("!a".getBytes(UTF_8)));
+    assertThat(asciiUtf8.find()).isTrue();
+    assertThat(asciiUtf8.start(1)).isEqualTo(1);
+    assertThat(asciiUtf8.end(1)).isEqualTo(2);
+    StartRegisterSearch search = pattern.getOrCreateThreadCache().startRegister;
+    assertThat(search).isNotNull();
+    assertThat(search.lowColumnsForTesting()).isNull();
+
+    // Code points at or above Dfa.LOW_LIMIT bypass the low table and keep AsciiColumns installed.
+    Utf8Matcher highUtf8 = pattern.matcher(Utf8Input.validated("!\u4e00a".getBytes(UTF_8)));
+    assertThat(highUtf8.find()).isTrue();
+    assertThat(highUtf8.start(1)).isEqualTo(4);
+    assertThat(highUtf8.end(1)).isEqualTo(5);
+    assertThat(pattern.getOrCreateThreadCache().startRegister).isSameAs(search);
+    assertThat(search.lowColumnsForTesting()).isNull();
+
+    // The first decoded code point below Dfa.LOW_LIMIT lazily installs the flat table.
     String text = "!яю";
     Utf8Matcher utf8 = pattern.matcher(Utf8Input.validated(text.getBytes(UTF_8)));
     assertThat(utf8.find()).isTrue();
     assertThat(utf8.start(1)).isEqualTo(1);
     assertThat(utf8.end(1)).isEqualTo(5);
-    StartRegisterSearch search = pattern.getOrCreateThreadCache().startRegister;
-    assertThat(search).isNotNull();
-    assertThat(search.lowColumnsForTesting()).isNull();
+    assertThat(pattern.getOrCreateThreadCache().startRegister).isSameAs(search);
+    int[] lowColumns = search.lowColumnsForTesting();
+    assertThat(lowColumns).hasSize(Dfa.LOW_LIMIT);
+    for (int cp = 128; cp < Dfa.LOW_LIMIT; cp++) {
+      assertThat(lowColumns[cp]).as("cp=U+%04X", cp).isEqualTo(search.nonAsciiColumnForTesting(cp));
+    }
 
     Matcher string = pattern.matcher(text);
     assertThat(string.find()).isTrue();
     assertThat(string.start(1)).isEqualTo(1);
     assertThat(string.end(1)).isEqualTo(3);
     assertThat(pattern.getOrCreateThreadCache().startRegister).isSameAs(search);
-    assertThat(search.lowColumnsForTesting()).hasSize(Dfa.LOW_LIMIT);
+    assertThat(search.lowColumnsForTesting()).isSameAs(lowColumns);
 
     assertThat(utf8.reset().find()).isTrue();
     assertThat(utf8.start(1)).isEqualTo(1);
     assertThat(utf8.end(1)).isEqualTo(5);
+  }
+
+  @Test
+  void utf8StartRegisterSearchWidensWordBoundaryLowColumns() {
+    String regex = "(?U)\\b[а-я]+\\b";
+    Pattern pattern = Pattern.compile(regex);
+    assertThat(pattern.matcher(Utf8Input.validated("!a".getBytes(UTF_8))).find()).isFalse();
+    StartRegisterSearch search = pattern.getOrCreateThreadCache().startRegister;
+    assertThat(search).isNotNull();
+    assertThat(search.lowColumnsForTesting()).isNull();
+
+    assertThat(pattern.matcher(Utf8Input.validated("!\u4e00".getBytes(UTF_8))).find()).isFalse();
+    assertThat(search.lowColumnsForTesting()).isNull();
+
+    Utf8Matcher utf8 = pattern.matcher(Utf8Input.validated("!яю ".getBytes(UTF_8)));
+    assertThat(utf8.find()).isTrue();
+    assertThat(utf8.start()).isEqualTo(1);
+    assertThat(utf8.end()).isEqualTo(5);
+    int[] lowColumns = search.lowColumnsForTesting();
+    assertThat(lowColumns).hasSize(Dfa.LOW_LIMIT);
+    for (int cp = 128; cp < Dfa.LOW_LIMIT; cp++) {
+      assertThat(lowColumns[cp]).as("cp=U+%04X", cp).isEqualTo(search.nonAsciiColumnForTesting(cp));
+    }
+    assertMatchesJdkAndScanners(regex, "!яю, абв. aбв ёж я1");
   }
 
   @Test
@@ -317,6 +361,19 @@ class LowClassTableTest {
         .isEqualTo(StartRegisterSearch.NO_MATCH);
     // Full matcher falls back cleanly to DFA and returns exact spans.
     assertThat(spans(pattern.matcher(input))).containsExactly("3-6", "10-11");
+
+    StartRegisterSearch utf8Search = pattern.startRegisterSearch(new Pattern.ThreadCache());
+    assertThat(utf8Search).isNotNull();
+    byte[] utf8Bytes = input.getBytes(UTF_8);
+    assertThat(utf8Search.searchForTesting(new Utf8InputScanner(utf8Bytes), 0))
+        .isEqualTo(StartRegisterSearch.FALLBACK);
+    assertThat(utf8Search.lowColumnsForTesting()).hasSize(Dfa.LOW_LIMIT);
+    Utf8Matcher utf8Matcher = pattern.matcher(Utf8Input.validated(utf8Bytes));
+    List<String> utf8Spans = new ArrayList<>();
+    while (utf8Matcher.find()) {
+      utf8Spans.add(utf8Matcher.start() + "-" + utf8Matcher.end());
+    }
+    assertThat(utf8Spans).containsExactly("3-9", "14-16");
   }
 
   private static void assertMatchesJdkAndScanners(String regex, String text) {

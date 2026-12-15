@@ -1,0 +1,7 @@
+Exit status 0. All 135 correctness preflight checks passed.
+All 135 timed results matched the plan and the SafeRE 1.2.0 workload set.
+102 search and 33 compilation results. No missing workloads, runner errors, timeouts, or count mismatches.
+Single-sample results: 0 []
+Minimum sample count: 17
+Measurement log size: 0 bytes
+One run per release. The two releases ran at different times on the same host.

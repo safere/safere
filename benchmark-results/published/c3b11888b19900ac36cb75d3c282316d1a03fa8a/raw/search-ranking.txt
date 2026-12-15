@@ -1,0 +1,11 @@
+Engine              Version                                                        Geometric mean of speed ratios  Benchmark count
+------              -------                                                        ------------------------------  ---------------
+hyperscan           5.4.2 2026-12-12                                               1.88                            28
+rust/regex          1.13.2                                                         2.49                            38
+dotnet/nobacktrack  11.0.1                                                         4.90                            34
+safere/string       1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)    5.06                            34
+safere/utf8-vector  1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=vector)  5.18                            34
+safere/utf8         1.2.0 (OpenJDK 64-Bit Server VM 26.0.2+10-55; scanner=swar)    5.97                            34
+re2                 2026-12-08                                                     7.95                            31
+java/hotspot        26.0.2+10-55                                                   36.99                           35
+re2j                1.9 (OpenJDK 64-Bit Server VM 26.0.2+10-55)                    93.36                           31

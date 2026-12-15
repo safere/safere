@@ -88,7 +88,9 @@ requirements are the same as for C++ RE2.
 The host must permit allocation of executable memory for JIT code. The runner
 rejects any selected pattern that does not produce JIT code; see the
 [PCRE2 JIT documentation](https://pcre2project.github.io/pcre2/doc/pcre2jit/)
-for platform constraints and behavior.
+for platform constraints and behavior. Each thread reuses a JIT stack that
+starts at 32 KiB and can grow to 32 MiB for long runs of nullable captures.
+Stack exhaustion fails the run.
 
 Run every native workload supported by the PCRE2 adapter:
 
@@ -98,7 +100,9 @@ Run every native workload supported by the PCRE2 adapter:
 
 The `linearTime` pathological workload family is intentionally absent from
 PCRE2 output. Those patterns can exhaust PCRE2's match limit and do not measure
-the declared linear-time behavior. Replacement workloads are also absent
+the declared linear-time behavior. The runner also excludes
+`NfaEpsilonBenchmark.optionalEmptyBranches.24` because it exceeds the match
+limit even with the larger stack. Replacement workloads are also absent
 because PCRE2 does not expose a JIT substitution operation. The engine
 self-test still checks substitution correctness outside benchmark measurement.
 

@@ -129,6 +129,55 @@ class StartRegisterWorkTest {
   }
 
   @Test
+  void repeatedHandoffPatternMatchesForwardDfaWork() {
+    String input = ("bxyz cdef gijk ".repeat(100) + "Bravo ").repeat(64);
+    String regex = "(?i)alpha|bravo|charlie|delta|echo";
+    Pattern pattern = Pattern.compile(regex);
+    Pattern reference =
+        Pattern.compile(regex, 0, EnginePathOptions.builder().startRegister(false).build());
+    for (boolean utf8 : new boolean[] {false, true}) {
+      long with =
+          WorkCounter.countWithForwardDfaStepsForTesting(() -> findAll(pattern, input, utf8));
+      long without =
+          WorkCounter.countWithForwardDfaStepsForTesting(() -> findAll(reference, input, utf8));
+      assertThat(with).as("UTF-8=%s", utf8).isLessThanOrEqualTo(without + without / 10);
+    }
+  }
+
+  @Test
+  void eventHeavyPatternStaysLinearAcrossStringAndUtf8() {
+    String unit = "ab cd ef gh ij kl mn op qr st ".repeat(8) + "abcdefghijkl ";
+    String small = unit.repeat(32);
+    String large = unit.repeat(128);
+    for (String regex :
+        new String[] {"[A-Za-z]{8,13}", "\\b[A-Za-z]{12,}\\b", "(?U)\\b\\w{12,}\\b"}) {
+      Pattern pattern = Pattern.compile(regex);
+      for (boolean utf8 : new boolean[] {false, true}) {
+        long smallWork =
+            WorkCounter.countWithForwardDfaStepsForTesting(() -> findAll(pattern, small, utf8));
+        long largeWork =
+            WorkCounter.countWithForwardDfaStepsForTesting(() -> findAll(pattern, large, utf8));
+        assertThat(smallWork).isPositive();
+        assertThat(largeWork).as("%s, UTF-8=%s", regex, utf8).isLessThanOrEqualTo(5 * smallWork);
+      }
+    }
+  }
+
+  @Test
+  void denseCyrillicUtf8FindAllScansLinearly() {
+    String cyrillic = "Утром шёл дождь, и улицы были пустыми и тихими.\n".repeat(128);
+    Pattern pattern = Pattern.compile("(?U)\\b\\w+\\b");
+    Pattern reference =
+        Pattern.compile(
+            "(?U)\\b\\w+\\b", 0, EnginePathOptions.builder().startRegister(false).build());
+    long with =
+        WorkCounter.countWithForwardDfaStepsForTesting(() -> findAll(pattern, cyrillic, true));
+    long without =
+        WorkCounter.countWithForwardDfaStepsForTesting(() -> findAll(reference, cyrillic, true));
+    assertThat(with).isPositive().isLessThan(without);
+  }
+
+  @Test
   void searchThatStaysInTheStartStateStopsAtTheHandoffDistance() {
     Pattern pattern = Pattern.compile("[\\p{IsAlphabetic}]+\\d+");
     StartRegisterSearch search = StartRegisterSearch.create(pattern.flatDfaProg(), null, null);
