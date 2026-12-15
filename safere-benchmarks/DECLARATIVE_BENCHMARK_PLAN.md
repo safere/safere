@@ -272,6 +272,10 @@ Supported operations are grouped below. Names are exact JSON values.
 | UTF-8 | `utf8CaptureBounds`, `utf8DecodeFind`, `utf8Replacement` |
 | Diagnostics and memory | `analyzePattern`, `cachedAnalysis`, `compileAndAnalyze`, `dfaCacheGrowth`, `workingMemory`, `diagnosticsFind` |
 
+`findAllGroupLengthSum` and `matchesGroupLengthSum` sum the lengths of the
+selected captures in UTF-16 code units, like Java's `String.length()`.
+Unmatched groups contribute zero. `utf8CaptureBounds` uses byte offsets.
+
 Operation-specific data uses a strict `arguments` object rather than
 workload-family fields. Group-consuming operations use `group` or `groups`;
 template replacement operations require `replacement`; `replaceAllFunction`
