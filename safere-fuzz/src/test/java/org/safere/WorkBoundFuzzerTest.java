@@ -12,7 +12,7 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 final class WorkBoundFuzzerTest {
   @Test
   void zeroWorkPrefiltersAndNonemptySubjectsRemainWithinTheBound() {
-    for (int width : new int[] {1, 8, 16}) {
+    for (int width : new int[] {1, 8, 16, 512}) {
       for (int length : new int[] {0, 16, 32, 256}) {
         WorkBoundFuzzer.check(width, length, false);
         WorkBoundFuzzer.check(width, length, true);

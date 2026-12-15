@@ -11,6 +11,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -54,6 +55,12 @@ class NestedNullableLoopTest {
     cases.add(Arguments.of("((x?)+?)*", "xxx"));
     cases.add(Arguments.of("(?:(?:x|)+?)*", ""));
     cases.add(Arguments.of("(?:(?:x|)+?)*", "!xx!xxx"));
+    for (String body : List.of("(a?)?", "(a??)??", "(a|b?)", "(a?)(b?)")) {
+      for (String suffix : List.of("a", "\\X", "\\X(z?)*")) {
+        cases.add(Arguments.of("(?:" + body + "){3}" + suffix, "aaaba"));
+        cases.add(Arguments.of("(?:" + body + ")+" + suffix, "aaaba"));
+      }
+    }
     // Empty paths must be revisited when a loop's progress state changes, including NOPs
     // and assertions shared by a consuming iteration and the final zero-width iteration.
     for (String empty : List.of("", "\\b", "\\B", "\\b\\b", "(?:)")) {
@@ -68,6 +75,17 @@ class NestedNullableLoopTest {
       }
     }
     return cases.stream();
+  }
+
+  @Test
+  void exactCopiesPreferTheFirstSuccessfulEmptyPaths() {
+    // Under SafeRE's exact-count policy, the first two copies can take the empty a? branch
+    // before the third consumes b. The JDK can consume b earlier and publish an empty capture.
+    for (EnginePathOptions options : ENGINE_OPTIONS) {
+      Matcher matcher = Pattern.compile("(?:(a?|b?)){3}a", 0, options).matcher("ba");
+      assertThat(matcher.matches()).isTrue();
+      assertThat(matcher.group(1)).isEqualTo("b");
+    }
   }
 
   private static Stream<String> nestedNullableEpsilonCases() {
