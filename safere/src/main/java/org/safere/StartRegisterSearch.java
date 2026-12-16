@@ -143,6 +143,13 @@ final class StartRegisterSearch {
   /** Non-ASCII columns above which non-ASCII input makes the search fall back. */
   private static final int MAX_NON_ASCII_COLUMNS = 4096;
 
+  /**
+   * Maximum row width ({@code 128} ASCII + {@code MAX_NON_ASCII_COLUMNS} + end-of-text). Plain
+   * transitions store {@code stateId * row} in the low bits below {@link #START_ENTRY}; {@code
+   * MAX_STATES * MAX_ROW} (17,305,600) fits well below {@code 1 << 28}.
+   */
+  static final int MAX_ROW = 128 + MAX_NON_ASCII_COLUMNS + 1;
+
   private static final int LOOP = -5;
   private static final int NEW = Integer.MAX_VALUE;
 
@@ -178,7 +185,7 @@ final class StartRegisterSearch {
    * Flag on a plain transition into a start-like state from a state that is not: the point where
    * the search may hand over or skip ahead. The scalar loop only leaves for it when one is due.
    */
-  private static final int START_ENTRY = 1 << 28;
+  static final int START_ENTRY = 1 << 28;
 
   private final Prog prog;
   private final int handoffDistance;
@@ -228,7 +235,10 @@ final class StartRegisterSearch {
   /** States without live attempts except the fresh one, where a new search could start. */
   private boolean[] startLikeOf = new boolean[INITIAL_STATE_CAPACITY];
 
-  /** Cached transitions: 0 unknown, positive plain next state id (with match flags), else event. */
+  /**
+   * Cached transitions: 0 unknown, positive plain next state row offset (with match and start-entry
+   * flags), else event.
+   */
   private int[] transitions;
 
   // Events: transitions that change the registers or report a match the scalar loop doesn't.
@@ -500,7 +510,7 @@ final class StartRegisterSearch {
     int pos = startPos;
     int[] transitions = this.transitions;
     int row = this.row;
-    int sid = s.id;
+    int stateOffset = s.id * row;
     // The first position at which the start accelerator may run, or MAX_VALUE when it never may.
     int resumePos =
         startPolicy(text) != null ? AdaptiveBackoff.resumePos(startBackoff) : Integer.MAX_VALUE;
@@ -520,13 +530,13 @@ final class StartRegisterSearch {
           return stop(HANDOFF - pos, pos);
         }
         if (pos >= resumePos) {
-          long restart = restart(text, pos, len, sid);
+          long restart = restart(text, pos, len, stateOffset);
           resumePos = AdaptiveBackoff.resumePos(startBackoff);
           if (restart < 0) {
             return restart;
           }
           transitions = this.transitions;
-          sid = (int) restart;
+          stateOffset = (int) restart;
           pos = (int) (restart >>> 32);
         }
       }
@@ -542,7 +552,7 @@ final class StartRegisterSearch {
         if (WorkCounterConfig.ENABLED) {
           WorkCounter.recordForwardDfaStep();
         }
-        t = transitions[sid * row + lowColumns[ch]];
+        t = transitions[stateOffset + lowColumns[ch]];
         if (t <= 0) {
           break;
         }
@@ -561,13 +571,13 @@ final class StartRegisterSearch {
             t -= START_ENTRY;
             // No start-like state follows a recorded match: the match cuts the unanchored loop.
             if (pos > handoffPos || pos >= resumePos) {
-              sid = t;
+              stateOffset = t;
               startEntry = true;
               break;
             }
           }
         }
-        sid = t;
+        stateOffset = t;
       }
       if (startEntry) {
         continue;
@@ -579,7 +589,7 @@ final class StartRegisterSearch {
         cp = -1;
         nextPos = pos;
         column = eotColumn;
-        t = transitions[sid * row + column];
+        t = transitions[stateOffset + column];
       } else if (ch >= 0) {
         cp = ch;
         nextPos = pos + 1;
@@ -592,14 +602,14 @@ final class StartRegisterSearch {
         cp = InputScanner.codePoint(decoded);
         nextPos = InputScanner.position(decoded);
         column = nonAsciiColumn(cp);
-        t = transitions[sid * row + column];
+        t = transitions[stateOffset + column];
       }
       if (t == ACCEL) {
-        pos = selfLoopEnd(text, sid, nextPos, len);
+        pos = selfLoopEnd(text, stateOffset, nextPos, len);
         continue;
       }
       if (t == 0) {
-        t = computeTransition(states[sid], cp, column);
+        t = computeTransition(stateOffset, cp, column);
         if (t == 0) {
           return stop(FALLBACK, pos);
         }
@@ -622,7 +632,7 @@ final class StartRegisterSearch {
           t -= START_ENTRY;
           startEntry = true;
         }
-        sid = t;
+        stateOffset = t;
         pos = nextPos;
         continue;
       }
@@ -653,7 +663,7 @@ final class StartRegisterSearch {
       if (r0 < 0 && blindFallback(startPos, nextPos, ++blindEvents)) {
         return FALLBACK;
       }
-      sid = next;
+      stateOffset = next * row;
       pos = nextPos;
       startEntry = startLikeOf[next];
     }
@@ -665,7 +675,8 @@ final class StartRegisterSearch {
   }
 
   /** Skips a plain self-loop without changing its registers. */
-  private int selfLoopEnd(InputScanner text, int sid, int nextPos, int len) {
+  private int selfLoopEnd(InputScanner text, int stateOffset, int nextPos, int len) {
+    int sid = stateOffset / row;
     int escape =
         accelSkipsNonAscii[sid]
             ? StateAccelerator.findNextEscape(accelOf[sid], text, nextPos, len)
@@ -692,17 +703,17 @@ final class StartRegisterSearch {
   }
 
   /**
-   * Skips from start-like state {@code sid}, entered at {@code pos}, to the next start candidate.
-   * Returns the position and state to continue from as {@code (pos << 32) | stateId}, or {@link
-   * #NO_MATCH} or {@link #FALLBACK} to end the search.
+   * Skips from start-like state row offset {@code stateOffset}, entered at {@code pos}, to the next
+   * start candidate. Returns the position and state row offset to continue from as {@code (pos <<
+   * 32) | stateOffset}, or {@link #NO_MATCH} or {@link #FALLBACK} to end the search.
    */
-  private long restart(InputScanner text, int pos, int len, int sid) {
+  private long restart(InputScanner text, int pos, int len, int stateOffset) {
     int candidate = nextCandidate(text, pos, len);
     if (candidate < 0) {
       return stop(NO_MATCH, len);
     }
     if (candidate == pos) {
-      return ((long) pos << 32) | sid;
+      return ((long) pos << 32) | stateOffset;
     }
     // The start state's word context comes from the code points around the candidate, so it must
     // not split one. Accelerator candidates are boundaries; this keeps the search safe if not.
@@ -713,7 +724,7 @@ final class StartRegisterSearch {
     if (s == null || s.matchRank != NONE) {
       return stop(FALLBACK, candidate);
     }
-    return ((long) candidate << 32) | s.id;
+    return ((long) candidate << 32) | ((long) s.id * row);
   }
 
   /**
@@ -1157,15 +1168,17 @@ final class StartRegisterSearch {
   }
 
   /** Computes and caches a transition; returns 0 when the cache budget ran out. */
-  private int computeTransition(St s, int cp, int column) {
+  private int computeTransition(int stateOffset, int cp, int column) {
     if (column > eotColumn) {
       // The unfilled column of non-ASCII input when non-ASCII columns are not cached: fall back.
       return 0;
     }
-    if (!accelChecked[s.id]) {
-      accelChecked[s.id] = true;
-      if (analyzeAcceleration(s) && transitions[s.id * row + column] != 0) {
-        return transitions[s.id * row + column];
+    int sid = stateOffset / row;
+    St s = states[sid];
+    if (!accelChecked[sid]) {
+      accelChecked[sid] = true;
+      if (analyzeAcceleration(s) && transitions[stateOffset + column] != 0) {
+        return transitions[stateOffset + column];
       }
     }
     return computeTransitionUncached(s, cp, column);
@@ -1267,16 +1280,17 @@ final class StartRegisterSearch {
             && (src[1] == NONE || src[1] == 1);
     int t;
     if (plain) {
+      int nextOffset = ns.id * row;
       t =
           switch (ns.matchRank) {
-            case 0 -> ns.id | MATCH0;
-            case 1 -> ns.id | MATCH1;
+            case 0 -> nextOffset | MATCH0;
+            case 1 -> nextOffset | MATCH1;
             // Entering a start-like state from elsewhere, or staying in one, is where the search
             // may skip or hand over.
             default ->
                 startLikeOf[ns.id] && (!startLikeOf[s.id] || ns.id == s.id)
-                    ? ns.id | START_ENTRY
-                    : ns.id;
+                    ? nextOffset | START_ENTRY
+                    : nextOffset;
           };
     } else {
       if (infoCount == infoNext.length) {
