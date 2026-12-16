@@ -39,9 +39,10 @@ class ProgTest {
   }
 
   @Tag("work-counter")
-  @Test
-  void epsilonCycleAnalysisReusesScratchSpaceAcrossBoundedRepeatBranches() {
-    Prog prog = Compiler.compile(Parser.parse("a{0,1000}".repeat(12), ParseFlags.LIKE_PERL));
+  @ParameterizedTest
+  @ValueSource(strings = {"a{0,1000}", "(?:a?){1000}", "(?:a??){1000}", "a?b?"})
+  void epsilonCycleAnalysisScalesWithProgramSize(String repeat) {
+    Prog prog = Compiler.compile(Parser.parse(repeat.repeat(12), ParseFlags.LIKE_PERL));
     long work = WorkCounter.countProgramPreparationForTesting(prog::epsilonCycleAlts);
     assertThat(work).isBetween(1L, 8L * prog.size());
   }
@@ -148,7 +149,7 @@ class ProgTest {
   }
 
   @Test
-  void findingACycleClearsPendingBranchesBeforeTheNextSearch() {
+  void epsilonSelfLoopDoesNotMarkItsExit() {
     Prog prog = new Prog();
     for (int i = 0; i < 5; i++) {
       prog.allocInst();
@@ -163,6 +164,30 @@ class ProgTest {
     prog.freeze();
 
     assertThat(prog.epsilonCycleAlts()).containsExactly(false, true, false, false, false);
+  }
+
+  @Test
+  void epsilonCyclesMarkOnlyAlternativesWithinEachComponent() {
+    Prog prog = new Prog();
+    for (int i = 0; i < 9; i++) {
+      prog.allocInst();
+    }
+    prog.mutableInst(0).initFail();
+    prog.mutableInst(1).initAlt(2, 3);
+    prog.mutableInst(2).initCapture(0, 1);
+    prog.mutableInst(3).initAlt(2, 4);
+    prog.mutableInst(4).initAlt(5, 6);
+    prog.mutableInst(5).initNop(6);
+    prog.mutableInst(6).initAlt(7, 8);
+    prog.mutableInst(7).initNop(6);
+    prog.mutableInst(8).initMatch(0);
+    prog.setStart(1);
+    prog.setStartUnanchored(1);
+    prog.freeze();
+
+    // 1 and 3 share a cycle via 2. Both branches of 4 lead to a separate cycle at 6.
+    assertThat(prog.epsilonCycleAlts())
+        .containsExactly(false, true, false, true, false, false, true, false, false);
   }
 
   @Test

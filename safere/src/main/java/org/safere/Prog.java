@@ -485,7 +485,7 @@ final class Prog {
   /**
    * Returns a boolean array indexed by instruction ID. An entry is {@code true} if that instruction
    * is an ALT/ALT_MATCH that participates in an epsilon cycle — a path back to itself through only
-   * epsilon transitions (ALT, NOP, CAPTURE, EMPTY_WIDTH). Only these ALT instructions need the
+   * epsilon transitions (see {@link #epsilonEdgeCount}). Only these ALT instructions need the
    * BitState visited bitmap to prevent infinite loops; other ALTs can be safely revisited from
    * different DFS paths.
    *
@@ -589,32 +589,82 @@ final class Prog {
     return result;
   }
 
+  // Iterative Tarjan traversal. Start at reachable alternatives, since only those need
+  // cycle flags. Each instruction is discovered once and has at most two epsilon edges.
   private boolean[] computeEpsilonCycleAlts(boolean[] reachable) {
     int n = size();
     boolean[] inCycle = new boolean[n];
-    boolean[] visited = new boolean[n];
+    // Discovery numbers are positive while on the component stack, then -1 when assigned.
+    int[] index = new int[n];
+    int[] low = new int[n];
+    int[] component = new int[n];
+    int[] path = new int[n];
+    byte[] nextEdge = new byte[n];
+    int serial = 0;
+    int componentSize = 0;
+    int depth = 0;
     if (WorkCounterConfig.ENABLED) WorkCounter.recordProgramPreparation(n);
-    IntArrayList queue = new IntArrayList();
 
-    for (int i = 0; i < n; i++) {
-      Inst inst = inst(i);
-      if (!reachable[i] || (inst.op != InstOp.ALT && inst.op != InstOp.ALT_MATCH)) {
+    for (int root = 1; root < n; root++) {
+      if (!reachable[root] || index[root] != 0 || !isAlternative(inst(root))) {
         continue;
       }
-      // Each search starts at the successors, so visiting i proves a nonempty cycle.
-      // Keep the queue as a list of touched slots, including pending work on early exit.
-      addEpsilonSuccessors(i, reachable, visited, queue);
-      for (int j = 0; j < queue.size() && !visited[i]; j++) {
-        addEpsilonSuccessors(queue.get(j), reachable, visited, queue);
+      path[depth++] = root;
+      while (depth > 0) {
+        int id = path[depth - 1];
+        Inst current = inst(id);
+        if (index[id] == 0) {
+          index[id] = ++serial;
+          low[id] = index[id];
+          component[componentSize++] = id;
+        }
+        if (WorkCounterConfig.ENABLED) WorkCounter.recordProgramPreparation(1);
+        if (nextEdge[id] < epsilonEdgeCount(current)) {
+          int target = nextEdge[id] == 0 ? current.out : current.out1;
+          nextEdge[id]++;
+          if (target <= 0 || target >= n || !reachable[target]) {
+            continue;
+          }
+          if (index[target] == 0) {
+            path[depth++] = target;
+          } else if (index[target] > 0) {
+            low[id] = Math.min(low[id], index[target]);
+          }
+          continue;
+        }
+
+        // Return from this DFS frame. A component stays open until its root returns.
+        depth--;
+        if (depth > 0) {
+          int parent = path[depth - 1];
+          low[parent] = Math.min(low[parent], low[id]);
+        }
+        if (low[id] == index[id]) {
+          boolean multiple = component[componentSize - 1] != id;
+          int member;
+          do {
+            member = component[--componentSize];
+            index[member] = -1;
+            Inst node = inst(member);
+            inCycle[member] =
+                isAlternative(node) && (multiple || node.out == member || node.out1 == member);
+          } while (member != id);
+        }
       }
-      inCycle[i] = visited[i];
-      if (WorkCounterConfig.ENABLED) WorkCounter.recordProgramPreparation(queue.size());
-      for (int j = 0; j < queue.size(); j++) {
-        visited[queue.get(j)] = false;
-      }
-      queue.clear();
     }
     return inCycle;
+  }
+
+  private static boolean isAlternative(Inst inst) {
+    return inst.op == InstOp.ALT || inst.op == InstOp.ALT_MATCH;
+  }
+
+  private static int epsilonEdgeCount(Inst inst) {
+    return switch (inst.op) {
+      case ALT, ALT_MATCH -> 2;
+      case NOP, CAPTURE, LOOP_ENTER, EMPTY_WIDTH, PREVIOUS_MATCH_END -> 1;
+      default -> 0;
+    };
   }
 
   private CaptureRune[] computeCaptureRunes(boolean[] reachable) {
@@ -714,31 +764,6 @@ final class Prog {
       }
     }
     return reachable;
-  }
-
-  private void addEpsilonSuccessors(
-      int id, boolean[] reachable, boolean[] visited, IntArrayList queue) {
-    Inst inst = inst(id);
-    switch (inst.op) {
-      case ALT, ALT_MATCH -> {
-        addEpsilonSuccessor(inst.out, reachable, visited, queue);
-        addEpsilonSuccessor(inst.out1, reachable, visited, queue);
-      }
-      case NOP, CAPTURE, LOOP_ENTER, EMPTY_WIDTH, PREVIOUS_MATCH_END -> {
-        addEpsilonSuccessor(inst.out, reachable, visited, queue);
-      }
-      default -> {
-        // CHAR_RANGE, MATCH, FAIL: not epsilon transitions.
-      }
-    }
-  }
-
-  private static void addEpsilonSuccessor(
-      int id, boolean[] reachable, boolean[] visited, IntArrayList queue) {
-    if (id > 0 && id < reachable.length && reachable[id] && !visited[id]) {
-      visited[id] = true;
-      queue.add(id);
-    }
   }
 
   private static void addSuccessor(int id, boolean[] reachable, ArrayDeque<Integer> stack) {
