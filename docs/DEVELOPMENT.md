@@ -83,7 +83,10 @@ docker run --rm -it --workdir "$PWD" \
   --env "SAFERE_REPO_ASSIST_ROOT=$state" safere-dev
 ```
 
-Authenticate `gh` inside the container and select `$PWD` as the checkout.
+Run `gh auth login` inside each new container and select `$PWD` as the checkout.
+The example leaves the GitHub CLI configuration inside the container, so
+`--rm` discards the login when the container exits. The mounted repo-assist
+state persists across sessions.
 Mount any additional linked worktrees that repo-assist needs at their host paths.
 
 Local fuzz tests use Maven's Jazzer dependency. To check packaging with
