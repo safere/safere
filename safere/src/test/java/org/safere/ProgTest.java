@@ -313,4 +313,36 @@ class ProgTest {
     assertThat(unfrozenFlat.instructions).isNull();
     assertThat(unfrozenFlat.didFlatten()).isTrue();
   }
+
+  @Test
+  void copyConstructorAndFlattenedCopyShareCharClassRangeArrays() {
+    Prog original = Pattern.compile("[a-cm-o]+-[a-cm-o]+").prog();
+    int[] expected = null;
+    for (int i = 0; i < original.size(); i++) {
+      Inst inst = original.inst(i);
+      if (inst.op == InstOp.CHAR_CLASS) {
+        if (expected == null) {
+          expected = inst.ranges;
+        } else {
+          assertThat(inst.ranges).isSameAs(expected);
+        }
+      }
+    }
+    assertThat(expected).isNotNull();
+
+    Prog flat = original.flattenedCopy();
+    Prog copied = new Prog(original);
+    copied.freeze();
+    for (Prog derived : List.of(flat, copied)) {
+      int seen = 0;
+      for (int i = 0; i < derived.size(); i++) {
+        Inst inst = derived.inst(i);
+        if (inst.op == InstOp.CHAR_CLASS) {
+          assertThat(inst.ranges).isSameAs(expected);
+          seen++;
+        }
+      }
+      assertThat(seen).isEqualTo(2);
+    }
+  }
 }

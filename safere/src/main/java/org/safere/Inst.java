@@ -78,7 +78,8 @@ final class Inst {
 
   /**
    * Flat array of [lo0, hi0, lo1, hi1, ...] range pairs for {@link InstOp#CHAR_CLASS}. Each pair
-   * defines an inclusive Unicode code point range.
+   * defines an inclusive Unicode code point range. Treated as immutable and may be shared across
+   * instructions and programs; callers must not modify its elements.
    */
   public int[] ranges;
 
@@ -220,6 +221,9 @@ final class Inst {
 
   /**
    * Initializes as a CHAR_CLASS instruction matching code points against multiple ranges.
+   *
+   * <p>The instruction stores {@code ranges} directly without copying, so callers must not modify
+   * it afterward; it may be shared across instructions and programs.
    *
    * @param out successor instruction index
    * @param ranges flat array of [lo0, hi0, lo1, hi1, ...] range pairs (inclusive)
