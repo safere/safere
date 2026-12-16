@@ -1,12 +1,5 @@
 FROM maven:3.9.16-eclipse-temurin-26
 
-# Ubuntu 24.04's gh lacks the "api --slurp" option used by repo-assist.
-RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
-        -o /etc/apt/keyrings/githubcli.gpg \
-    && echo "6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b  /etc/apt/keyrings/githubcli.gpg" | sha256sum -c - \
-    && echo "deb [signed-by=/etc/apt/keyrings/githubcli.gpg] https://cli.github.com/packages stable main" \
-        > /etc/apt/sources.list.d/github-cli.list
-
 # The native benchmarks use Boost headers and Ragel to build Hyperscan.
 # Rust 2024 needs 1.85 or newer. Ubuntu 24.04 defaults to 1.75.
 RUN apt-get update \
@@ -14,7 +7,7 @@ RUN apt-get update \
         binutils build-essential cmake libboost-dev ragel \
         cargo-1.85 rust-1.85-clippy rustc-1.85 rustfmt-1.85 \
         dotnet-sdk-8.0 golang-go \
-        gh git jq openssh-client procps python3 rsync util-linux \
+        git jq openssh-client procps python3 rsync util-linux \
     && rm -rf /var/lib/apt/lists/* \
     && install -d -o ubuntu -g ubuntu /workspace
 

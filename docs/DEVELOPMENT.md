@@ -42,8 +42,9 @@ docker build -t safere-dev - < Dockerfile.dev
 docker run --rm -it --mount "type=bind,source=$PWD,target=/workspace" safere-dev
 ```
 
-The image runs as the non-root `ubuntu` user. Use a writable checkout. Start
-with a clean checkout if a host build left CMake caches with absolute paths.
+The image runs as the non-root `ubuntu` user (UID and GID 1000). Use a writable
+checkout. Start with a clean checkout if a host build left CMake caches with
+absolute paths.
 The first build needs network access to fetch project dependencies.
 
 The image includes the Java, C++, Go, Rust, and .NET toolchains, plus Boost
@@ -61,9 +62,14 @@ For the [external OpenJDK suite](../safere-benchmarks/README.md), mount its
 writable checkout at `/safere-openjdk-regex-benchmarks` and omit
 `--skip-openjdk-regex`.
 
-For live repo-assist runs, use the following command from the main checkout
-instead. Share the same writable state directory across sessions so the run
-lock, checkpoints, reports, and review worktrees survive container removal.
+Live repo-assist runs require an authenticated GitHub CLI with `gh api --slurp`
+support. The image omits `gh`. For the example below, set `GH_CLI` to the
+absolute path of a Linux `gh` executable for the container's architecture.
+Omit that mount if your environment already supplies `gh`.
+
+Run this command from the main checkout. Share the same writable state
+directory across sessions so the run lock, checkpoints, reports, and review
+worktrees survive container removal.
 Keep both paths identical on the host and in the container because Git stores
 absolute paths for linked worktrees.
 
@@ -71,6 +77,7 @@ absolute paths for linked worktrees.
 state="${SAFERE_REPO_ASSIST_ROOT:-$HOME/.codex/safere-pr-review}"
 mkdir -p "$state"
 docker run --rm -it --workdir "$PWD" \
+  --mount "type=bind,source=$GH_CLI,target=/usr/local/bin/gh,readonly" \
   --mount "type=bind,source=$PWD,target=$PWD" \
   --mount "type=bind,source=$state,target=$state" \
   --env "SAFERE_REPO_ASSIST_ROOT=$state" safere-dev

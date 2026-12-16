@@ -22,15 +22,15 @@ jobs:
       - name: Build and check the development image
         run: |
           docker build --pull -t safere-dev:check - < Dockerfile.dev
-          docker run --rm safere-dev:check sh -ec '
-            test "$(id -u)" -ne 0
+          docker run --rm --workdir / --entrypoint /bin/sh safere-dev:check -ec '
+            test "$(id -u):$(id -g)" = 1000:1000
+            test -w "$HOME"
             java -version
             mvn --version
             python3 --version
             cmake --version
             c++ --version
             git --version
-            gh api --help | grep -F -- --slurp
             uv --version
             go version
             cargo --version
@@ -43,7 +43,7 @@ jobs:
         run: |
           git archive HEAD .mvn pom.xml safere 'safere-*' tools '*.sh' \
               .agents/skills/repo-assist .github/scripts |
-            docker run --rm -i safere-dev:check sh -ec '
+            docker run --rm -i --user 1000:1000 --entrypoint /bin/sh safere-dev:check -ec '
               tar -xf -
               ./tools/machine-run -- mvn -f safere/pom.xml -Dtest=MatcherTest \
                 --batch-mode --no-transfer-progress test
