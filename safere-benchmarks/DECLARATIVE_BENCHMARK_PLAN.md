@@ -281,6 +281,8 @@ C++, Go, and Rust count UTF-8 bytes. `utf8CaptureBounds` uses byte offsets.
 When the sums differ, declare both totals in a fixed integer expectation.
 For example, one capture of `éαβ` uses
 `"expected": {"type": "integer", "value": 3, "utf8Bytes": 6}`.
+The UTF-16 total must be nonnegative and the byte total must be between
+one and three times the UTF-16 total, inclusive.
 The planner selects the appropriate total for each runner and emits it as
 `expected.value`. Without `utf8Bytes`, all runners use the same total.
 

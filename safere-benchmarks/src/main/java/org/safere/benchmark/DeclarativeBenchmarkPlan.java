@@ -625,6 +625,18 @@ final class DeclarativeBenchmarkPlan {
       return new ExpectedResult(type, null, axis);
     }
     type.validate(value);
+    if (utf8Bytes != null) {
+      int utf16 = expected.requiredInt("value");
+      if (utf16 < 0 || utf8Bytes < utf16 || utf8Bytes > 3L * utf16) {
+        throw new IllegalArgumentException(
+            "Expected nonnegative UTF-16 capture length and 1 to 3 UTF-8 bytes per code unit"
+                + " (value="
+                + utf16
+                + ", utf8Bytes="
+                + utf8Bytes
+                + ")");
+      }
+    }
     return new ExpectedResult(type, value, null, utf8Bytes);
   }
 

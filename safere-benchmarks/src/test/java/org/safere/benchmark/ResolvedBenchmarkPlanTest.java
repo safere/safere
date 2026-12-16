@@ -18,19 +18,16 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class ResolvedBenchmarkPlanTest {
 
   @Test
   void captureLengthSumsUseNativeTextUnits() {
     for (String operation : List.of("findAllGroupLengthSum", "matchesGroupLengthSum")) {
-      JsonObject data = normalizedData();
+      JsonObject data = integerWorkload(operation, captureSum(3, 6));
       JsonObject workload = data.getAsJsonArray("workloads").get(0).getAsJsonObject();
-      workload.addProperty("operation", operation);
-      workload.addProperty("resultConsumption", "integer");
-      workload.add("arguments", JsonParser.parseString("{\"groups\":[1]}"));
-      workload.add(
-          "expected", JsonParser.parseString("{\"type\":\"integer\",\"value\":3,\"utf8Bytes\":6}"));
       data.remove("patternProfiles");
       workload.add("patterns", JsonParser.parseString("[\"(é😀)\"]"));
       data.getAsJsonArray("inputs")
@@ -61,18 +58,60 @@ class ResolvedBenchmarkPlanTest {
     }
   }
 
-  @Test
-  void byteLengthOverrideRequiresACaptureSum() {
-    JsonObject data = normalizedData();
-    data.getAsJsonArray("workloads")
-        .get(0)
-        .getAsJsonObject()
-        .add(
-            "expected",
-            JsonParser.parseString("{\"type\":\"boolean\",\"value\":true,\"utf8Bytes\":1}"));
+  @ParameterizedTest
+  @CsvSource(
+      textBlock =
+          """
+          findAllCount,          '{"type":"integer","value":1,"utf8Bytes":1}'
+          findAllGroupLengthSum, '{"type":"boolean","value":true,"utf8Bytes":1}'
+          findAllGroupLengthSum, '{"type":"integer","value":1,"utf8Bytes":-1}'
+          findAllGroupLengthSum, '{"type":"integer","axis":"size","utf8Bytes":1}'
+          """)
+  void byteLengthOverrideRequiresAFixedIntegerCaptureSum(String operation, String expected) {
+    JsonObject data =
+        integerWorkload(operation, JsonParser.parseString(expected).getAsJsonObject());
     assertThatIllegalArgumentException()
         .isThrownBy(() -> ResolvedBenchmarkPlan.create(data))
-        .withMessageContaining("capture length");
+        .withMessageContaining("fixed integer capture length sum");
+  }
+
+  @ParameterizedTest
+  @CsvSource({"6, 3", "-1, 0", "1, 4", "0, 1"})
+  void rejectsInconsistentCaptureLengths(int units, int bytes) {
+    JsonObject data = integerWorkload("findAllGroupLengthSum", captureSum(units, bytes));
+    assertThatIllegalArgumentException()
+        .isThrownBy(() -> ResolvedBenchmarkPlan.create(data))
+        .withMessageContaining("UTF-16");
+  }
+
+  @ParameterizedTest
+  @CsvSource({"0, 0", "1, 1", "1, 3", "2147483647, 2147483647"})
+  void acceptsCaptureLengthBounds(int units, int bytes) {
+    JsonObject data = integerWorkload("matchesGroupLengthSum", captureSum(units, bytes));
+    assertThat(ResolvedBenchmarkPlan.create(data).has("entries")).isTrue();
+  }
+
+  private static JsonObject captureSum(int units, int bytes) {
+    JsonObject expected = new JsonObject();
+    expected.addProperty("type", "integer");
+    expected.addProperty("value", units);
+    expected.addProperty("utf8Bytes", bytes);
+    return expected;
+  }
+
+  private static JsonObject integerWorkload(String operation, JsonObject expected) {
+    JsonObject data = normalizedData();
+    JsonObject workload = data.getAsJsonArray("workloads").get(0).getAsJsonObject();
+    workload.addProperty("operation", operation);
+    workload.addProperty("resultConsumption", "integer");
+    if (!operation.equals("findAllCount")) {
+      workload.add("arguments", JsonParser.parseString("{\"groups\":[1]}"));
+    }
+    if (expected.has("axis")) {
+      workload.add("axes", JsonParser.parseString("{\"size\":[1]}"));
+    }
+    workload.add("expected", expected);
+    return data;
   }
 
   @Test
