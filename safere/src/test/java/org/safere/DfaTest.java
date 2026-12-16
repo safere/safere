@@ -16,9 +16,9 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import java.util.concurrent.SynchronousQueue;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DisplayName;
@@ -1271,63 +1271,62 @@ class DfaTest {
 
       ExecutorService pool = Executors.newFixedThreadPool(6);
       try {
-        List<Future<Void>> futures = new ArrayList<>();
+        List<Callable<Void>> tasks = new ArrayList<>();
         for (int t = 0; t < 4; t++) {
           int threadId = t;
-          Callable<Void> task =
-              () -> {
-                Matcher matcher = pattern.matcher("");
-                for (int iter = 0; iter < 8; iter++) {
-                  int idx = (threadId + iter) % inputs.length;
-                  matcher.reset(inputs[idx]);
-                  assertThat(matcher.find()).isEqualTo(expectedFound[idx]);
-                  if (expectedFound[idx]) {
-                    assertThat(matcher.end()).isEqualTo(expectedEnd[idx]);
-                  }
-                }
-                return null;
-              };
-          futures.add(pool.submit(task));
+          tasks.add(() -> {
+            Matcher matcher = pattern.matcher("");
+            for (int iter = 0; iter < 8; iter++) {
+              int idx = (threadId + iter) % inputs.length;
+              matcher.reset(inputs[idx]);
+              assertThat(matcher.find()).isEqualTo(expectedFound[idx]);
+              if (expectedFound[idx]) {
+                assertThat(matcher.end()).isEqualTo(expectedEnd[idx]);
+              }
+            }
+            return null;
+          });
         }
 
         // Hand off a single Matcher between two threads every 4 calls.
         SynchronousQueue<Matcher> handoff = new SynchronousQueue<>();
-        futures.add(
-            pool.submit(() -> {
-              Matcher shared = pattern.matcher("");
-              for (int round = 0; round < 3; round++) {
-                for (int i = 0; i < 4; i++) {
-                  int idx = (round + i) % inputs.length;
-                  shared.reset(inputs[idx]);
-                  assertThat(shared.find()).isEqualTo(expectedFound[idx]);
-                  if (expectedFound[idx]) {
-                    assertThat(shared.end()).isEqualTo(expectedEnd[idx]);
-                  }
-                }
-                handoff.put(shared);
-                shared = handoff.take();
+        tasks.add(() -> {
+          Matcher shared = pattern.matcher("");
+          for (int round = 0; round < 3; round++) {
+            for (int i = 0; i < 4; i++) {
+              int idx = (round + i) % inputs.length;
+              shared.reset(inputs[idx]);
+              assertThat(shared.find()).isEqualTo(expectedFound[idx]);
+              if (expectedFound[idx]) {
+                assertThat(shared.end()).isEqualTo(expectedEnd[idx]);
               }
-              return null;
-            }));
-        futures.add(
-            pool.submit(() -> {
-              for (int round = 0; round < 3; round++) {
-                Matcher shared = handoff.take();
-                for (int i = 0; i < 4; i++) {
-                  int idx = (round + i + 1) % inputs.length;
-                  shared.reset(inputs[idx]);
-                  assertThat(shared.find()).isEqualTo(expectedFound[idx]);
-                  if (expectedFound[idx]) {
-                    assertThat(shared.end()).isEqualTo(expectedEnd[idx]);
-                  }
-                }
-                handoff.put(shared);
+            }
+            handoff.put(shared);
+            shared = handoff.take();
+          }
+          return null;
+        });
+        tasks.add(() -> {
+          for (int round = 0; round < 3; round++) {
+            Matcher shared = handoff.take();
+            for (int i = 0; i < 4; i++) {
+              int idx = (round + i + 1) % inputs.length;
+              shared.reset(inputs[idx]);
+              assertThat(shared.find()).isEqualTo(expectedFound[idx]);
+              if (expectedFound[idx]) {
+                assertThat(shared.end()).isEqualTo(expectedEnd[idx]);
               }
-              return null;
-            }));
+            }
+            handoff.put(shared);
+          }
+          return null;
+        });
 
-        for (Future<Void> future : futures) {
-          future.get();
+        // Either handoff worker can fail while the other is waiting for the matcher.
+        ExecutorCompletionService<Void> completed = new ExecutorCompletionService<>(pool);
+        tasks.forEach(completed::submit);
+        for (int i = 0; i < tasks.size(); i++) {
+          completed.take().get();
         }
       } finally {
         pool.shutdownNow();

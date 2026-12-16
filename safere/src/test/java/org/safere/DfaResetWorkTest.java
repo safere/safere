@@ -100,10 +100,12 @@ class DfaResetWorkTest {
     long[] totals = new long[sizes.length];
     for (int i = 0; i < sizes.length; i++) {
       String text = ninetyPercentA(sizes[i], 23);
-      Pattern pattern = Pattern.compile(regex);
+      // A required literal would let the reject prefilter bypass the DFA on this input.
+      Pattern pattern = Pattern.compile("[ab]*a[ab]{999}[^ab]");
       WorkCounter.DfaWork w =
           WorkCounter.countDfaWorkForTesting(
               () -> assertThat(pattern.matcher(text).find()).isFalse());
+      assertThat(w.dfaStateBuilds()).as("input size %s", sizes[i]).isPositive();
       totals[i] = w.totalWork();
     }
     assertThat(totals[0]).isPositive();
