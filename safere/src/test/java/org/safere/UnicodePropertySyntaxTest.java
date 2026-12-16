@@ -33,6 +33,102 @@ import org.junit.jupiter.params.provider.ValueSource;
  */
 class UnicodePropertySyntaxTest {
 
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "LD",
+        "L1",
+        "all",
+        "ASCII",
+        "Alnum",
+        "Alpha",
+        "Blank",
+        "Cntrl",
+        "Digit",
+        "Graph",
+        "Lower",
+        "Print",
+        "Punct",
+        "Space",
+        "Upper",
+        "XDigit",
+        "javaLowerCase",
+        "javaUpperCase",
+        "javaTitleCase",
+        "javaAlphabetic",
+        "javaIdeographic",
+        "javaDigit",
+        "javaDefined",
+        "javaLetter",
+        "javaLetterOrDigit",
+        "javaJavaIdentifierStart",
+        "javaJavaIdentifierPart",
+        "javaUnicodeIdentifierStart",
+        "javaUnicodeIdentifierPart",
+        "javaIdentifierIgnorable",
+        "javaSpaceChar",
+        "javaWhitespace",
+        "javaISOControl",
+        "javaMirrored"
+      })
+  void jdkPropertyNamesRespectPrefixAndFlags(String name) {
+    for (String prefix : List.of("", "Is", "gc=", "general_category=")) {
+      for (String flags : List.of("", "(?i)", "(?iu)", "(?U)", "(?iU)")) {
+        for (String form : List.of("\\p{%s}", "[\\P{%s}]")) {
+          String regex = flags + form.formatted(prefix + name);
+          var expected = java.util.regex.Pattern.compile(regex);
+          var actual = Pattern.compile(regex);
+          for (String input :
+              List.of(
+                  "\0", "\t", "\n", " ", "(", "$", "_", "0", "A", "a", "\u007f", "\u0080", "\u00a0",
+                  "²", "ÿ", "Ā", "ǅ", "ʰ", "\u0301", "٣", "K", "中", "𐐀", "😀", "\uFFFF")) {
+            assertThat(actual.matcher(input).matches())
+                .as("%s on U+%04X", regex, input.codePointAt(0))
+                .isEqualTo(expected.matcher(input).matches());
+          }
+        }
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {"ld", "l1", "All", "ascii", "javalowercase", "Cased_Letter", "Uppercase_Letter"})
+  void unsupportedPropertySpellingsStayRejected(String name) {
+    for (String prefix : List.of("", "Is", "gc=", "general_category=")) {
+      String regex = "\\p{" + prefix + name + "}";
+      assertThatThrownBy(() -> java.util.regex.Pattern.compile(regex))
+          .isInstanceOf(PatternSyntaxException.class);
+      assertThatThrownBy(() -> Pattern.compile(regex)).isInstanceOf(PatternSyntaxException.class);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"\\p{Islower}", "(?i)\\p{IsUPPER}", "(?U)\\p{aLpHa}", "\\p{IsxDigit}"})
+  void unicodePosixNamesAreCaseInsensitive(String regex) {
+    for (String input : List.of("A", "é", "٣", "中")) {
+      assertMatchesJdk(regex, input);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "generalcategory=all",
+        "g-c=LD",
+        "g_c=L1",
+        "general category=Lu",
+        "general__category=ASCII",
+        "s_c=Latin",
+        "bl-k=BasicLatin"
+      })
+  void propertyKeywordsRequireExactSeparators(String property) {
+    String regex = "\\p{" + property + "}";
+    assertThatThrownBy(() -> java.util.regex.Pattern.compile(regex))
+        .isInstanceOf(PatternSyntaxException.class);
+    assertThatThrownBy(() -> Pattern.compile(regex)).isInstanceOf(PatternSyntaxException.class);
+  }
+
   // ---- Helper methods ----
 
   /** Returns true if the regex matches anywhere in the input. */
@@ -672,6 +768,8 @@ class UnicodePropertySyntaxTest {
     @Test
     @DisplayName("Category keyword is case-insensitive for the key")
     void categoryKeywordCaseInsensitive() {
+      assertMatchesJdk("\\p{General_Category=LD}", "٣");
+      assertMatchesJdk("\\p{gC=all}", "\n");
       assertThat(find("\\p{GENERAL_CATEGORY=Lu}", "A")).isTrue();
       assertThat(find("\\p{General_Category=Lu}", "A")).isTrue();
       assertThat(find("\\p{GC=Lu}", "A")).isTrue();

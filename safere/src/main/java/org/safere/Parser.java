@@ -1043,7 +1043,7 @@ final class Parser {
             ? CharClassExpander.lookupUnicodeGroup(token.text, unicodeCharClass)
             : CharClassExpander.lookupPerlGroup("\\" + (char) token.rune, unicodeCharClass);
     if (group == null) throw lexer.error("invalid Unicode group: " + token.text, token.start);
-    noteClassTokenPolicy(token, unicodeCharClass);
+    noteClassTokenPolicy(token, group, unicodeCharClass);
     if (token.negated) CharClassExpander.addNegatedGroup(ccb, group, flags);
     else CharClassExpander.addPositiveGroup(ccb, group, flags);
   }
@@ -1112,7 +1112,8 @@ final class Parser {
     }
   }
 
-  private void noteClassTokenPolicy(RegexLexer.Token token, boolean unicodeCharClass) {
+  private void noteClassTokenPolicy(
+      RegexLexer.Token token, CharClassExpander.Group group, boolean unicodeCharClass) {
     if (!trackGraphemeSearchPolicy || hasSupplementary) {
       return;
     }
@@ -1126,10 +1127,7 @@ final class Parser {
       }
       return;
     }
-    boolean asciiPosix =
-        token.text.equals("ASCII")
-            || (!unicodeCharClass && UnicodeTables.POSIX_PROPERTY_GROUPS.containsKey(token.text));
-    if (!asciiPosix) {
+    if (!group.usesBmpPropertyPredicate()) {
       hasSupplementary = true;
     }
   }
