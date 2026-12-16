@@ -3,7 +3,7 @@ FROM maven:3.9.16-eclipse-temurin-26
 # The native benchmarks use Boost headers and Ragel to build Hyperscan.
 # Rust 2024 needs 1.85 or newer. Ubuntu 24.04 defaults to 1.75.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         binutils build-essential cmake libboost-dev ragel \
         cargo-1.85 rust-1.85-clippy rustc-1.85 rustfmt-1.85 \
         dotnet-sdk-8.0 golang-go \
