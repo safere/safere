@@ -109,7 +109,7 @@ class LazyOnePassSubmatchTest {
     int numCaptures = probe.prog().numCaptures();
     String template = template(groupCount);
 
-    boolean sawReplaceDfaOptimizedOnePass = false;
+    boolean sawTemplateOnePass = false;
     boolean sawResolveCapturesOnePass = false;
 
     for (String input : INPUTS) {
@@ -124,40 +124,17 @@ class LazyOnePassSubmatchTest {
       }
       assertThat(utf8Finds(Pattern.compile(regex), input)).isEqualTo(utf8Finds(exact, input));
 
-      int beforeFullReplace = events.size();
+      int beforeTemplateReplace = events.size();
       assertThat(Pattern.compile(regex).matcher(input).replaceAll(template))
           .isEqualTo(jdk.matcher(input).replaceAll(template));
-      for (int i = beforeFullReplace; i < events.size(); i++) {
-        OperationDiagnostics event = events.get(i);
-        if (event.operation() == MatchOperation.REPLACE_ALL
-            && event.captureStrategy() == MatchStrategy.ONE_PASS) {
-          if (expectsReplaceDfaOptimized) {
-            sawReplaceDfaOptimizedOnePass = true;
-          } else {
-            sawResolveCapturesOnePass = true;
-          }
-        }
-      }
+      sawTemplateOnePass |= usedOnePassForReplacement(events, beforeTemplateReplace);
 
-      // Bounded region replaceAll bypasses replaceDfaOptimized and exercises resolveCapturesOnInput
-      // inside the active diagnostics operation.
-      if (input.length() > 2) {
-        int[] subRegion = regions(input).getLast();
-        int beforeRegionReplace = events.size();
-        assertThat(
-                Pattern.compile(regex)
-                    .matcher(input)
-                    .region(subRegion[0], subRegion[1])
-                    .replaceAll(template))
-            .isEqualTo(jdk.matcher(input).region(subRegion[0], subRegion[1]).replaceAll(template));
-        for (int i = beforeRegionReplace; i < events.size(); i++) {
-          OperationDiagnostics event = events.get(i);
-          if (event.operation() == MatchOperation.REPLACE_ALL
-              && event.captureStrategy() == MatchStrategy.ONE_PASS) {
-            sawResolveCapturesOnePass = true;
-          }
-        }
-      }
+      // Functional replacement calls find() and snapshots each match while diagnostics are active.
+      // This forces deferred captures to resolve without going through replaceDfaOptimized.
+      int beforeFunctionalReplace = events.size();
+      assertThat(Pattern.compile(regex).matcher(input).replaceAll(result -> template))
+          .isEqualTo(jdk.matcher(input).replaceAll(result -> template));
+      sawResolveCapturesOnePass |= usedOnePassForReplacement(events, beforeFunctionalReplace);
 
       assertThat(Pattern.compile(regex).matcher(input).replaceFirst(template))
           .isEqualTo(jdk.matcher(input).replaceFirst(template));
@@ -195,7 +172,7 @@ class LazyOnePassSubmatchTest {
         .as("/%s/ must run OnePass via resolveCapturesOnInput", regex)
         .isTrue();
     if (expectsReplaceDfaOptimized) {
-      assertThat(sawReplaceDfaOptimizedOnePass)
+      assertThat(sawTemplateOnePass)
           .as("/%s/ must run OnePass via replaceDfaOptimized", regex)
           .isTrue();
     }
@@ -205,6 +182,17 @@ class LazyOnePassSubmatchTest {
   @ValueSource(strings = {"(a+?)(a+)", "(a+?)(?:a+)?", "^(.*?)x(.*)$", "((?:a|ab)+?)c", "(a*?)*b"})
   void ambiguousLazyProgramsKeepTheExactEngines(String regex) {
     assertThat(Pattern.compile(regex).canOnePassSubmatch()).isFalse();
+  }
+
+  private static boolean usedOnePassForReplacement(List<OperationDiagnostics> events, int start) {
+    for (int i = start; i < events.size(); i++) {
+      OperationDiagnostics event = events.get(i);
+      if (event.operation() == MatchOperation.REPLACE_ALL
+          && event.captureStrategy() == MatchStrategy.ONE_PASS) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static List<int[]> regions(String input) {
