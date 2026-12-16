@@ -42,6 +42,26 @@ func TestCaptureBoundsAdvanceAcrossMultibyteEmptyMatches(t *testing.T) {
 	}
 }
 
+func TestCompileAndFindSearchesWithinInput(t *testing.T) {
+	loadManifest("../target/benchmark-corpus/manifest.json")
+	for _, tc := range []struct {
+		input string
+		want  bool
+	}{
+		{"compile.firstFind.wordZ.match", true},
+		{"compile.firstFind.wordZ.noMatch", false},
+	} {
+		search := prepare(planEntry{
+			Operation: "compileAndFind",
+			Patterns:  []string{"[a-z]+z"},
+			Inputs:    []string{tc.input},
+		})
+		if got := search(); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.input, got, tc.want)
+		}
+	}
+}
+
 func TestEveryRunnablePatternCompiles(t *testing.T) {
 	plan := loadManifest("../target/benchmark-corpus/manifest.json")
 	checked := 0

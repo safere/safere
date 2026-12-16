@@ -232,6 +232,8 @@ func prepare(entry planEntry) func() any {
 	switch entry.Operation {
 	case "compile":
 		return func() any { return regexp.MustCompile(entry.Patterns[0]) }
+	case "compileAndFind":
+		return func() any { return regexp.MustCompile(entry.Patterns[0]).MatchString(text) }
 	case "matches":
 		return func() any { return full.MatchString(text) }
 	case "find":
