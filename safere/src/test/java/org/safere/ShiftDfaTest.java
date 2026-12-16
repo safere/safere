@@ -358,8 +358,7 @@ class ShiftDfaTest {
     Regexp ast =
         Regexp.concat(
             List.of(
-                Regexp.plus(Regexp.literal('a', foldUnicode), 0),
-                Regexp.literal('b', foldUnicode)),
+                Regexp.plus(Regexp.literal('a', foldUnicode), 0), Regexp.literal('b', foldUnicode)),
             0);
     ShiftDfa dfa = ShiftDfa.compile(Compiler.compile(ast));
     assertThat(dfa).isNotNull();
