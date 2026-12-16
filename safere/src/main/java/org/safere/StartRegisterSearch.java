@@ -181,6 +181,7 @@ final class StartRegisterSearch {
   private static final int START_ENTRY = 1 << 28;
 
   private final Prog prog;
+  private final int handoffDistance;
   private final StringStartAccelerator stringAccelerator;
   private final AcceleratorPolicy stringPolicy;
   private final Utf8StartAccelerator utf8Accelerator;
@@ -253,8 +254,14 @@ final class StartRegisterSearch {
   private int searchEvents;
 
   private StartRegisterSearch(
-      Prog prog, StringStartAccelerator stringAccelerator, Utf8StartAccelerator utf8Accelerator) {
+      Prog prog,
+      StringStartAccelerator stringAccelerator,
+      Utf8StartAccelerator utf8Accelerator,
+      boolean hasInnerLiteral) {
     this.prog = prog;
+    // Once starts fail, let the forward DFA probe the suffix on its usual failure budget.
+    this.handoffDistance =
+        hasInnerLiteral ? InnerLiteralSearch.MIN_FAILED_INPUT_UNITS : HANDOFF_DISTANCE;
     this.stringAccelerator = stringAccelerator;
     this.stringPolicy = stringAccelerator != null ? stringAccelerator.policy() : null;
     this.utf8Accelerator = utf8Accelerator;
@@ -300,6 +307,14 @@ final class StartRegisterSearch {
    */
   static StartRegisterSearch create(
       Prog prog, StringStartAccelerator stringAccelerator, Utf8StartAccelerator utf8Accelerator) {
+    return create(prog, stringAccelerator, utf8Accelerator, false);
+  }
+
+  static StartRegisterSearch create(
+      Prog prog,
+      StringStartAccelerator stringAccelerator,
+      Utf8StartAccelerator utf8Accelerator,
+      boolean hasInnerLiteral) {
     if (prog.anchorStart()
         || prog.anchorEnd()
         || prog.hasTextAnchor()
@@ -329,7 +344,7 @@ final class StartRegisterSearch {
         return null;
       }
     }
-    return new StartRegisterSearch(prog, stringAccelerator, utf8Accelerator);
+    return new StartRegisterSearch(prog, stringAccelerator, utf8Accelerator, hasInnerLiteral);
   }
 
   /**
@@ -492,9 +507,9 @@ final class StartRegisterSearch {
     // Set on entering a start-like state, with no match seen, when a handoff or skip may be due.
     boolean startEntry = false;
     // Where a handoff becomes due. Leaving the start-like states takes an event (the attempt that
-    // leaves needs a register), which moves it out to the full distance.
-    int handoffPos = handoffLimit(startPos, START_LOOP_HANDOFF_DISTANCE);
-    int fullHandoffPos = handoffLimit(startPos, HANDOFF_DISTANCE);
+    // leaves needs a register), which selects the failed-attempt distance.
+    int handoffPos = handoffLimit(startPos, Math.min(START_LOOP_HANDOFF_DISTANCE, handoffDistance));
+    int fullHandoffPos = handoffLimit(startPos, handoffDistance);
     int blindEvents = 0;
     int events = 0;
     while (true) {

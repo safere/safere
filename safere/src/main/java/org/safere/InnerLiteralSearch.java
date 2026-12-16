@@ -99,6 +99,12 @@ final class InnerLiteralSearch {
     return new InnerLiteralSearch(filter, gap, prefix.codePointCount(0, prefix.length()));
   }
 
+  /** Short delimiters can use start registers first and keep narrowing for failed starts. */
+  boolean prefersStartRegister() {
+    String literal = suffix.literal();
+    return prefixCodePoints == 1 && literal.codePointCount(0, literal.length()) == 1;
+  }
+
   private static boolean appendScalar(StringBuilder target, int rune) {
     if (rune >= Character.MIN_SURROGATE && rune <= Character.MAX_SURROGATE) {
       return false;

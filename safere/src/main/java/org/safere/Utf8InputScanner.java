@@ -659,6 +659,7 @@ final class Utf8InputScanner extends ByteSwarScan implements InputScanner {
     }
     int scanEnd = lastStart + anchorOffset + 1;
     int searchFrom = start + anchorOffset;
+    int denseMisses = 0;
     long work = 0;
     long workLimit = WorkLimit.forRemaining(remaining(start));
     while (searchFrom < scanEnd) {
@@ -673,6 +674,14 @@ final class Utf8InputScanner extends ByteSwarScan implements InputScanner {
       work += literal.length;
       if (WorkLimit.isExhausted(work, workLimit)) {
         return -2;
+      }
+      // A byte that is rare in general can be common in this input. After a run of short
+      // skips, switch once to the bounded endpoint filter. Only starts through candidate
+      // have been ruled out. The caller handles budget exhaustion from either filter.
+      denseMisses =
+          hit - searchFrom < AcceleratorPolicy.LITERAL.minDensityStride() ? denseMisses + 1 : 0;
+      if (denseMisses >= AcceleratorPolicy.LITERAL.strikeBudget()) {
+        return ByteSwarScan.indexOfFiltered(bytes, offset, length, literal, candidate + 1);
       }
       searchFrom = hit + 1;
     }

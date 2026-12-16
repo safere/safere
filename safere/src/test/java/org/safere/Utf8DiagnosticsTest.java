@@ -534,7 +534,8 @@ class Utf8DiagnosticsTest {
   @Test
   void literalPrefixCandidateReportsAccelerationAndVerification() {
     Pattern.setDiagnostics(diagnostics);
-    Pattern pattern = Pattern.compile("é[ab]+c");
+    Pattern pattern =
+        Pattern.compile("é[ab]+c", 0, EnginePathOptions.builder().startRegister(false).build());
 
     assertThat(matcher(pattern, "xxéabc").find()).isTrue();
 
@@ -550,6 +551,16 @@ class Utf8DiagnosticsTest {
                   new StrategyParticipation(MatchStrategy.DFA, StrategyRole.REJECT_PREFILTER),
                   new StrategyParticipation(
                       MatchStrategy.DFA, StrategyRole.CANDIDATE_VERIFICATION));
+        });
+
+    Pattern defaultPattern = Pattern.compile("é[ab]+c");
+    assertThat(matcher(defaultPattern, "xxéabc").find()).isTrue();
+    assertThat(operationsFor(defaultPattern))
+        .singleElement()
+        .satisfies(event -> {
+          assertThat(event.boundaryStrategy()).isEqualTo(MatchStrategy.DFA);
+          assertThat(event.forwardDfaSearchCount()).isEqualTo(1);
+          assertThat(event.reverseDfaSearchCount()).isZero();
         });
   }
 

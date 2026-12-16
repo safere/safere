@@ -65,6 +65,42 @@ class InnerLiteralSearchTest {
   }
 
   @Test
+  void singleCodePointDelimitersLeaveThePatternToTheStartRegister() {
+    for (String regex :
+        List.of(
+            "\"[^\"]*\"",
+            "\"(.*?)\"",
+            "<[^>]*>",
+            "\\[\\d+\\]",
+            "\\{([^}]+)\\}",
+            "(\\{[\\s\\S]*\\})",
+            "😀[^;]*終",
+            "😀[^;]*🚀")) {
+      Pattern pattern = Pattern.compile(regex);
+      assertThat(InnerLiteralSearch.compile(pattern.ast(), pattern.rejectPrefilter()))
+          .as(regex)
+          .isNotNull();
+      assertThat(pattern.startRegisterSearch(pattern.getOrCreateThreadCache()))
+          .as(regex)
+          .isNotNull();
+    }
+    for (String regex :
+        List.of(
+            "<<tag.*?>>",
+            "record:[^;\\r\\n]*val=200",
+            "a;[^;]*;b",
+            "😀[^;]*終終",
+            "record:[^;]*Z",
+            "😀a[^;]*🚀")) {
+      Pattern pattern = Pattern.compile(regex);
+      assertThat(InnerLiteralSearch.compile(pattern.ast(), pattern.rejectPrefilter()))
+          .as(regex)
+          .isNotNull();
+      assertThat(pattern.startRegisterSearch(pattern.getOrCreateThreadCache())).as(regex).isNull();
+    }
+  }
+
+  @Test
   void bulkOperationsAndBooleanSearchPreserveResults() {
     for (String regex :
         List.of(
