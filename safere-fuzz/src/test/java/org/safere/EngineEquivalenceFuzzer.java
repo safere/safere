@@ -13,10 +13,27 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Supplier;
 
 /** Engine equivalence over a small grammar, Unicode subjects and bounded find sequences. */
 public final class EngineEquivalenceFuzzer {
+  private static final EnginePathOptions NFA_ONLY =
+      EnginePathOptions.builder()
+          .literalFastPaths(false)
+          .charClassMatchFastPaths(false)
+          .charClassReplacementFastPath(false)
+          .keywordAlternationFastPath(false)
+          .startAcceleration(false)
+          .shiftDfa(false)
+          .onePass(false)
+          .dfa(false)
+          .reverseDfa(false)
+          .startRegister(false)
+          .bitState(false)
+          .lazyCaptureExtraction(false)
+          .build();
+
   static final List<EnginePathOptions> PATHS =
       List.of(
           EnginePathOptions.allEnabled(),
@@ -25,7 +42,44 @@ public final class EngineEquivalenceFuzzer {
           options(true, true, true),
           options(false, true, false),
           options(false, false, true),
-          options(false, false, false));
+          NFA_ONLY);
+
+  /**
+   * Input-length cutoffs in plan selection: inner-literal and SWAR/vector windows (64), OnePass and
+   * BitState windows and start-register handoff (256), capture-demand routing and literal-first
+   * starts (512), and reverse-first, start-register and vector class windows (1,024).
+   */
+  static final int[] THRESHOLDS = {64, 256, 512, 1024};
+
+  /** One in this many inputs also runs the threshold lane, to keep exec/s close to short inputs. */
+  static final int THRESHOLD_LANE_SAMPLE = 16;
+
+  /**
+   * The threshold lane compares the default plan, and the default plan without the start register
+   * (which hands off at 256 and 1,024 units), against the NFA-only path. Long inputs make the
+   * forced single-engine paths in {@link #PATHS} too slow for every lane input.
+   */
+  private static final List<EnginePathOptions> THRESHOLD_PATHS =
+      List.of(
+          EnginePathOptions.allEnabled(), EnginePathOptions.builder().startRegister(false).build());
+
+  /** Regex shapes whose plans depend on input length; {@code %s} is the needle. */
+  static final List<String> THRESHOLD_SHAPES =
+      List.of(
+          "%s",
+          "[ab]*%s",
+          "(\\w+)%s",
+          "^([ab]*)%s",
+          "^[aé😀]*%s$",
+          "(a+|é)(%s)",
+          "\\w+%s\\d*",
+          "%s[a-z]*",
+          ".*%s$",
+          "(%s)\\z",
+          "%s|é😀",
+          "(?m)^\\w*%s");
+
+  static final List<String> THRESHOLD_NEEDLES = List.of("marker", "zq", "é😀", "a\\nb");
 
   @FuzzTest(maxDuration = "30s")
   void engines(FuzzedDataProvider data) {
@@ -93,6 +147,47 @@ public final class EngineEquivalenceFuzzer {
     if (data.consumeBoolean()) {
       checkWideLeadingExistence(data);
     }
+    // An exhausted provider returns the minimum, so only explicit bytes select the lane.
+    if (data.consumeInt(1, THRESHOLD_LANE_SAMPLE) == THRESHOLD_LANE_SAMPLE) {
+      checkThresholdLane(data);
+    }
+  }
+
+  private static void checkThresholdLane(FuzzedDataProvider data) {
+    int length = data.pickValue(THRESHOLDS) + data.consumeInt(-2, 2);
+    String needle = data.pickValue(THRESHOLD_NEEDLES);
+    String regex = String.format(Locale.ROOT, data.pickValue(THRESHOLD_SHAPES), needle);
+    String filler = data.pickValue(List.of("a", "ab", "é", "😀", "x", "a\n", "\r\n"));
+    String literal = data.consumeBoolean() ? unescapedNeedle(needle) : "";
+    String input =
+        thresholdInput(length, filler, literal, data.consumeInt(0, 2), data.consumeBoolean());
+    check(regex, input, 0, THRESHOLD_PATHS);
+  }
+
+  /**
+   * Returns an input of exactly {@code length} UTF-8 bytes or UTF-16 units, with {@code literal} at
+   * the start, middle or end. ASCII padding fills any remainder left by multibyte filler.
+   */
+  static String thresholdInput(
+      int length, String filler, String literal, int placement, boolean utf8) {
+    int fillerWidth = utf8 ? filler.getBytes(StandardCharsets.UTF_8).length : filler.length();
+    int literalWidth = utf8 ? literal.getBytes(StandardCharsets.UTF_8).length : literal.length();
+    int padding = length - literalWidth;
+    int repetitions = padding / fillerWidth;
+    int prefixRepetitions =
+        switch (placement) {
+          case 0 -> 0;
+          case 1 -> repetitions / 2;
+          default -> repetitions;
+        };
+    String prefix = filler.repeat(prefixRepetitions);
+    String suffix = filler.repeat(repetitions - prefixRepetitions);
+    String remainder = "x".repeat(padding % fillerWidth);
+    return placement == 2 ? prefix + remainder + literal : prefix + literal + suffix + remainder;
+  }
+
+  static String unescapedNeedle(String needle) {
+    return needle.replace("\\n", "\n");
   }
 
   private static void checkWideLeadingExistence(FuzzedDataProvider data) {
@@ -120,7 +215,7 @@ public final class EngineEquivalenceFuzzer {
     String regex = "([^" + delimiter + "]" + repetition + ")" + literal + "\\X";
     String input = "p".repeat(data.consumeInt(256, 320)) + delimiter + literal + cluster;
     // String grapheme programs can start at a low surrogate; UTF-8 cannot represent that start.
-    EnginePathOptions canonical = PATHS.getLast();
+    EnginePathOptions canonical = NFA_ONLY;
     List<String> expected = trace(coldCaptureIsolatedSupplier(regex, canonical), input, 0);
     for (EnginePathOptions path : PATHS) {
       Supplier<Pattern> cold = coldCaptureIsolatedSupplier(regex, path);
@@ -134,7 +229,11 @@ public final class EngineEquivalenceFuzzer {
   }
 
   static void check(String regex, String input, int start) {
-    EnginePathOptions canonical = PATHS.getLast();
+    check(regex, input, start, PATHS);
+  }
+
+  private static void check(String regex, String input, int start, List<EnginePathOptions> paths) {
+    EnginePathOptions canonical = NFA_ONLY;
     Supplier<Pattern> canonicalCold = coldCaptureIsolatedSupplier(regex, canonical);
     List<String> expected = trace(canonicalCold, input, start);
     List<String> expectedGroupZero = groupZeroFindTrace(canonicalCold.get(), input, start);
@@ -145,7 +244,7 @@ public final class EngineEquivalenceFuzzer {
     Utf8Input utf8Input =
         expectedUtf8 == null ? null : Utf8Input.validated(input.getBytes(StandardCharsets.UTF_8));
     boolean expectedUtf8Find = utf8Input != null && canonicalCold.get().matcher(utf8Input).find();
-    for (EnginePathOptions path : PATHS) {
+    for (EnginePathOptions path : paths) {
       Pattern[] latest = {null};
       Supplier<Pattern> cold = coldCaptureIsolatedSupplier(regex, path, latest);
       checkWithPatterns(
@@ -226,7 +325,7 @@ public final class EngineEquivalenceFuzzer {
 
   static void checkRegion(
       String regex, String input, int start, int end, boolean transparent, boolean anchoring) {
-    EnginePathOptions canonical = PATHS.getLast();
+    EnginePathOptions canonical = NFA_ONLY;
     List<String> expected =
         regionTrace(
             coldCaptureIsolatedSupplier(regex, canonical),
@@ -480,8 +579,13 @@ public final class EngineEquivalenceFuzzer {
   private static String escaped(String text) {
     if (text == null) return "null";
     StringBuilder result = new StringBuilder();
-    for (int i = 0; i < text.length(); i++)
-      result.append(String.format("\\u%04x", (int) text.charAt(i)));
+    for (int i = 0; i < text.length(); i++) {
+      char c = text.charAt(i);
+      result.append("\\u");
+      for (int shift = 12; shift >= 0; shift -= 4) {
+        result.append(Character.forDigit((c >> shift) & 0xf, 16));
+      }
+    }
     return result.toString();
   }
 }

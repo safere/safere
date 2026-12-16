@@ -49,16 +49,9 @@ final class Utf8Shadow {
     return toUtf16(matcher.end(group));
   }
 
-  boolean canRepresent(org.safere.Matcher stringMatcher) {
-    for (int group = 0; group <= stringMatcher.groupCount(); group++) {
-      int start = stringMatcher.start(group);
-      int end = stringMatcher.end(group);
-      if (start >= 0
-          && (!coordinates.isUtf16Boundary(start) || !coordinates.isUtf16Boundary(end))) {
-        return false;
-      }
-    }
-    return true;
+  /** Returns whether UTF-8 can represent a String group with the given bounds. */
+  boolean canRepresent(int start, int end) {
+    return start < 0 || (coordinates.isUtf16Boundary(start) && coordinates.isUtf16Boundary(end));
   }
 
   String group(int group) {

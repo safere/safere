@@ -13,6 +13,8 @@ import java.util.regex.MatchResult;
 
 /** Crosscheck matcher over UTF-8 input with relative byte coordinates. */
 public final class Utf8Matcher {
+  private static final String ORACLE = Oracle.selected().label();
+
   private final Pattern pattern;
   private final Utf8Input input;
   private final org.safere.Utf8Matcher delegate;
@@ -33,7 +35,7 @@ public final class Utf8Matcher {
       oracles =
           new Oracles(
               pattern.saferePattern().matcher(decoded),
-              pattern.jdkPattern().matcher(decoded),
+              pattern.oraclePattern().matcher(decoded),
               coordinates);
     }
   }
@@ -47,7 +49,7 @@ public final class Utf8Matcher {
     boolean stringResult = oracles.safereString().matches();
     boolean jdkResult = oracles.jdk().matches();
     compare("matches", "", "SafeRE UTF-8", actual, "SafeRE String", stringResult);
-    compare("matches", "", "SafeRE String", stringResult, "JDK", jdkResult);
+    compare("matches", "", "SafeRE String", stringResult, ORACLE, jdkResult);
     if (actual) {
       checkMatchState("matches");
     }
@@ -64,7 +66,7 @@ public final class Utf8Matcher {
     boolean stringResult = oracles.safereString().lookingAt();
     boolean jdkResult = oracles.jdk().lookingAt();
     compare("lookingAt", "", "SafeRE UTF-8", actual, "SafeRE String", stringResult);
-    compare("lookingAt", "", "SafeRE String", stringResult, "JDK", jdkResult);
+    compare("lookingAt", "", "SafeRE String", stringResult, ORACLE, jdkResult);
     if (actual) {
       checkMatchState("lookingAt");
     }
@@ -81,7 +83,7 @@ public final class Utf8Matcher {
     boolean stringResult = findNextScalarAligned(oracles.safereString(), oracles.coordinates());
     boolean jdkResult = findNextScalarAligned(oracles.jdk(), oracles.coordinates());
     compare("find", "", "SafeRE UTF-8", actual, "SafeRE String", stringResult);
-    compare("find", "", "SafeRE String", stringResult, "JDK", jdkResult);
+    compare("find", "", "SafeRE String", stringResult, ORACLE, jdkResult);
     if (actual) {
       checkMatchState("find");
     }
@@ -152,7 +154,7 @@ public final class Utf8Matcher {
       int stringResult = oracles.safereString().groupCount();
       int jdkResult = oracles.jdk().groupCount();
       compare("groupCount", "", "SafeRE UTF-8", actual, "SafeRE String", stringResult);
-      compare("groupCount", "", "SafeRE String", stringResult, "JDK", jdkResult);
+      compare("groupCount", "", "SafeRE String", stringResult, ORACLE, jdkResult);
       trace.recordMatch("groupCount", "", actual);
     }
     return actual;
@@ -203,7 +205,7 @@ public final class Utf8Matcher {
     String method = all ? "replaceAll" : "replaceFirst";
     compare(
         method, quote(decodedReplacement), "SafeRE UTF-8", actual, "SafeRE String", stringResult);
-    compare(method, quote(decodedReplacement), "SafeRE String", stringResult, "JDK", jdkResult);
+    compare(method, quote(decodedReplacement), "SafeRE String", stringResult, ORACLE, jdkResult);
     trace.recordMatch(method, quote(decodedReplacement), actual);
   }
 
@@ -211,7 +213,7 @@ public final class Utf8Matcher {
     if (matcher instanceof org.safere.Matcher safereMatcher) {
       safereMatcher.reset();
     } else {
-      ((java.util.regex.Matcher) matcher).reset();
+      ((OracleMatcher) matcher).reset();
     }
     StringBuilder output = new StringBuilder();
     if (findNextScalarAligned(matcher, oracles.coordinates())) {
@@ -219,14 +221,14 @@ public final class Utf8Matcher {
         if (matcher instanceof org.safere.Matcher safereMatcher) {
           safereMatcher.appendReplacement(output, replacement);
         } else {
-          ((java.util.regex.Matcher) matcher).appendReplacement(output, replacement);
+          ((OracleMatcher) matcher).appendReplacement(output, replacement);
         }
       } while (all && findNextScalarAligned(matcher, oracles.coordinates()));
     }
     if (matcher instanceof org.safere.Matcher safereMatcher) {
       safereMatcher.appendTail(output);
     } else {
-      ((java.util.regex.Matcher) matcher).appendTail(output);
+      ((OracleMatcher) matcher).appendTail(output);
     }
     return output.toString();
   }
@@ -269,7 +271,7 @@ public final class Utf8Matcher {
         quote(decodedReplacement),
         "SafeRE String",
         stringOutput,
-        "JDK",
+        ORACLE,
         jdkOutput);
     trace.recordMatch("appendReplacement", quote(decodedReplacement), actual);
     return this;
@@ -296,7 +298,7 @@ public final class Utf8Matcher {
     tailAppended = true;
     String actual = actualOutput.toString(UTF_8);
     compare("appendTail", "", "SafeRE UTF-8", actual, "SafeRE String", stringOutput);
-    compare("appendTail", "", "SafeRE String", stringOutput, "JDK", jdkOutput);
+    compare("appendTail", "", "SafeRE String", stringOutput, ORACLE, jdkOutput);
     trace.recordMatch("appendTail", "", actual);
   }
 
@@ -311,7 +313,8 @@ public final class Utf8Matcher {
     }
     boolean stringResult =
         findNextScalarAligned(pattern.saferePattern().matcher(decoded), coordinates);
-    boolean jdkResult = findNextScalarAligned(pattern.jdkPattern().matcher(decoded), coordinates);
+    boolean jdkResult =
+        findNextScalarAligned(pattern.oraclePattern().matcher(decoded), coordinates);
     if (actual != stringResult) {
       throw directDivergence(
           pattern,
@@ -331,7 +334,7 @@ public final class Utf8Matcher {
           "Pattern.find",
           "SafeRE String",
           stringResult,
-          "JDK",
+          ORACLE,
           jdkResult);
     }
   }
@@ -344,9 +347,9 @@ public final class Utf8Matcher {
     int stringResult =
         start ? oracles.safereString().regionStart() : oracles.safereString().regionEnd();
     int jdkResult = start ? oracles.jdk().regionStart() : oracles.jdk().regionEnd();
-    compare(method, "", "SafeRE String", stringResult, "JDK", jdkResult);
+    compare(method, "", "SafeRE String", stringResult, ORACLE, jdkResult);
     compareOracleBoundary(method, "", actual, "SafeRE String", stringResult);
-    compareOracleBoundary(method, "", actual, "JDK", jdkResult);
+    compareOracleBoundary(method, "", actual, ORACLE, jdkResult);
     trace.recordMatch(method, "", actual);
     return actual;
   }
@@ -362,7 +365,7 @@ public final class Utf8Matcher {
     Observation jdkResult =
         observe(() -> start ? oracles.jdk().start(group) : oracles.jdk().end(group));
     compareObservations(method, args, "SafeRE UTF-8", actual, "SafeRE String", stringResult);
-    compareObservations(method, args, "SafeRE String", stringResult, "JDK", jdkResult);
+    compareObservations(method, args, "SafeRE String", stringResult, ORACLE, jdkResult);
     if (actual.failure() != null) {
       throw actual.failure();
     }
@@ -372,7 +375,7 @@ public final class Utf8Matcher {
       oracles.coordinates().toUtf16(actualOffset);
     }
     compareOracleBoundary(method, args, actualOffset, "SafeRE String", stringResult.value());
-    compareOracleBoundary(method, args, actualOffset, "JDK", jdkResult.value());
+    compareOracleBoundary(method, args, actualOffset, ORACLE, jdkResult.value());
     trace.recordMatch(method, args, actualOffset);
     return actualOffset;
   }
@@ -391,9 +394,11 @@ public final class Utf8Matcher {
         "",
         "SafeRE String",
         oracles.safereString().groupCount(),
-        "JDK",
+        ORACLE,
         oracles.jdk().groupCount());
-    for (int group = 0; group <= actualGroupCount; group++) {
+    // See Matcher.checkMatchState: the SafeRE NFA oracle leaves inner captures to the caller.
+    int eagerGroups = Oracle.selected() == Oracle.JDK ? actualGroupCount : 0;
+    for (int group = 0; group <= eagerGroups; group++) {
       compareCurrentBoundary(context, group, true);
       compareCurrentBoundary(context, group, false);
     }
@@ -409,7 +414,7 @@ public final class Utf8Matcher {
     int jdkResult = start ? oracles.jdk().start(group) : oracles.jdk().end(group);
     String method = context + " -> " + (start ? "start" : "end") + "(" + group + ")";
     compareOracleBoundary(method, "", actual, "SafeRE String", stringResult);
-    compareOracleBoundary(method, "", actual, "JDK", jdkResult);
+    compareOracleBoundary(method, "", actual, ORACLE, jdkResult);
   }
 
   private void compareOracleBoundary(
@@ -533,7 +538,7 @@ public final class Utf8Matcher {
     if (matcher instanceof org.safere.Matcher safereMatcher) {
       return safereMatcher.find();
     }
-    return ((java.util.regex.Matcher) matcher).find();
+    return ((OracleMatcher) matcher).find();
   }
 
   private static Observation observe(IntOperation operation) {
@@ -549,7 +554,7 @@ public final class Utf8Matcher {
   }
 
   private record Oracles(
-      org.safere.Matcher safereString, java.util.regex.Matcher jdk, Utf8Coordinates coordinates) {}
+      org.safere.Matcher safereString, OracleMatcher jdk, Utf8Coordinates coordinates) {}
 
   private record Observation(int value, RuntimeException failure) {}
 
