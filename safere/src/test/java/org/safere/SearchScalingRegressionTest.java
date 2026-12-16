@@ -241,12 +241,22 @@ class SearchScalingRegressionTest {
   void optionalCapturesDoNotEnumerateEmptyPaths() {
     EnginePathOptions nfaOnly =
         EnginePathOptions.builder().dfa(false).onePass(false).bitState(false).build();
-    for (String suffix : new String[] {"a", "a(z?)*", "\\X", "\\X(z?)*"}) {
-      Pattern pattern = Pattern.compile("(?:(a?)?){12}" + suffix, 0, nfaOnly);
+    String chain = "(?:(a?)?){12}";
+    // Enclosing loops can revisit active alternatives and captures during a final empty iteration.
+    for (String regex :
+        new String[] {
+          chain + "a",
+          chain + "a(z?)*",
+          chain + "\\X",
+          chain + "\\X(z?)*",
+          "(?:" + chain + ")+",
+          "(?:" + chain + ")+?"
+        }) {
+      Pattern pattern = Pattern.compile(regex, 0, nfaOnly);
       Matcher matcher = pattern.matcher("a");
       long work = WorkCounter.countForTesting(() -> assertThat(matcher.matches()).isTrue());
       assertThat(work)
-          .as("suffix %s", suffix)
+          .as("pattern %s", regex)
           .isPositive()
           .isLessThan(64L * pattern.prog().size() * 2);
     }
