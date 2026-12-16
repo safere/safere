@@ -1979,8 +1979,12 @@ class DiagnosticsTest {
     Pattern pattern = Pattern.compile(regex, 0, options);
     PatternAnalysis analysis = pattern.analysis();
 
-    if (analysis.limitations().contains(PatternLimitation.LAZY_SEMANTICS_LIMIT_ONE_PASS)
-        || analysis.limitations().contains(PatternLimitation.NULLABLE_ALTERNATION_LIMITS_ONE_PASS)
+    // Lazy quantifiers rule out primary matching only: OnePass can still extract captures
+    // between bounds the DFA has fixed.
+    if (analysis.limitations().contains(PatternLimitation.LAZY_SEMANTICS_LIMIT_ONE_PASS)) {
+      assertThat(analysis.capabilities()).doesNotContain(PatternCapability.ONE_PASS_PRIMARY);
+    }
+    if (analysis.limitations().contains(PatternLimitation.NULLABLE_ALTERNATION_LIMITS_ONE_PASS)
         || analysis.limitations().contains(PatternLimitation.GRAPHEME_REQUIRES_EXACT_ENGINE)
         || analysis.captureCount() > OnePass.MAX_CAPTURE_GROUPS - 1
         || !options.onePass()) {
@@ -2051,6 +2055,9 @@ class DiagnosticsTest {
         Arguments.of("(a*|b)c", defaults, "ac", false, false),
         Arguments.of("^([a-z]+?)b$", defaults, "aab", false, false),
         Arguments.of("([a-z]+?)b", defaults, "aab", false, false),
+        Arguments.of("<([^>]*?)>", defaults, "<ab>", false, true),
+        Arguments.of("^b*x(?:(a)?b)*?y", defaults, "bxaby", false, true),
+        Arguments.of("k=(\\d+?);", defaults, "k=12;", false, true),
         Arguments.of("\\b{g}(a+)", defaults, "aaa", false, false),
         Arguments.of("(\\X)", defaults, "a", false, false),
         Arguments.of(
