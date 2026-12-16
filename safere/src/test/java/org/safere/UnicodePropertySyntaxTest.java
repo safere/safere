@@ -964,7 +964,7 @@ class UnicodePropertySyntaxTest {
 
     private static boolean acceptedByJdkScriptLookup(String name) {
       try {
-        Character.UnicodeScript.forName(name);
+        var unused = Character.UnicodeScript.forName(name);
         return true;
       } catch (IllegalArgumentException e) {
         return false;
