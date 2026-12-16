@@ -160,7 +160,9 @@ class LiteralAlternationUtf8Test {
 
   @Test
   void continuationCanUseLongLiteralsWhenTheDfaFillsItsCache() {
-    String regex = "banana|" + "a".repeat(4096) + "z|cherry";
+    // Exceed the 16 MiB DFA cache across its relaxed-reset allowance (1 + 3 generations) so the
+    // growing frontier falls back to the exact engine instead of converging in the DFA.
+    String regex = "banana|" + "a".repeat(8192) + "z|cherry";
     // Keep start acceleration from skipping the gap that fills the DFA cache.
     Pattern pattern =
         Pattern.compile(regex, 0, EnginePathOptions.builder().startAcceleration(false).build());
