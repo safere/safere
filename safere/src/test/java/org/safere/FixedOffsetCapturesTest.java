@@ -8,6 +8,7 @@ package org.safere;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.lang.reflect.Field;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /** Unit tests for {@link FixedOffsetCaptures} tables, rejection steps, and span guards. */
@@ -16,6 +17,22 @@ class FixedOffsetCapturesTest {
 
   private static Prog compileProg(String regex) {
     return Pattern.compile(regex).prog();
+  }
+
+  @Test
+  @Tag("work-counter")
+  void mustPassWorkScalesLinearlyWithPathsJoiningAtACapture() {
+    long small = captureMaskWork(200);
+    long large = captureMaskWork(800);
+    assertThat(small).isPositive();
+    assertThat(large).as("edge visits at 200 repetitions: %s", small).isLessThan(5 * small);
+  }
+
+  private static long captureMaskWork(int limit) {
+    // Each optional repetition can jump directly to the opening capture.
+    Prog prog = compileProg("a{0," + limit + "}(b)");
+    return WorkCounter.countCaptureMaskEdgesForTesting(
+        () -> assertThat(FixedOffsetCaptures.analyze(prog).derivableInBoth()).isTrue());
   }
 
   private static void assertTable(

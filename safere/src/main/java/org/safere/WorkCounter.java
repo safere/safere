@@ -14,6 +14,7 @@ final class WorkCounter {
   private static final class Counter {
     private long units;
     private long programPreparationUnits;
+    private long captureMaskEdges;
     private long forwardDfaSteps;
     private long innerLiteralProbes;
     private long startScanCalls;
@@ -68,6 +69,17 @@ final class WorkCounter {
 
   record StartAccelerationWork(
       long calls, long skippedUnits, long quarantines, int largestQuarantine) {}
+
+  static long countCaptureMaskEdgesForTesting(Runnable task) {
+    return count(task).captureMaskEdges;
+  }
+
+  static void recordCaptureMaskEdge() {
+    Counter counter = COUNTER.get();
+    if (counter != null) {
+      counter.captureMaskEdges++;
+    }
+  }
 
   static long countForTesting(Runnable task) {
     return count(task).units;

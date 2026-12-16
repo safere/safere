@@ -253,7 +253,7 @@ final class FixedOffsetCaptures {
     }
 
     // D4: participation (must-pass forward AND-dataflow over long masks).
-    if (!allUserCapturesMustPass(prog, live, predStart, predEdges, start, n, numRegs)) {
+    if (!allUserCapturesMustPass(prog, live, start, n, numRegs)) {
       return AnalysisResult.rejected(RejectionReason.D4_OPTIONAL_CAPTURE);
     }
 
@@ -362,76 +362,52 @@ final class FixedOffsetCaptures {
   }
 
   private static boolean allUserCapturesMustPass(
-      Prog prog, boolean[] live, int[] predStart, int[] predEdges, int start, int n, int numRegs) {
+      Prog prog, boolean[] live, int start, int n, int numRegs) {
     long allUserRegs = (numRegs == 64 ? -1L : (1L << numRegs) - 1L) & ~3L;
     long[] inMask = new long[n];
-    long[] outMask = new long[n];
-    for (int i = 1; i < n; i++) {
-      if (!live[i]) {
-        continue;
-      }
-      if (i == start) {
-        inMask[i] = 0L;
-        outMask[i] = captureGenMask(prog.inst(i));
-      } else {
-        inMask[i] = allUserRegs;
-        outMask[i] = allUserRegs;
-      }
-    }
+    Arrays.fill(inMask, allUserRegs);
+    inMask[start] = 0L;
 
     int[] queue = new int[n];
     boolean[] inQueue = new boolean[n];
     int qHead = 0;
     int qTail = 0;
-    Inst startInst = prog.inst(start);
-    int s0 = succ0(startInst, n);
-    int s1 = succ1(startInst, n);
-    if (s0 > 0 && live[s0] && s0 != start) {
-      queue[qTail++] = s0;
-      inQueue[s0] = true;
-    }
-    if (s1 > 0 && live[s1] && s1 != start && !inQueue[s1]) {
-      queue[qTail++] = s1;
-      inQueue[s1] = true;
-    }
+    queue[qTail++] = start;
+    inQueue[start] = true;
 
+    // Masks only lose bits. Intersect each changed output into its successors directly so a
+    // join with many incoming edges never rescans its predecessors. Each node can lose at most
+    // 62 bits, and each visit processes at most two edges.
     while (qHead != qTail) {
       int u = queue[qHead++];
       if (qHead == n) {
         qHead = 0;
       }
       inQueue[u] = false;
-
-      long nextIn = allUserRegs;
-      for (int e = predStart[u]; e < predStart[u + 1]; e++) {
-        int p = predEdges[e];
-        if (live[p]) {
-          nextIn &= outMask[p];
+      Inst inst = prog.inst(u);
+      long out = inMask[u] | captureGenMask(inst);
+      for (int edge = 0; edge < 2; edge++) {
+        int v = edge == 0 ? succ0(inst, n) : succ1(inst, n);
+        if (v <= 0 || !live[v]) {
+          continue;
         }
-      }
-      if (nextIn != inMask[u]) {
-        inMask[u] = nextIn;
-        outMask[u] = nextIn | captureGenMask(prog.inst(u));
-        Inst inst = prog.inst(u);
-        int v0 = succ0(inst, n);
-        int v1 = succ1(inst, n);
-        if (v0 > 0 && live[v0] && v0 != start && !inQueue[v0]) {
-          queue[qTail++] = v0;
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.recordCaptureMaskEdge();
+        }
+        long next = inMask[v] & out;
+        if (next == inMask[v]) {
+          continue;
+        }
+        inMask[v] = next;
+        if (!inQueue[v]) {
+          queue[qTail++] = v;
           if (qTail == n) {
             qTail = 0;
           }
-          inQueue[v0] = true;
-        }
-        if (v1 > 0 && live[v1] && v1 != start && !inQueue[v1]) {
-          queue[qTail++] = v1;
-          if (qTail == n) {
-            qTail = 0;
-          }
-          inQueue[v1] = true;
+          inQueue[v] = true;
         }
       }
     }
-
     for (int i = 1; i < n; i++) {
       if (live[i] && prog.inst(i).op == InstOp.MATCH) {
         if ((inMask[i] & allUserRegs) != allUserRegs) {
