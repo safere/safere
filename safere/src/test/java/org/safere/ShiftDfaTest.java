@@ -320,4 +320,119 @@ class ShiftDfaTest {
         .isNotInstanceOf(Matcher.ShiftDfaPreparedRunner.class);
     assertThat(pattern.shiftDfaAnalyzed()).isFalse();
   }
+
+  private static Prog buildSingleFoldedRangeProg(int lo, int hi) {
+    Prog prog = new Prog();
+    int fail = prog.allocInst();
+    prog.mutableInst(fail).initFail();
+    int range = prog.allocInst();
+    int match = prog.allocInst();
+    prog.mutableInst(range).initCharRange(lo, hi, true, match);
+    prog.mutableInst(match).initMatch(0);
+    prog.setStart(range);
+    prog.setStartUnanchored(range);
+    prog.setNumCaptures(1);
+    prog.freeze();
+    return prog;
+  }
+
+  @Test
+  void foldedAsciiCharRangeMatchesBothCasesOnStringAndUtf8() {
+    ShiftDfa dfa = ShiftDfa.compile(buildSingleFoldedRangeProg('a', 'c'));
+    assertThat(dfa).isNotNull();
+    for (int c = 0; c < 128; c++) {
+      boolean expected = (c >= 'a' && c <= 'c') || (c >= 'A' && c <= 'C');
+      String input = Character.toString(c);
+      assertThat(dfa.matches(input, 0, 1)).as("String U+%04X", c).isEqualTo(expected);
+      byte[] bytes = input.getBytes(UTF_8);
+      assertThat(dfa.matches(new Utf8InputScanner(bytes, 0, bytes.length), 0, bytes.length))
+          .as("UTF-8 U+%04X", c)
+          .isEqualTo(expected);
+    }
+    assertThat(dfa.matches("\u00E0", 0, 1)).isFalse();
+  }
+
+  @Test
+  void foldedAsciiLiteralProgramMatchesMixedCaseSequence() {
+    int foldUnicode = ParseFlags.FOLD_CASE | ParseFlags.UNICODE_CASE;
+    Regexp ast =
+        Regexp.concat(
+            List.of(
+                Regexp.plus(Regexp.literal('a', foldUnicode), 0), Regexp.literal('b', foldUnicode)),
+            0);
+    ShiftDfa dfa = ShiftDfa.compile(Compiler.compile(ast));
+    assertThat(dfa).isNotNull();
+    for (String matching : List.of("ab", "AB", "AAB", "aAb", "aaaB")) {
+      assertThat(dfa.matches(matching, 0, matching.length())).as(matching).isTrue();
+      byte[] bytes = matching.getBytes(UTF_8);
+      assertThat(dfa.matches(new Utf8InputScanner(bytes, 0, bytes.length), 0, bytes.length))
+          .as("UTF-8 %s", matching)
+          .isTrue();
+    }
+    assertThat(dfa.matches("AA", 0, 2)).isFalse();
+    assertThat(dfa.matches("AAC", 0, 3)).isFalse();
+  }
+
+  @Test
+  void foldedCharRangeWithNonAsciiOrbitIsRejected() {
+    assertThat(ShiftDfa.compile(buildSingleFoldedRangeProg('k', 'k'))).isNull();
+    assertThat(ShiftDfa.compile(buildSingleFoldedRangeProg('K', 'K'))).isNull();
+    assertThat(ShiftDfa.compile(buildSingleFoldedRangeProg('s', 's'))).isNull();
+    assertThat(ShiftDfa.compile(buildSingleFoldedRangeProg('S', 'S'))).isNull();
+    assertThat(ShiftDfa.compile(buildSingleFoldedRangeProg('a', 'z'))).isNull();
+  }
+
+  @Test
+  void foldedCaselessAsciiRangeStillCompilesToShiftDfa() {
+    ShiftDfa dfa = ShiftDfa.compile(buildSingleFoldedRangeProg('0', '9'));
+    assertThat(dfa).isNotNull();
+    assertThat(dfa.matches("5", 0, 1)).isTrue();
+    assertThat(dfa.matches("a", 0, 1)).isFalse();
+  }
+
+  @Test
+  void unicodeCaseInsensitiveAsciiPatternMatchesMixedCase() {
+    Pattern pattern = Pattern.compile("(?iu)a+b");
+    assertThat(pattern.matcher("AAB").matches()).isTrue();
+    assertThat(pattern.matcher(Utf8Input.trusted("AAB".getBytes(UTF_8))).matches()).isTrue();
+    assertThat(pattern.matcher("AABx").lookingAt()).isTrue();
+    assertThat(pattern.matcher(Utf8Input.trusted("AABx".getBytes(UTF_8))).lookingAt()).isTrue();
+  }
+
+  @Test
+  void unicodeCaseInsensitiveKelvinSignMatches() {
+    Pattern pattern = Pattern.compile("(?iu)k+");
+    assertThat(pattern.matcher("\u212A").matches()).isTrue();
+    assertThat(pattern.matcher(Utf8Input.trusted("\u212A".getBytes(UTF_8))).matches()).isTrue();
+    assertThat(pattern.matcher("\u212AkK").matches()).isTrue();
+    assertThat(pattern.matcher("\u212Ax").lookingAt()).isTrue();
+  }
+
+  @Test
+  void unicodeCaseInsensitiveLongSMatches() {
+    Pattern pattern = Pattern.compile("(?iu)s+");
+    assertThat(pattern.matcher("\u017F").matches()).isTrue();
+    assertThat(pattern.matcher(Utf8Input.trusted("\u017F".getBytes(UTF_8))).matches()).isTrue();
+    assertThat(pattern.matcher("\u017FsS").matches()).isTrue();
+    assertThat(pattern.matcher("\u017Fx").lookingAt()).isTrue();
+  }
+
+  @Test
+  void unicodeCaseInsensitiveDottedAndDotlessIMatches() {
+    Pattern pattern = Pattern.compile("(?iu)i+");
+    assertThat(pattern.matcher("\u0130").matches()).isTrue();
+    assertThat(pattern.matcher(Utf8Input.trusted("\u0130".getBytes(UTF_8))).matches()).isTrue();
+    assertThat(pattern.matcher("\u0131").matches()).isTrue();
+    assertThat(pattern.matcher(Utf8Input.trusted("\u0131".getBytes(UTF_8))).matches()).isTrue();
+    assertThat(pattern.matcher("\u0130\u0131iI").matches()).isTrue();
+  }
+
+  @Test
+  void asciiCaseInsensitiveCharClassMatchesStringAndUtf8() {
+    Pattern pattern = Pattern.compile("(?i)[a-c]+");
+    assertThat(pattern.matcher("AbC").matches()).isTrue();
+    assertThat(pattern.matcher(Utf8Input.trusted("AbC".getBytes(UTF_8))).matches()).isTrue();
+    assertThat(pattern.matcher("AbC!").lookingAt()).isTrue();
+    assertThat(pattern.matcher(Utf8Input.trusted("AbC!".getBytes(UTF_8))).lookingAt()).isTrue();
+  }
 }

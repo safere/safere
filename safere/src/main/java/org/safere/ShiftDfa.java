@@ -206,6 +206,9 @@ final class ShiftDfa {
       Inst ip = prog.inst(id);
       if (ip.opCode == InstOp.OP_CHAR_RANGE) {
         addAsciiBoundaries(boundary, ip.lo, ip.hi);
+        if (ip.foldCase && ip.hi < 128) {
+          addAsciiCaseFoldBoundaries(boundary, ip.lo, ip.hi);
+        }
       } else if (ip.opCode == InstOp.OP_CHAR_CLASS && ip.ranges != null) {
         for (int i = 0; i < ip.ranges.length && ip.ranges[i] < 128; i += 2) {
           addAsciiBoundaries(boundary, ip.ranges[i], ip.ranges[i + 1]);
@@ -227,6 +230,34 @@ final class ShiftDfa {
       boundary[Math.max(0, lo)] = true;
       boundary[Math.min(127, hi) + 1] = true;
     }
+  }
+
+  private static void addAsciiCaseFoldBoundaries(boolean[] boundary, int lo, int hi) {
+    for (int cp = Math.max(0, lo); cp <= hi; cp++) {
+      int folded = Inst.simpleFold(cp);
+      while (folded != cp) {
+        addAsciiBoundaries(boundary, folded, folded);
+        folded = Inst.simpleFold(folded);
+      }
+    }
+  }
+
+  private static boolean hasNonAsciiMatch(Inst ip) {
+    if (ip.hi >= 128) {
+      return true;
+    } else if (!ip.foldCase) {
+      return false;
+    }
+    for (int cp = Math.max(0, ip.lo); cp <= ip.hi; cp++) {
+      int folded = Inst.simpleFold(cp);
+      while (folded != cp) {
+        if (folded >= 128) {
+          return true;
+        }
+        folded = Inst.simpleFold(folded);
+      }
+    }
+    return false;
   }
 
   private static boolean hasMatch(Prog prog, int[] insts) {
@@ -289,8 +320,8 @@ final class ShiftDfa {
           }
           case InstOp.OP_NOP, InstOp.OP_CAPTURE, InstOp.OP_LOOP_ENTER -> stack[stackTop++] = ip.out;
           case InstOp.OP_CHAR_RANGE -> {
-            if (ip.hi >= 128) {
-              return false; // Non-ASCII character range not supported in ShiftDfa
+            if (hasNonAsciiMatch(ip)) {
+              return false; // Non-ASCII range or fold closure not supported in ShiftDfa
             }
             frontier[frontierSize++] = id;
           }
@@ -317,7 +348,7 @@ final class ShiftDfa {
       for (int id : currentInsts) {
         Inst ip = prog.inst(id);
         if (ip.opCode == InstOp.OP_CHAR_RANGE) {
-          if (ip.lo <= c && c <= ip.hi) {
+          if (ip.matchesChar(c)) {
             stack[stackTop++] = ip.out;
           }
         } else if (ip.opCode == InstOp.OP_CHAR_CLASS) {
