@@ -64,13 +64,18 @@ final class ShiftDfa {
   /**
    * Attempts to compile the compiled {@link Prog} into a 64-bit {@link ShiftDfa}.
    *
+   * <p>The automaton reports only whether the whole input matches. User capture groups are treated
+   * as epsilon transitions, so a program with groups is accepted only when {@code
+   * capturesDerivable} says the caller can derive every group from the group-zero bounds.
+   *
    * @param prog the compiled NFA program
+   * @param capturesDerivable whether every user group is a fixed offset from group zero
    * @return a compiled {@link ShiftDfa} if the DFA determinizes to &le; 10 states, or {@code null}
    *     if it exceeds 10 states or contains unsupported constructs.
    */
-  static ShiftDfa compile(Prog prog) {
-    if (prog == null || prog.numCaptures() > 1) {
-      return null; // Only group 0 supported
+  static ShiftDfa compile(Prog prog, boolean capturesDerivable) {
+    if (prog == null || (prog.numCaptures() > 1 && !capturesDerivable)) {
+      return null;
     }
     if (prog.hasGraphemeSemantics()
         || prog.hasWordBoundary()

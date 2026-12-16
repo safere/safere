@@ -240,20 +240,29 @@ class FixedOffsetCapturesTest {
     assertThat(word.fixedOffsetCapturesAnalyzed()).isTrue();
 
     // When OnePass is not built eagerly at compile time, resolving derivable captures avoids
-    // triggering OnePass construction altogether.
+    // triggering OnePass construction altogether. A captured literal is analyzed at compile time
+    // because derivable captures let it keep the literal runner.
     Pattern literal = Pattern.compile("(hello)");
-    assertThat(literal.fixedOffsetCapturesAnalyzed()).isFalse();
+    assertThat(literal.fixedOffsetCapturesAnalyzed()).isTrue();
     assertThat(literal.onePassAnalyzed()).isFalse();
 
     Matcher literalMatcher = literal.matcher("xx hello yy");
     assertThat(literalMatcher.find()).isTrue();
     assertThat(literalMatcher.group()).isEqualTo("hello");
-    assertThat(literal.fixedOffsetCapturesAnalyzed()).isFalse();
     assertThat(literal.onePassAnalyzed()).isFalse();
 
     assertThat(literalMatcher.group(1)).isEqualTo("hello");
-    assertThat(literal.fixedOffsetCapturesAnalyzed()).isTrue();
     assertThat(literal.onePassAnalyzed()).isFalse();
+
+    // Patterns that no group-zero runner can take (not a literal, and too long for ShiftDfa) stay
+    // lazy.
+    Pattern infix = Pattern.compile("prefix([a-z]+)suffix");
+    assertThat(infix.fixedOffsetCapturesAnalyzed()).isFalse();
+    Matcher infixMatcher = infix.matcher("xx prefixabcsuffix");
+    assertThat(infixMatcher.find()).isTrue();
+    assertThat(infix.fixedOffsetCapturesAnalyzed()).isFalse();
+    assertThat(infixMatcher.group(1)).isEqualTo("abc");
+    assertThat(infix.fixedOffsetCapturesAnalyzed()).isTrue();
   }
 
   @Test

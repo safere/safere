@@ -19,7 +19,11 @@ record EnginePathContract(
   private static final List<EnginePathContract> ALL =
       List.of(
           // Describes the authoritative whole-pattern literal fast paths (LiteralPreparedRunner,
-          // literal replace/split) and LiteralAlternation, which require no user captures. The
+          // literal replace/split) and LiteralAlternation. The runners publish only group zero, so
+          // they require no user groups, or groups that are all fixed offsets from group zero in
+          // both representations; those captures are deferred and derived on demand. Literal
+          // replace and split read only group zero and leave group resolution to the deferred
+          // path. The
           // same EnginePathOptions.literalFastPaths() switch also gates literal-based
           // RejectPrefilter variants (Literal, DisjointLiterals, EndAnchoredSuffix) and
           // InnerLiteralSearch narrowing in the forward DFA, which act as filters and apply to
@@ -30,8 +34,9 @@ record EnginePathContract(
               EnumSet.of(
                   ResultAuthority.NO_MATCH,
                   ResultAuthority.GROUP_ZERO,
+                  ResultAuthority.DEFERRED_CAPTURES,
                   ResultAuthority.SEARCH_CURSOR),
-              EnumSet.of(SemanticGuard.NO_USER_CAPTURES)),
+              EnumSet.of(SemanticGuard.FIXED_OFFSET_CAPTURES)),
           new EnginePathContract(
               EnginePath.CHAR_CLASS_MATCH_FAST_PATHS,
               EnginePathRole.AUTHORITATIVE_PRODUCER,
@@ -63,8 +68,14 @@ record EnginePathContract(
           new EnginePathContract(
               EnginePath.SHIFT_DFA,
               EnginePathRole.GUARDED_OPTIMIZATION,
-              EnumSet.of(ResultAuthority.NO_MATCH, ResultAuthority.GROUP_ZERO),
-              EnumSet.of(SemanticGuard.WHOLE_PATTERN_SHAPE, SemanticGuard.BOUNDED_STATE)),
+              EnumSet.of(
+                  ResultAuthority.NO_MATCH,
+                  ResultAuthority.GROUP_ZERO,
+                  ResultAuthority.DEFERRED_CAPTURES),
+              EnumSet.of(
+                  SemanticGuard.WHOLE_PATTERN_SHAPE,
+                  SemanticGuard.BOUNDED_STATE,
+                  SemanticGuard.FIXED_OFFSET_CAPTURES)),
           new EnginePathContract(
               EnginePath.ONE_PASS,
               EnginePathRole.GUARDED_OPTIMIZATION,

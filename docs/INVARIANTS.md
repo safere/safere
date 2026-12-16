@@ -159,6 +159,14 @@ derivable in only one representation (for example UTF-16 but not UTF-8),
 accessing inner captures through the non-derivable representation still records
 the shared `Pattern` hint.
 
+Group-zero producers (the literal, literal-alternation, and ShiftDfa runners)
+may run for a pattern with user groups only when the analysis derives every
+group in both representations, since one prepared runner serves String and
+UTF-8 matchers. They publish exact group-zero bounds and leave inner captures
+unresolved, so the first inner-capture read derives them. Opaque-region
+`matches()` and `lookingAt()` resolve captures before restoring the full input,
+so they derive within the operation.
+
 Capture consumption history is an adaptive Pattern hint, independent of whether
 captures were already resolved. Group-zero access and internal bookkeeping do
 not imply inner-capture demand. Known operation requirements have operation

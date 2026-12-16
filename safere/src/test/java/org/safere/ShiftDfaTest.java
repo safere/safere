@@ -18,7 +18,7 @@ class ShiftDfaTest {
   private static ShiftDfa compile(String regex, int flags) {
     Regexp ast = Parser.parse(regex, flags);
     Prog prog = Compiler.compile(ast);
-    return ShiftDfa.compile(prog);
+    return ShiftDfa.compile(prog, false);
   }
 
   private static ShiftDfa compile(String regex) {
@@ -338,7 +338,7 @@ class ShiftDfaTest {
 
   @Test
   void foldedAsciiCharRangeMatchesBothCasesOnStringAndUtf8() {
-    ShiftDfa dfa = ShiftDfa.compile(buildSingleFoldedRangeProg('a', 'c'));
+    ShiftDfa dfa = ShiftDfa.compile(buildSingleFoldedRangeProg('a', 'c'), false);
     assertThat(dfa).isNotNull();
     for (int c = 0; c < 128; c++) {
       boolean expected = (c >= 'a' && c <= 'c') || (c >= 'A' && c <= 'C');
@@ -360,7 +360,7 @@ class ShiftDfaTest {
             List.of(
                 Regexp.plus(Regexp.literal('a', foldUnicode), 0), Regexp.literal('b', foldUnicode)),
             0);
-    ShiftDfa dfa = ShiftDfa.compile(Compiler.compile(ast));
+    ShiftDfa dfa = ShiftDfa.compile(Compiler.compile(ast), false);
     assertThat(dfa).isNotNull();
     for (String matching : List.of("ab", "AB", "AAB", "aAb", "aaaB")) {
       assertThat(dfa.matches(matching, 0, matching.length())).as(matching).isTrue();
@@ -375,16 +375,16 @@ class ShiftDfaTest {
 
   @Test
   void foldedCharRangeWithNonAsciiOrbitIsRejected() {
-    assertThat(ShiftDfa.compile(buildSingleFoldedRangeProg('k', 'k'))).isNull();
-    assertThat(ShiftDfa.compile(buildSingleFoldedRangeProg('K', 'K'))).isNull();
-    assertThat(ShiftDfa.compile(buildSingleFoldedRangeProg('s', 's'))).isNull();
-    assertThat(ShiftDfa.compile(buildSingleFoldedRangeProg('S', 'S'))).isNull();
-    assertThat(ShiftDfa.compile(buildSingleFoldedRangeProg('a', 'z'))).isNull();
+    assertThat(ShiftDfa.compile(buildSingleFoldedRangeProg('k', 'k'), false)).isNull();
+    assertThat(ShiftDfa.compile(buildSingleFoldedRangeProg('K', 'K'), false)).isNull();
+    assertThat(ShiftDfa.compile(buildSingleFoldedRangeProg('s', 's'), false)).isNull();
+    assertThat(ShiftDfa.compile(buildSingleFoldedRangeProg('S', 'S'), false)).isNull();
+    assertThat(ShiftDfa.compile(buildSingleFoldedRangeProg('a', 'z'), false)).isNull();
   }
 
   @Test
   void foldedCaselessAsciiRangeStillCompilesToShiftDfa() {
-    ShiftDfa dfa = ShiftDfa.compile(buildSingleFoldedRangeProg('0', '9'));
+    ShiftDfa dfa = ShiftDfa.compile(buildSingleFoldedRangeProg('0', '9'), false);
     assertThat(dfa).isNotNull();
     assertThat(dfa.matches("5", 0, 1)).isTrue();
     assertThat(dfa.matches("a", 0, 1)).isFalse();

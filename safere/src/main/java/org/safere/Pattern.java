@@ -168,6 +168,14 @@ public final class Pattern implements Serializable {
   private final transient InnerLiteralSearch innerLiteralSearch;
 
   /**
+   * Whether the literal, literal-alternation, and ShiftDfa runners may run for this pattern. They
+   * publish only group zero, so this holds when the pattern has no user groups, or when every group
+   * is a fixed offset from group zero in both representations ({@link FixedOffsetCaptures}) and the
+   * captures resolve lazily from those bounds.
+   */
+  private final transient boolean capturesAdmitFastPaths;
+
+  /**
    * Reverse-inner literal search plan, or null. Built after the find plan, from the same simplified
    * AST the start plan comes from. It leaves the start plan and the find plan unchanged; when set,
    * the default prepared runner is wrapped in a {@link Matcher.ReverseInnerPreparedRunner}.
@@ -456,15 +464,22 @@ public final class Pattern implements Serializable {
                 && !lit.foldCase()
             ? InnerLiteralSearch.compile(ast, rejectPrefilter)
             : null;
+    boolean literalAlternationShape =
+        this.matchDescriptor.literalMatch() == null
+            && this.multiAnchor.startPlan() instanceof MultiAnchorDescriptor.StartPlan.MultiLiteral
+            && (rejectPrefilter == null
+                || rejectPrefilter instanceof RejectPrefilter.DisjointLiterals);
+    // Analyze captures eagerly only for the small programs these runners accept.
+    this.capturesAdmitFastPaths =
+        numGroups() == 0
+            || (((enginePathOptions.literalFastPaths()
+                        && (this.matchDescriptor.literalMatch() != null || literalAlternationShape))
+                    || shiftDfaShape())
+                && fixedOffsetCaptures().derivableInBoth());
     // The literal-alternation runner skips canReject on its initial String find().
     // The filter's type still selects its window policy; fallback operations retain the filter.
     this.literalAlternation =
-        numGroups() == 0
-                && this.matchDescriptor.literalMatch() == null
-                && this.multiAnchor.startPlan()
-                    instanceof MultiAnchorDescriptor.StartPlan.MultiLiteral
-                && (rejectPrefilter == null
-                    || rejectPrefilter instanceof RejectPrefilter.DisjointLiterals)
+        literalAlternationShape && capturesAdmitFastPaths
             ? LiteralAlternation.compile(
                 ast,
                 rejectPrefilter instanceof RejectPrefilter.DisjointLiterals,
@@ -584,6 +599,10 @@ public final class Pattern implements Serializable {
    */
   private boolean defaultFindUsuallyRunsForwardDfa() {
     Matcher.PreparedMatchRunner runner = defaultPreparedMatchRunner;
+    if (runner instanceof Matcher.LazyShiftDfaPreparedRunner lazyShiftDfa) {
+      // ShiftDfa serves only matches(); find() runs the wrapped runner.
+      runner = lazyShiftDfa.fallback();
+    }
     if (runner instanceof Matcher.LiteralPreparedRunner
         || runner instanceof Matcher.LiteralAlternationPreparedRunner
         || runner instanceof Matcher.KeywordAlternationPreparedRunner) {
@@ -602,8 +621,8 @@ public final class Pattern implements Serializable {
   }
 
   private static boolean canUseLiteralPreparedRunner(
-      String literal, int numCaptures, EnginePathOptions enginePathOptions) {
-    return enginePathOptions.literalFastPaths() && literal != null && numCaptures == 1;
+      String literal, boolean capturesAdmitFastPaths, EnginePathOptions enginePathOptions) {
+    return enginePathOptions.literalFastPaths() && literal != null && capturesAdmitFastPaths;
   }
 
   /**
@@ -1842,7 +1861,7 @@ public final class Pattern implements Serializable {
 
   private Matcher.PreparedMatchRunner createBasePreparedRunner(boolean regionActive) {
     String literal = matchDescriptor.literalMatch();
-    if (canUseLiteralPreparedRunner(literal, prog.numCaptures(), enginePathOptions)) {
+    if (canUseLiteralPreparedRunner(literal, capturesAdmitFastPaths, enginePathOptions)) {
       return new Matcher.LiteralPreparedRunner(
           literal,
           matchDescriptor.literalFoldCase(),
@@ -2273,9 +2292,9 @@ public final class Pattern implements Serializable {
 
   /**
    * Cheap conservative upper bound on {@code shiftDfa() != null}. Uses only properties known
-   * without running {@link ShiftDfa#compile(Prog)} so that choosing a prepared runner does not
-   * build {@link ShiftDfa}; {@link Matcher.LazyShiftDfaPreparedRunner} compiles {@link ShiftDfa}
-   * lazily on the first {@code matches()} call.
+   * without running {@link ShiftDfa#compile(Prog, boolean)} so that choosing a prepared runner does
+   * not build {@link ShiftDfa}; {@link Matcher.LazyShiftDfaPreparedRunner} compiles {@link
+   * ShiftDfa} lazily on the first {@code matches()} call.
    */
   private boolean mayUseShiftDfa() {
     ShiftDfaAnalysis analysis = shiftDfaAnalysis;
@@ -2284,11 +2303,14 @@ public final class Pattern implements Serializable {
     }
     boolean literalSupersedesShiftDfa =
         canUseLiteralPreparedRunner(
-                matchDescriptor.literalMatch(), prog.numCaptures(), enginePathOptions)
+                matchDescriptor.literalMatch(), capturesAdmitFastPaths, enginePathOptions)
             && !matchDescriptor.literalFoldCase();
+    return !literalSupersedesShiftDfa && capturesAdmitFastPaths && shiftDfaShape();
+  }
+
+  /** Returns whether the program has a shape {@link ShiftDfa#compile} may accept. */
+  private boolean shiftDfaShape() {
     return enginePathOptions.shiftDfa()
-        && !literalSupersedesShiftDfa
-        && prog.numCaptures() == 1
         && astAnalysis.minMatchLength() < ShiftDfa.MAX_STATES
         && !prog.hasGraphemeSemantics()
         && !prog.hasWordBoundary()
@@ -2303,7 +2325,8 @@ public final class Pattern implements Serializable {
       synchronized (this) {
         analysis = shiftDfaAnalysis;
         if (analysis == null) {
-          ShiftDfa compiled = mayUseShiftDfa() ? ShiftDfa.compile(prog) : null;
+          ShiftDfa compiled =
+              mayUseShiftDfa() ? ShiftDfa.compile(prog, capturesAdmitFastPaths) : null;
           analysis = compiled != null ? new ShiftDfaAnalysis(compiled) : ShiftDfaAnalysis.DISABLED;
           shiftDfaAnalysis = analysis;
         }
