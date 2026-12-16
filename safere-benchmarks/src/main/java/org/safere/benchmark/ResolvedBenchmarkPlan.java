@@ -406,12 +406,18 @@ final class ResolvedBenchmarkPlan {
     if (workload.expected() != null) {
       JsonObject expected = new JsonObject();
       expected.addProperty("type", workload.expected().type().jsonName());
-      // Java adapters return String even when the input is UTF-8. .NET also uses UTF-16.
       Integer bytes = workload.expected().utf8Bytes();
-      if (bytes != null && Set.of("cpp", "go", "rust").contains(engine.runner())) {
-        expected.addProperty("value", bytes);
-      } else {
+      if (bytes == null) {
         expected.add("value", workload.expected().value());
+      } else {
+        switch (engine.runner()) {
+          case "cpp", "go", "rust" -> expected.addProperty("value", bytes);
+          // Java adapters return captures as String even when the input is UTF-8.
+          case "java", "dotnet" -> expected.add("value", workload.expected().value());
+          default ->
+              throw new IllegalArgumentException(
+                  "Unknown capture length units for runner " + engine.runner());
+        }
       }
       entry.add("expected", expected);
     }
