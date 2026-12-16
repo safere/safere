@@ -1838,7 +1838,8 @@ class DiagnosticsTest {
     Pattern unanchoredKeywordPattern = Pattern.compile("(?i)\\b(you|your)\\b");
     assertThat(unanchoredKeywordPattern.matcher("nothing matching here").find()).isFalse();
 
-    // The whole-input form rejects on its required class; the other form runs the forward DFA.
+    // The whole-input form rejects on its factored inner literal accelerator; the other form runs
+    // the forward DFA.
     for (Pattern pattern : List.of(wholeInputKeywordPattern, unanchoredKeywordPattern)) {
       assertThat(operationsFor(pattern))
           .singleElement()
@@ -1847,7 +1848,7 @@ class DiagnosticsTest {
             assertThat(event.boundaryStrategy())
                 .isEqualTo(
                     pattern == wholeInputKeywordPattern
-                        ? MatchStrategy.CHARACTER_CLASS
+                        ? MatchStrategy.LITERAL
                         : MatchStrategy.DFA);
             assertThat(event.captureStrategy()).isEqualTo(MatchStrategy.NONE);
             assertThat(event.captureMode()).isEqualTo(CaptureMode.NONE);

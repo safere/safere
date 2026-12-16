@@ -784,7 +784,7 @@ class Utf8DiagnosticsTest {
         .singleElement()
         .satisfies(event -> {
           assertThat(event.outcome()).isEqualTo(MatchOutcome.NO_MATCH);
-          assertThat(event.boundaryStrategy()).isEqualTo(MatchStrategy.CHARACTER_CLASS);
+          assertThat(event.boundaryStrategy()).isEqualTo(MatchStrategy.LITERAL);
           assertThat(event.captureStrategy()).isEqualTo(MatchStrategy.NONE);
           assertThat(event.captureMode()).isEqualTo(CaptureMode.NONE);
         });
