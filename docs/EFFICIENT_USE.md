@@ -10,11 +10,13 @@ do, and which operation is called. For how SafeRE executes a match, see
 ## Compile each pattern once
 
 `Pattern.compile` does more work in SafeRE than in `java.util.regex`. It
-analyzes the pattern and prepares automata and search accelerators so that
-later matches are fast. Most of that work happens when the pattern is compiled;
-the rest happens the first time an operation needs it, and is then shared by
-every thread that uses the pattern. All of it is repeated every time a pattern
-is compiled. A compiled `Pattern` is immutable and can be shared between
+parses and simplifies the pattern, compiles the base automaton, and prepares
+search descriptors so that later matches are fast. Heavier derived execution
+tables (flattened DFA programs, equivalence-class setups, `OnePass`, and the
+reverse DFA bundle) are built on first relevant use, shared by every thread
+that uses the pattern, and held via soft references so they can be reclaimed
+under memory pressure. All of that work is repeated every time a pattern is
+compiled. A compiled `Pattern` is immutable and can be shared between
 threads; a `Matcher` cannot.
 
 For a fixed regex, store the pattern in a `static final` field, so it is

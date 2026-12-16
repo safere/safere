@@ -76,8 +76,15 @@ short-lived patterns can benefit when unused preparation is avoided. See
 Decide initialization for each artifact from the operations and engine paths that can actually
 reach it:
 
-- Prepare the common search and capture paths eagerly by default. First `find()` and `group()`
-  latency matter; a lower compile time alone does not justify moving their required work.
+- Keep compiled `Pattern` live heap small by building the base `Prog` and lightweight search
+  descriptors eagerly while deferring heavy derived execution tables (`flatProg`,
+  `forwardDfaSetup`, `OnePass`, `ShiftDfa`, and the reverse DFA bundle) until first relevant use,
+  and holding them behind `SoftReference` alongside strong negative-analysis flags (except
+  `ShiftDfa`, which stays strongly referenced once resolved because it is bounded to at most 10
+  ASCII states and sits on a nanosecond-scale `matches()` fast path) so idle cached patterns can
+  be reclaimed without retrying failed analyses. For patterns with loop registers,
+  `forwardDfaSupported` and `dfaGroupZeroReliable` are still computed during construction, while
+  the resulting `flatDfaProg` is held softly and rebuilt if reclaimed.
 - API- or path-specific artifacts may be built on first relevant use. A conditional reverse search
   is one such path even though it is reached through `find()`. Explain which callers avoid the work
   and which callers incur it later; the presence of an eligible engine does not mean every caller
@@ -126,12 +133,13 @@ Accepted implementations illustrate the boundaries:
 | [#987: literal runners](https://github.com/safere/safere/pull/987#pullrequestreview-5481319501) | Defer forward preparation bypassed by the literal search runner while preserving other operations and concurrency. |
 | [#1011: ShiftDfa](https://github.com/safere/safere/pull/1011#pullrequestreview-5677115296) | Whole-input-only preparation can be lazy; preserve other APIs' fallbacks and check compile-plus-first-`matches()` and repeated `matches()`. |
 | Reverse-inner search | Compile the reversed prefix program eagerly to enforce `MAX_PREFIX_PROGRAM_SIZE`, and defer `Dfa.Setup` and per-thread DFA lookup until the first DFA-mode literal hit needs them. Scope v1 to patterns whose start plan has no inner-literal accelerator (`None` and `CharClass`), leaving `LeadingExpansion` and `FixedOffset` on their existing paths, and isolate execution in `Matcher.ReverseInnerPreparedRunner` so `Matcher.doFindCore` stays unchanged. |
+| [#1371: lazy, soft derived tables](https://github.com/safere/safere/issues/1371) | Defer `flatProg`, `forwardDfaSetup`, and `OnePass` in `Pattern`'s constructor alongside the reverse DFA bundle, and hold them (plus loop-register `flatDfaProg` and `ReverseInnerSearch`'s prefix `Dfa.Setup`) behind `SoftReference` with strong memoized eligibility flags; keep `ShiftDfa` lazy and strongly referenced after resolution because wrapping it in `SoftReference` added ~2 ns/call on short `matches()`. Cuts compiled retained heap on idle cached patterns (and avoids building `forwardDfaSetup` when `StartRegisterSearch` handles `find()`), trading small first-use preparation cost. |
 
 The [ShiftDfa follow-up](https://github.com/safere/safere/pull/1011#issuecomment-6439548353) removed
 measured steady-state overhead by replacing the lazy runner after resolution, including failed
-construction. These decisions permit selective laziness; they do not authorize a general transfer
-of preparation costs into first execution. Reversing the latency priority needs a separate design
-discussion.
+construction. Note that [#1371](https://github.com/safere/safere/issues/1371) updated the earlier
+#545/#970 default of eagerly preparing common search artifacts so compiled `Pattern` instances stay
+compact when cached or matched through paths that never consume those tables.
 
 ## Execution strategies
 

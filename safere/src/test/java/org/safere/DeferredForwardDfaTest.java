@@ -8,6 +8,7 @@ package org.safere;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.lang.ref.SoftReference;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
@@ -20,9 +21,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
- * Patterns whose default {@code find()} runner never runs the forward DFA build its program and
- * setup on first use. Each test compiles a fresh pattern and starts with an operation other than
- * String {@code find()}, so that operation is the one that builds the DFA.
+ * Derived forward DFA artifacts are built on first use across runners. Each test compiles a fresh
+ * pattern and starts with an operation other than String {@code find()}, so that operation is the
+ * one that builds the DFA when needed.
  */
 @DisabledForCrosscheck("inspects deferred engine preparation and compares with the JDK")
 class DeferredForwardDfaTest {
@@ -73,11 +74,13 @@ class DeferredForwardDfaTest {
     return TEXTS.stream().filter(t -> t.length() < 1_000).toList();
   }
 
-  private static Object field(Pattern pattern, String name) throws ReflectiveOperationException {
+  private static Object cachedField(Pattern pattern, String name)
+      throws ReflectiveOperationException {
     // Inspect fields directly: accessors would build deferred artifacts.
     Field field = Pattern.class.getDeclaredField(name);
     field.setAccessible(true);
-    return field.get(pattern);
+    Object value = field.get(pattern);
+    return value instanceof SoftReference<?> ref ? ref.get() : value;
   }
 
   @Test
@@ -102,25 +105,21 @@ class DeferredForwardDfaTest {
     for (String regex : PATTERNS) {
       Pattern pattern = Pattern.compile(regex);
       assertThat(pattern.forwardDfaSupported()).as(regex).isTrue();
-      assertThat(field(pattern, "forwardDfaSetup")).as(regex).isNull();
-      assertThat(field(pattern, "flatProg")).as(regex).isNull();
+      assertThat(cachedField(pattern, "forwardDfaSetupRef")).as(regex).isNull();
+      assertThat(cachedField(pattern, "flatProgRef")).as(regex).isNull();
     }
   }
 
   @ParameterizedTest
-  @ValueSource(
-      strings = {
-        // The OnePass runner's text limit without groups is short, so find() usually needs the DFA.
-        "^\\d{4}-\\d{2}-\\d{2}",
-        // A repeated class takes the forward DFA in String find().
-        "\\p{IsGreek}+",
-        "[a-z]+",
-        // OnePass cannot answer find() for a nullable pattern.
-        "^(a*)"
-      })
-  void runnersWhoseFindUsesTheForwardDfaPrepareItEagerly(String regex)
+  @ValueSource(strings = {"^\\d{4}-\\d{2}-\\d{2}", "\\p{IsGreek}+", "[a-z]+", "^(a*)"})
+  void forwardDfaArtifactsAreDeferredUntilFirstUse(String regex)
       throws ReflectiveOperationException {
-    assertThat(field(Pattern.compile(regex), "forwardDfaSetup")).as(regex).isNotNull();
+    Pattern pattern = Pattern.compile(regex);
+    assertThat(cachedField(pattern, "forwardDfaSetupRef")).as(regex).isNull();
+    assertThat(cachedField(pattern, "flatProgRef")).as(regex).isNull();
+    assertThat(pattern.forwardDfaSetup()).as(regex).isNotNull();
+    assertThat(cachedField(pattern, "forwardDfaSetupRef")).as(regex).isNotNull();
+    assertThat(cachedField(pattern, "flatProgRef")).as(regex).isNotNull();
   }
 
   @Test

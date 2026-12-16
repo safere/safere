@@ -8,6 +8,7 @@ package org.safere;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.lang.ref.SoftReference;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
@@ -110,11 +111,24 @@ class CompilerPreparationTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"([0-9]{4})-[0-9]{2}", "(foo|bar|baz|quux)", "((a)+){2}b"})
-  void findAndCaptureProgramsAndSetupsAreReadyWhenCompileReturns(String regex)
+  void findAndCaptureProgramsAndSetupsAreDeferredUntilFirstUse(String regex)
       throws ReflectiveOperationException {
     Pattern pattern = Pattern.compile(regex);
-    for (String name : new String[] {"onePassAnalysis", "forwardDfaSetup"}) {
-      assertThat(field(pattern, name)).as("%s for %s", name, regex).isNotNull();
+    assertThat(pattern.onePassAnalyzed()).as("onePassAnalyzed for %s", regex).isFalse();
+    for (String name : new String[] {"onePassRef", "forwardDfaSetupRef", "flatProgRef"}) {
+      assertThat(field(pattern, name)).as("%s for %s", name, regex).isNull();
+    }
+    Dfa.Setup setup = pattern.forwardDfaSetup();
+    assertThat(setup).as("forwardDfaSetup for %s", regex).isNotNull();
+    assertThat(field(pattern, "forwardDfaSetupRef")).isSameAs(setup);
+    if (pattern.prog().numLoopRegs() == 0) {
+      assertThat(field(pattern, "flatProgRef")).as("flatProgRef for %s", regex).isNotNull();
+    }
+    assertThat(pattern.onePassAnalyzed()).isFalse();
+    OnePass onePass = pattern.onePass();
+    assertThat(pattern.onePassAnalyzed()).isTrue();
+    if (onePass != null) {
+      assertThat(field(pattern, "onePassRef")).isSameAs(onePass);
     }
   }
 
@@ -125,9 +139,9 @@ class CompilerPreparationTest {
       throws ReflectiveOperationException {
     Pattern pattern = Pattern.compile(regex);
     assertThat(pattern.forwardDfaSupported()).isFalse();
-    assertThat(field(pattern, "forwardDfaSetup")).isNull();
-    assertThat(field(pattern, "flatProg")).isNull();
-    assertThat(field(pattern, "flatDfaProg")).isNull();
+    assertThat(field(pattern, "forwardDfaSetupRef")).isNull();
+    assertThat(field(pattern, "flatProgRef")).isNull();
+    assertThat(field(pattern, "flatDfaProgRef")).isNull();
   }
 
   @Test
@@ -138,32 +152,42 @@ class CompilerPreparationTest {
     assertThat(matcher.find()).isTrue();
     assertThat(matcher.start()).isEqualTo(text.length() - 1);
     assertThat(matcher.end()).isEqualTo(text.length());
-    assertThat(field(pattern, "forwardDfaSetup")).isNull();
-    assertThat(field(pattern, "flatProg")).isNull();
-    assertThat(field(pattern, "reverseDfaSetup")).isNull();
+    assertThat(field(pattern, "forwardDfaSetupRef")).isNull();
+    assertThat(field(pattern, "flatProgRef")).isNull();
+    assertThat(field(pattern, "reverseDfaRef")).isNull();
   }
 
   @ParameterizedTest
   @ValueSource(strings = {"(?:[a&&b]\\X)|a+", "a+|(?:[a&&b]\\b{g})"})
-  void unreachableGraphemeInstructionsKeepTheEagerSetup(String regex)
+  void unreachableGraphemeInstructionsKeepFlatProgAndDeferSetup(String regex)
       throws ReflectiveOperationException {
-    // The source program has grapheme instructions, but flattening removes them.
+    // The source program has grapheme instructions, but flattening removes them to prove DFA
+    // support; the flattened program stays cached softly while the DFA setup remains deferred.
     Pattern pattern = Pattern.compile(regex);
     assertThat(pattern.prog().hasGraphemeSemantics()).isTrue();
     assertThat(pattern.forwardDfaSupported()).isTrue();
-    assertThat(field(pattern, "forwardDfaSetup")).isNotNull();
-    assertThat(((Prog) field(pattern, "flatProg")).hasGraphemeSemantics()).isFalse();
+    assertThat(field(pattern, "forwardDfaSetupRef")).isNull();
+    Prog flat = (Prog) field(pattern, "flatProgRef");
+    assertThat(flat).isNotNull();
+    assertThat(flat.hasGraphemeSemantics()).isFalse();
+    assertThat(pattern.forwardDfaSetup()).isNotNull();
   }
 
   @ParameterizedTest
   @ValueSource(strings = {"(a?)*b", "(a?){0,2}b", "(a?){1,3}b"})
-  void progressChecksPrepareDfaWithoutUnsupportedOnePassAnalysis(String regex)
+  void progressChecksPrepareDfaProgAndDeferSetupWithoutOnePassAnalysis(String regex)
       throws ReflectiveOperationException {
     Pattern pattern = Pattern.compile(regex);
     assertThat(pattern.prog().numLoopRegs()).isPositive();
-    assertThat(field(pattern, "forwardDfaSetup")).isNotNull();
-    // OnePass does not execute progress checks; only the supported DFA rejection setup is eager.
-    assertThat(field(pattern, "onePassAnalysis")).isNull();
+    assertThat(pattern.forwardDfaSupported()).isTrue();
+    assertThat(field(pattern, "flatDfaProgRef")).isNotNull();
+    assertThat(field(pattern, "forwardDfaSetupRef")).isNull();
+    // OnePass does not execute progress checks and is neither analyzed eagerly nor cached.
+    assertThat(pattern.onePassAnalyzed()).isFalse();
+    assertThat(field(pattern, "onePassRef")).isNull();
+    assertThat(pattern.onePass()).isNull();
+    assertThat(pattern.onePassAnalyzed()).isTrue();
+    assertThat(field(pattern, "onePassRef")).isNull();
   }
 
   @ParameterizedTest
@@ -174,11 +198,11 @@ class CompilerPreparationTest {
     Pattern pattern = Pattern.compile(literal + "|" + "baaaabbbabaabbaa".repeat(4));
     assertThat(pattern.preparedMatchRunner(false))
         .isInstanceOf(Matcher.LiteralAlternationPreparedRunner.class);
-    assertThat(field(pattern, "forwardDfaSetup")).isNull();
+    assertThat(field(pattern, "forwardDfaSetupRef")).isNull();
 
     assertThat(pattern.matcher(literal).find()).isTrue();
     assertThat(pattern.matcher("x".repeat(4_096)).find()).isFalse();
-    assertThat(field(pattern, "forwardDfaSetup")).isNull();
+    assertThat(field(pattern, "forwardDfaSetupRef")).isNull();
 
     // A late hit reaches the existence DFA instead of being rejected by an earlier filter.
     String denseHit = "aabb".repeat(8_192) + literal;
@@ -187,7 +211,7 @@ class CompilerPreparationTest {
             ? pattern.find(Utf8Input.trusted(denseHit.getBytes(UTF_8)))
             : pattern.asPredicate().test(denseHit);
     assertThat(found).isTrue();
-    assertThat(field(pattern, "forwardDfaSetup")).isNotNull();
+    assertThat(field(pattern, "forwardDfaSetupRef")).isNotNull();
   }
 
   @ParameterizedTest
@@ -235,6 +259,7 @@ class CompilerPreparationTest {
     assertThat(matcher.end()).isEqualTo(end);
     assertThat(pattern.startRegisterSearch(new Pattern.ThreadCache())).isNotNull();
     assertReverseDfaPrepared(pattern, regex, false);
+    assertThat(field(pattern, "forwardDfaSetupRef")).as("forwardDfaSetup for %s", regex).isNull();
   }
 
   @Test
@@ -294,16 +319,17 @@ class CompilerPreparationTest {
 
   private static void assertReverseDfaPrepared(Pattern pattern, String regex, boolean prepared)
       throws ReflectiveOperationException {
-    for (String name : new String[] {"flatReverseDfaProg", "reverseDfaSetup"}) {
-      assertThat(field(pattern, name) != null).as("%s for %s", name, regex).isEqualTo(prepared);
-    }
+    assertThat(field(pattern, "reverseDfaRef") != null)
+        .as("reverseDfaRef for %s", regex)
+        .isEqualTo(prepared);
   }
 
   private static Object field(Pattern pattern, String name) throws ReflectiveOperationException {
     // Inspect fields directly: accessors would build deferred artifacts.
     Field field = Pattern.class.getDeclaredField(name);
     field.setAccessible(true);
-    return field.get(pattern);
+    Object value = field.get(pattern);
+    return value instanceof SoftReference<?> ref ? ref.get() : value;
   }
 
   @Test
@@ -323,11 +349,14 @@ class CompilerPreparationTest {
     assertThat(setup.splitUnicodeWordClasses()).isEqualTo(expected.splitUnicodeWordClasses());
 
     Pattern literalPattern = Pattern.compile("needle");
-    assertThat(field(literalPattern, "flatDfaProg")).isNull();
-    assertThat(literalPattern.forwardDfaSetup()).isNotNull();
-    assertThat(field(literalPattern, "flatDfaProg"))
+    assertThat(field(literalPattern, "flatProgRef")).isNull();
+    assertThat(field(literalPattern, "flatDfaProgRef")).isNull();
+    Dfa.Setup literalSetup = literalPattern.forwardDfaSetup();
+    assertThat(literalSetup).isNotNull();
+    assertThat(field(literalPattern, "flatDfaProgRef")).isNull();
+    assertThat(field(literalPattern, "flatProgRef"))
         .isNotNull()
-        .isSameAs(literalPattern.flatProg());
+        .isSameAs(literalPattern.flatDfaProg());
   }
 
   @Test
@@ -355,8 +384,10 @@ class CompilerPreparationTest {
       Pattern pattern = Pattern.compile(regex);
       assertThat(pattern.prog().numLoopRegs()).as(regex).isPositive();
       assertThat(pattern.dfaGroupZeroReliable()).as(regex).isEqualTo(expectedReliable.get(i));
-      assertThat(field(pattern, "flatProg")).as("deferred flatProg for %s", regex).isNull();
-      assertThat(field(pattern, "flatDfaProg")).as("eager flatDfaProg for %s", regex).isNotNull();
+      assertThat(field(pattern, "flatProgRef")).as("deferred flatProg for %s", regex).isNull();
+      assertThat(field(pattern, "flatDfaProgRef"))
+          .as("eager flatDfaProg for %s", regex)
+          .isNotNull();
       assertThat(pattern.flatDfaProg().numLoopRegs()).as(regex).isZero();
     }
 
@@ -364,7 +395,7 @@ class CompilerPreparationTest {
     Pattern nfaLoopPattern =
         Pattern.compile(
             "(a?)*b", 0, EnginePathOptions.builder().bitState(false).onePass(false).build());
-    assertThat(field(nfaLoopPattern, "flatProg")).isNull();
+    assertThat(field(nfaLoopPattern, "flatProgRef")).isNull();
     Matcher findMatcher = nfaLoopPattern.matcher("x".repeat(4096) + "aaab");
     assertThat(findMatcher.find()).isTrue();
     assertThat(findMatcher.start()).isEqualTo(4096);
@@ -375,11 +406,11 @@ class CompilerPreparationTest {
     assertThat(jdkFind.find()).isTrue();
     assertThat(findMatcher.group(1)).isEqualTo(jdkFind.group(1)).isEmpty();
     assertThat(nfaLoopPattern.matcher("aab").matches()).isTrue();
-    assertThat(field(nfaLoopPattern, "flatProg")).isNull();
+    assertThat(field(nfaLoopPattern, "flatProgRef")).isNull();
 
     // Concurrent find(), matches(), NFA capture extraction, and lazy flatProg() share one instance.
     Pattern concurrentPattern = Pattern.compile("(?:(a?)*){20}y");
-    assertThat(field(concurrentPattern, "flatProg")).isNull();
+    assertThat(field(concurrentPattern, "flatProgRef")).isNull();
     int threads = 16;
     ExecutorService executor = Executors.newFixedThreadPool(threads);
     CountDownLatch ready = new CountDownLatch(threads);
@@ -414,7 +445,7 @@ class CompilerPreparationTest {
       ready.await();
       start.countDown();
       Prog shared = futures.getFirst().get();
-      assertThat(field(concurrentPattern, "flatProg")).isSameAs(shared);
+      assertThat(field(concurrentPattern, "flatProgRef")).isSameAs(shared);
       for (Future<Prog> future : futures) {
         assertThat(future.get()).isSameAs(shared);
       }

@@ -151,8 +151,9 @@ class NfaQueueReuseTest {
             "(?i)(a|[ab])+",
             "(?s)(😀|.)(b?)")) {
       Pattern pattern = Pattern.compile(regex, 0, FLAT_NFA);
-      assertThat(pattern.nfaProg(pattern.prog())).isSameAs(pattern.flatProg());
-      assertThat(pattern.nfaProg(pattern.prog()).didFlatten()).as(regex).isTrue();
+      Prog flat = pattern.flatProg();
+      assertThat(pattern.nfaProg(pattern.prog())).isSameAs(flat);
+      assertThat(flat.didFlatten()).as(regex).isTrue();
       java.util.regex.Pattern oracle = java.util.regex.Pattern.compile(regex);
       Matcher actual = pattern.matcher("");
       for (String input : inputs) {
