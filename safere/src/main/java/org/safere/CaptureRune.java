@@ -6,4 +6,4 @@
 package org.safere;
 
 /** A straight-line capture/consumer/capture sequence in a frozen {@link Prog}. */
-record CaptureRune(Inst rune, int endRegister, int out) {}
+record CaptureRune(int runeId, int endRegister, int out) {}

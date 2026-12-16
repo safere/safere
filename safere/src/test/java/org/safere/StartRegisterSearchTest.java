@@ -689,7 +689,7 @@ class StartRegisterSearchTest {
     Prog prog = pattern.prog();
     boolean hasProgressCheck = false;
     for (int i = 0; i < prog.size(); i++) {
-      hasProgressCheck |= prog.inst(i).opCode == InstOp.OP_PROGRESS_CHECK;
+      hasProgressCheck |= prog.opCode(i) == InstOp.OP_PROGRESS_CHECK;
     }
     assertThat(hasProgressCheck).isTrue();
     assertThat(StartRegisterSearch.create(prog, null, null)).isNull();

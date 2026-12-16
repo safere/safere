@@ -57,7 +57,7 @@ class CompilerPreparationTest {
     Prog second = Compiler.compile(prepared, false);
 
     assertThat(second).isNotSameAs(first);
-    assertThat(second.inst(second.start())).isNotSameAs(first.inst(first.start()));
+    assertThat(second.op(second.start())).isEqualTo(first.op(first.start()));
     assertThat(first.dump()).isEqualTo(instructions);
     assertThat(second.dump()).isEqualTo(instructions);
     assertThat(source.toString()).isEqualTo(sourceForm);

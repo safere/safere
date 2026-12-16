@@ -326,9 +326,8 @@ final class StartRegisterSearch {
     }
     // Fail closed: an instruction expand doesn't model must not silently drop threads.
     for (int i = 0; i < prog.size(); i++) {
-      Inst ip = prog.inst(i);
       boolean modeled =
-          switch (ip.opCode) {
+          switch (prog.opCode(i)) {
             case InstOp.OP_ALT,
                 InstOp.OP_ALT_MATCH,
                 InstOp.OP_NOP,
@@ -338,7 +337,7 @@ final class StartRegisterSearch {
                 InstOp.OP_MATCH,
                 InstOp.OP_FAIL ->
                 true;
-            case InstOp.OP_EMPTY_WIDTH -> (ip.arg & ~WORD_BOUNDARY_FLAGS) == 0;
+            case InstOp.OP_EMPTY_WIDTH -> (prog.arg(i) & ~WORD_BOUNDARY_FLAGS) == 0;
             default -> false;
           };
       if (!modeled) {
@@ -1142,7 +1141,7 @@ final class StartRegisterSearch {
     interned.put(s, s);
     cachedStateBytes += stateBytes;
     for (int i = 0; i < s.pcs.length; i++) {
-      if (prog.inst(s.pcs[i]).opCode == InstOp.OP_MATCH) {
+      if (prog.opCode(s.pcs[i]) == InstOp.OP_MATCH) {
         s.matchRank = s.groups[i] < REGISTERS ? s.groups[i] : UNKNOWN;
         s.highestPriorityMatch = i == 0;
         break;
@@ -1185,7 +1184,7 @@ final class StartRegisterSearch {
       return false;
     }
     for (int pc : s.pcs) {
-      int op = prog.inst(pc).opCode;
+      int op = prog.opCode(pc);
       if (op == InstOp.OP_EMPTY_WIDTH || op == InstOp.OP_MATCH) {
         return false;
       }
@@ -1318,9 +1317,9 @@ final class StartRegisterSearch {
       IntArrayList sp = new IntArrayList();
       IntArrayList sg = new IntArrayList();
       for (int i = 0; i < s.pcs.length; i++) {
-        Inst ip = prog.inst(s.pcs[i]);
-        if (ip.opCode == InstOp.OP_EMPTY_WIDTH && (ip.arg & ~flags) == 0) {
-          sp.add(ip.out);
+        int id = s.pcs[i];
+        if (prog.opCode(id) == InstOp.OP_EMPTY_WIDTH && (prog.arg(id) & ~flags) == 0) {
+          sp.add(prog.out(id));
           sg.add(s.groups[i]);
         }
       }
@@ -1353,11 +1352,11 @@ final class StartRegisterSearch {
     IntArrayList eg = null;
     for (int i = 0; i < s.pcs.length; i++) {
       int id = s.pcs[i];
-      Inst ip = prog.inst(id);
-      if (ip.opCode == InstOp.OP_MATCH) {
+      int op = prog.opCode(id);
+      if (op == InstOp.OP_MATCH) {
         continue;
       }
-      if (ip.opCode == InstOp.OP_EMPTY_WIDTH && (ip.arg & ~re) == 0) {
+      if (op == InstOp.OP_EMPTY_WIDTH && (prog.arg(id) & ~re) == 0) {
         if (ep == null) {
           ep = new IntArrayList();
           eg = new IntArrayList();
@@ -1365,12 +1364,12 @@ final class StartRegisterSearch {
           ep.clear();
           eg.clear();
         }
-        stackPc[0] = ip.out;
+        stackPc[0] = prog.out(id);
         stackG[0] = s.groups[i];
         expand(1, re, ep, eg);
         int firstMatch = -1;
         for (int k = 0; k < ep.size(); k++) {
-          if (prog.inst(ep.get(k)).opCode == InstOp.OP_MATCH) {
+          if (prog.opCode(ep.get(k)) == InstOp.OP_MATCH) {
             firstMatch = k;
             break;
           }
@@ -1379,7 +1378,7 @@ final class StartRegisterSearch {
           deferredMatch = true;
           deferredGroup = eg.get(firstMatch);
           for (int k = 0; k < ep.size(); k++) {
-            if (prog.inst(ep.get(k)).opCode != InstOp.OP_MATCH) {
+            if (prog.opCode(ep.get(k)) != InstOp.OP_MATCH) {
               tp.add(ep.get(k));
               tg.add(eg.get(k));
             }
@@ -1411,15 +1410,17 @@ final class StartRegisterSearch {
     IntArrayList succG = new IntArrayList();
     boolean loop = false;
     for (int i = 0; i < dp.size(); i++) {
-      Inst ip = prog.inst(dp.get(i));
+      int id = dp.get(i);
+      int op = prog.opCode(id);
       boolean matches =
-          (ip.opCode == InstOp.OP_CHAR_RANGE && ip.matchesChar(cp))
-              || (ip.opCode == InstOp.OP_CHAR_CLASS && ip.matchesCharClass(cp));
+          (op == InstOp.OP_CHAR_RANGE && prog.matchesChar(id, cp))
+              || (op == InstOp.OP_CHAR_CLASS && prog.matchesCharClass(id, cp));
       if (matches) {
-        if (ip.out == unanchoredStart) {
+        int out = prog.out(id);
+        if (out == unanchoredStart) {
           loop = true;
         } else {
-          succ.add(ip.out);
+          succ.add(out);
           succG.add(dg.get(i));
         }
       }
@@ -1483,30 +1484,29 @@ final class StartRegisterSearch {
         continue;
       }
       visited[id] = g0;
-      Inst ip = prog.inst(id);
       if (top + 3 >= stackPc.length) {
         growExpansionStacks(top + 3);
       }
-      if (flat && !ip.last) {
+      if (flat && !prog.isLast(id)) {
         stackPc[top] = id + 1;
         stackG[top++] = g;
       }
-      switch (ip.opCode) {
+      switch (prog.opCode(id)) {
         case InstOp.OP_ALT, InstOp.OP_ALT_MATCH -> {
           if (!flat) {
-            stackPc[top] = ip.out1;
+            stackPc[top] = prog.out1(id);
             stackG[top++] = g;
-            stackPc[top] = ip.out;
+            stackPc[top] = prog.out(id);
             stackG[top++] = g;
           }
         }
         case InstOp.OP_NOP, InstOp.OP_CAPTURE -> {
-          stackPc[top] = ip.out;
+          stackPc[top] = prog.out(id);
           stackG[top++] = g;
         }
         case InstOp.OP_EMPTY_WIDTH -> {
-          if ((ip.arg & ~flags) == 0) {
-            stackPc[top] = ip.out;
+          if ((prog.arg(id) & ~flags) == 0) {
+            stackPc[top] = prog.out(id);
             stackG[top++] = g;
           } else {
             outPc.add(id);
@@ -1515,7 +1515,7 @@ final class StartRegisterSearch {
         }
         case InstOp.OP_CHAR_RANGE, InstOp.OP_CHAR_CLASS -> {
           outPc.add(id);
-          outG.add(ip.out == unanchoredStart ? LOOP : g);
+          outG.add(prog.out(id) == unanchoredStart ? LOOP : g);
         }
         case InstOp.OP_MATCH -> {
           outPc.add(id);
@@ -1523,7 +1523,7 @@ final class StartRegisterSearch {
           top = 0;
         }
         case InstOp.OP_FAIL -> {}
-        default -> throw new IllegalStateException("opcode not modeled: " + ip.opCode);
+        default -> throw new IllegalStateException("opcode not modeled: " + prog.opCode(id));
       }
     }
   }

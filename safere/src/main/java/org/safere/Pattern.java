@@ -1626,7 +1626,7 @@ public final class Pattern implements Serializable {
 
   private static boolean hasContextFreeLanguage(Prog program) {
     for (int i = 0; i < program.size(); i++) {
-      switch (program.inst(i).opCode) {
+      switch (program.opCode(i)) {
         case InstOp.OP_ALT,
             InstOp.OP_ALT_MATCH,
             InstOp.OP_CHAR_RANGE,

@@ -271,7 +271,14 @@ final class Inst {
     if (cp < 128) {
       return (bitmap1 & (1L << (cp - 64))) != 0;
     }
-    // Binary search for non-ASCII code points.
+    return matchesCharClassRanges(ranges, cp);
+  }
+
+  /**
+   * Returns true if {@code cp} falls within any sorted, disjoint inclusive {@code [lo, hi]} pair in
+   * {@code ranges}.
+   */
+  static boolean matchesCharClassRanges(int[] ranges, int cp) {
     int lo = 0;
     int hi = (ranges.length >>> 1) - 1;
     while (lo <= hi) {
@@ -301,15 +308,19 @@ final class Inst {
     if (c >= lo && c <= hi) {
       return true;
     }
-    if (foldCase) {
-      // Try case-folded version.
-      int folded = simpleFold(c);
-      while (folded != c) {
-        if (folded >= lo && folded <= hi) {
-          return true;
-        }
-        folded = simpleFold(folded);
+    return foldCase && matchesCharFolded(lo, hi, c);
+  }
+
+  /**
+   * Returns true if any other code point in {@code c}'s simple-fold orbit lies in {@code [lo, hi]}.
+   */
+  static boolean matchesCharFolded(int lo, int hi, int c) {
+    int folded = simpleFold(c);
+    while (folded != c) {
+      if (folded >= lo && folded <= hi) {
+        return true;
       }
+      folded = simpleFold(folded);
     }
     return false;
   }
