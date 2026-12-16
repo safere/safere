@@ -96,11 +96,24 @@ class UnicodePropertySyntaxTest {
       strings = {"ld", "l1", "All", "ascii", "javalowercase", "Cased_Letter", "Uppercase_Letter"})
   void unsupportedPropertySpellingsStayRejected(String name) {
     for (String prefix : List.of("", "Is", "gc=", "general_category=")) {
-      String regex = "\\p{" + prefix + name + "}";
-      assertThatThrownBy(() -> java.util.regex.Pattern.compile(regex))
-          .isInstanceOf(PatternSyntaxException.class);
-      assertThatThrownBy(() -> Pattern.compile(regex)).isInstanceOf(PatternSyntaxException.class);
+      for (String flags : List.of("", "(?U)")) {
+        assertRejectedByBoth(flags + "\\p{" + prefix + name + "}");
+      }
     }
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "\\p{lower}",
+        "\\p{gc=lower}",
+        "(?U)\\p{gc=lower}",
+        "\\p{general_category=lower}",
+        "(?U)\\p{general_category=lower}",
+        "\\p{Is_lower}"
+      })
+  void unsupportedPosixSpellingsStayRejected(String regex) {
+    assertRejectedByBoth(regex);
   }
 
   @ParameterizedTest
@@ -123,13 +136,16 @@ class UnicodePropertySyntaxTest {
         "bl-k=BasicLatin"
       })
   void propertyKeywordsRequireExactSeparators(String property) {
-    String regex = "\\p{" + property + "}";
+    assertRejectedByBoth("\\p{" + property + "}");
+  }
+
+  // ---- Helper methods ----
+
+  private static void assertRejectedByBoth(String regex) {
     assertThatThrownBy(() -> java.util.regex.Pattern.compile(regex))
         .isInstanceOf(PatternSyntaxException.class);
     assertThatThrownBy(() -> Pattern.compile(regex)).isInstanceOf(PatternSyntaxException.class);
   }
-
-  // ---- Helper methods ----
 
   /** Returns true if the regex matches anywhere in the input. */
   private static boolean find(String regex, String input) {
