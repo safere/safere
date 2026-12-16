@@ -62,9 +62,10 @@ func TestCompileAndFindSearchesWithinInput(t *testing.T) {
 	}
 }
 
-func TestEveryRunnablePatternCompiles(t *testing.T) {
+func TestRunnablePatternsCompileAndTimedOperationsPrepare(t *testing.T) {
 	plan := loadManifest("../target/benchmark-corpus/manifest.json")
 	checked := 0
+	prepared := make(map[string]bool)
 	for _, entry := range plan.ExecutionPlan.Entries {
 		if entry.EngineID != engineID || entry.Status != "runnable" {
 			continue
@@ -74,6 +75,15 @@ func TestEveryRunnablePatternCompiles(t *testing.T) {
 			if _, err := regexp.Compile(pattern); err != nil {
 				t.Errorf("%s pattern %q: %v", entry.WorkloadID, pattern, err)
 			}
+		}
+		switch entry.Measurement.Mode {
+		case "retainedMemory", "singleShotColdStart":
+			continue
+		}
+		// Check dispatch without loading and hashing every workload's inputs.
+		if !prepared[entry.Operation] {
+			prepare(entry)
+			prepared[entry.Operation] = true
 		}
 	}
 	if checked == 0 {
