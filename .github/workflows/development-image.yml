@@ -76,7 +76,7 @@ jobs:
       github.repository == 'safere/safere' &&
       github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     concurrency: publish-development-image
     permissions:
       contents: read
