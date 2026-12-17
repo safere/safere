@@ -26,8 +26,16 @@ import java.util.List;
  * built on first use.
  *
  * <p>Only patterns whose start plan has no inner-literal acceleration ({@code None} and {@code
- * CharClass}) get a plan. Patterns already served by {@code LeadingExpansion} or {@code
- * FixedOffset} are analyzed the same way but rejected with {@link Rejection#INNER_LITERAL_PLAN}.
+ * CharClass}) get a plan. So do {@code LineAnchor} patterns without a literal right after the
+ * anchor when the prefix has a consuming leaf and the literal is not one dense unit. Patterns
+ * already served by {@code LeadingExpansion} or {@code FixedOffset} are analyzed the same way but
+ * rejected with {@link Rejection#INNER_LITERAL_PLAN}.
+ *
+ * <p>End assertions ({@code $}, {@code \z}, {@code \Z}, multiline {@code $}) may follow the
+ * literal: the anchored forward DFA evaluates them in context, and the leftmost-first condition
+ * doesn't depend on the suffix. A program whose outer end anchor was stripped ({@code
+ * prog.anchorEnd()}) gets no plan, since the end-anchored search from the end of the input serves
+ * it better (see {@link Rejection#END_ANCHORED_PLAN}).
  *
  * <p>At run time {@link #find} answers a String {@code find()} or hands it to the pattern's
  * ordinary path at a position before which no match can start. Its work stays linear: a hit that
@@ -118,9 +126,18 @@ final class ReverseInnerSearch {
     ENGINE_OPTIONS,
     /** Forward or reverse DFA results are not authoritative for group zero. */
     DFA_TRUST,
-    /** End, text or {@code \G} anchors, or grapheme nodes, anywhere in the pattern. */
+    /**
+     * The program is anchored at the end of the text ({@code prog.anchorEnd()}). The end-anchored
+     * search from the end of the input costs time proportional to the match rather than the input,
+     * and a reverse-inner search would run before it.
+     */
+    END_ANCHORED_PLAN,
+    /** Text-start or {@code \G} anchors, or grapheme nodes, anywhere in the pattern. */
     PROGRAM_ASSERTION,
-    /** No exact literal after a non-literal top-level element. */
+    /**
+     * No exact literal after a non-literal top-level element and before the first top-level element
+     * that contains an end assertion.
+     */
     NO_PIVOT,
     /** Every literal candidate's prefix can consume every code point of the literal. */
     C1,
@@ -128,6 +145,11 @@ final class ReverseInnerSearch {
     PREFIX_OPS,
     /** {@code LeadingExpansion} or {@code FixedOffset}: not yet a candidate. */
     INNER_LITERAL_PLAN,
+    /**
+     * {@code LineAnchor}: the prefix has no consuming leaf, or the literal is one dense unit, so
+     * the line-anchor scan keeps the pattern.
+     */
+    LINE_ANCHOR_PLAN,
     /** The reversed prefix program exceeds {@link #MAX_PREFIX_PROGRAM_SIZE}. */
     PREFIX_SIZE
   }
@@ -137,7 +159,12 @@ final class ReverseInnerSearch {
     /** {@code None} or {@code CharClass}: no inner-literal accelerator, so a plan applies. */
     UNACCELERATED,
     /** {@code LeadingExpansion} or {@code FixedOffset}: analyzed, but not yet a candidate. */
-    INNER_LITERAL
+    INNER_LITERAL,
+    /**
+     * {@code LineAnchor} without a literal after the anchor: a plan applies when the prefix has a
+     * consuming leaf and the literal is not one dense unit.
+     */
+    LINE_ANCHOR
   }
 
   /**
@@ -215,7 +242,8 @@ final class ReverseInnerSearch {
       Rejection patternRejection,
       int minInputUnits) {
     // Inner-literal start plans are rejected after analysis; skip that work when compiling.
-    if (startPlanKind(startPlan) != StartPlanKind.UNACCELERATED) {
+    StartPlanKind startPlanKind = startPlanKind(startPlan);
+    if (startPlanKind == null || startPlanKind == StartPlanKind.INNER_LITERAL) {
       return null;
     }
     ReverseInnerSearch search = analyze(simplified, startPlan, patternRejection).search();
@@ -245,20 +273,25 @@ final class ReverseInnerSearch {
     }
     List<Regexp> elements = flatten(simplified);
     boolean[] sawCandidate = {false};
-    Pivot pivot = choosePivot(elements, planLiteral(startPlan), sawCandidate);
+    // An end assertion may follow the literal but not precede it: the reverse prefix search can't
+    // evaluate one at the hit.
+    Pivot pivot =
+        choosePivot(
+            elements.subList(0, firstEndAssertion(elements)), planLiteral(startPlan), sawCandidate);
     if (pivot == null) {
       return Analysis.rejected(sawCandidate[0] ? Rejection.C1 : Rejection.NO_PIVOT, startPlanKind);
     }
     if (!supportedPrefix(pivot.prefix)) {
       return pivot.analysis(Rejection.PREFIX_OPS, startPlanKind, null);
     }
-    if (startPlanKind != StartPlanKind.UNACCELERATED) {
+    if (startPlanKind == StartPlanKind.INNER_LITERAL) {
       return pivot.analysis(Rejection.INNER_LITERAL_PLAN, startPlanKind, null);
     }
-    InitialState initialState =
-        pivot.literal.length() == 1 && rarity(pivot.literal) < DENSE_PIVOT_RARITY
-            ? InitialState.NEUTRAL
-            : InitialState.PREFER_RI;
+    boolean densePivot = pivot.literal.length() == 1 && rarity(pivot.literal) < DENSE_PIVOT_RARITY;
+    if (startPlanKind == StartPlanKind.LINE_ANCHOR && (densePivot || !pivot.prefixConsumes)) {
+      return pivot.analysis(Rejection.LINE_ANCHOR_PLAN, startPlanKind, null);
+    }
+    InitialState initialState = densePivot ? InitialState.NEUTRAL : InitialState.PREFER_RI;
     if (pivot.walk) {
       Regexp leaf = walkLeaf(pivot.prefix);
       CharClass walkClass =
@@ -305,11 +338,15 @@ final class ReverseInnerSearch {
       case MultiAnchorDescriptor.StartPlan.CharClass unusedCc -> StartPlanKind.UNACCELERATED;
       case MultiAnchorDescriptor.StartPlan.LeadingExpansion unusedLe -> StartPlanKind.INNER_LITERAL;
       case MultiAnchorDescriptor.StartPlan.FixedOffset unusedFo -> StartPlanKind.INNER_LITERAL;
+      // A line anchor followed by a literal already starts at that literal, like Literal below.
+      case MultiAnchorDescriptor.StartPlan.LineAnchor la ->
+          la.innerPlan() instanceof MultiAnchorDescriptor.StartPlan.Literal
+              ? null
+              : StartPlanKind.LINE_ANCHOR;
       // These already start at a literal, have no literal pivot, or keep their own accelerator.
       case MultiAnchorDescriptor.StartPlan.Literal unusedLit -> null;
       case MultiAnchorDescriptor.StartPlan.MultiLiteral unusedMl -> null;
       case MultiAnchorDescriptor.StartPlan.FixedOffsetClass unusedFc -> null;
-      case MultiAnchorDescriptor.StartPlan.LineAnchor unusedLa -> null;
     };
   }
 
@@ -707,6 +744,7 @@ final class ReverseInnerSearch {
       List<Regexp> prefix,
       int witness,
       boolean prefixAssertion,
+      boolean prefixConsumes,
       boolean walk,
       int walkMin,
       int walkMax,
@@ -797,6 +835,7 @@ final class ReverseInnerSearch {
               prefix,
               witness,
               prefixAssertion,
+              !consumed.isEmpty(),
               walk != null,
               walk != null ? walk[0] : 0,
               walk != null ? walk[1] : 0,
@@ -954,18 +993,38 @@ final class ReverseInnerSearch {
     return rune >= Character.MIN_SURROGATE && rune <= Character.MAX_SURROGATE;
   }
 
+  /**
+   * Returns the index of the first element that contains an end assertion ({@code END_TEXT} or
+   * {@code END_LINE}), or the number of elements.
+   */
+  private static int firstEndAssertion(List<Regexp> elements) {
+    ArrayDeque<Regexp> pending = new ArrayDeque<>();
+    for (int i = 0; i < elements.size(); i++) {
+      pending.push(elements.get(i));
+      while (!pending.isEmpty()) {
+        Regexp re = pending.pop();
+        if (re.op == RegexpOp.END_TEXT || re.op == RegexpOp.END_LINE) {
+          return i;
+        }
+        if (re.subs != null) {
+          pushChildren(re, pending);
+        }
+      }
+    }
+    return elements.size();
+  }
+
+  /**
+   * Whether the pattern contains an assertion the search never supports. End assertions are checked
+   * per element by {@link #firstEndAssertion}.
+   */
   private static boolean hasUnsupportedAssertion(Regexp root) {
     ArrayDeque<Regexp> pending = new ArrayDeque<>();
     pending.push(root);
     while (!pending.isEmpty()) {
       Regexp re = pending.pop();
       switch (re.op) {
-        case END_TEXT,
-            END_LINE,
-            BEGIN_TEXT,
-            PREVIOUS_MATCH_END,
-            GRAPHEME_CLUSTER,
-            GRAPHEME_CLUSTER_BOUNDARY -> {
+        case BEGIN_TEXT, PREVIOUS_MATCH_END, GRAPHEME_CLUSTER, GRAPHEME_CLUSTER_BOUNDARY -> {
           return true;
         }
         default -> {}

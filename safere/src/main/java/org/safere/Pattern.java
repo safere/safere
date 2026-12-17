@@ -2525,6 +2525,10 @@ public final class Pattern implements Serializable {
     if (!forwardDfaSupported || !dfaGroupZeroReliable() || !canUseReverseDfa()) {
       return ReverseInnerSearch.Rejection.DFA_TRUST;
     }
+    // The end-anchored search from the end of the input serves these; don't run before it.
+    if (prog.anchorEnd()) {
+      return ReverseInnerSearch.Rejection.END_ANCHORED_PLAN;
+    }
     return null;
   }
 

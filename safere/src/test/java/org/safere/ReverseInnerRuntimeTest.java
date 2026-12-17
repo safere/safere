@@ -388,6 +388,121 @@ class ReverseInnerRuntimeTest {
   }
 
   /**
+   * End assertions after the literal and line-anchored prefixes: every {@code find(from)}, find-all
+   * with groups, and region search agrees with the ordinary path and {@code java.util.regex} across
+   * every line terminator, with and without {@code UNIX_LINES}.
+   */
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "(?m)(\\w+)\\s*=\\s*(\\w*)$",
+        "(?m)[a-z]+\\s*@(\\w+)$",
+        "(?m)\\w+\\s*@$",
+        "(\\w+)\\s*:(?:(\\d+)|$)",
+        "\\w+\\s*:(?:\\d+|\\z)",
+        "\\w+\\s*:(?:\\d+|\\Z)",
+        "(?m)^\\s*(\\w+)=>\\s*(\\w*)$",
+        "(?m)^[a-z]+@x\\w*",
+        "(?m)^[a-z]*@x(?:\\w+|$)",
+        "(?m)\\w+\\s*\\x{1F600}(\\w*)$",
+        "(?m)^\\w*\\x{1F600}@\\w*$",
+        // The prefix can consume line terminators, so its line anchor falls inside the prefix scan.
+        "(?m)^\\W*@x",
+      })
+  void endAssertionsAndLineAnchorsMatchJavaUtilRegex(String regex) {
+    for (int flags : new int[] {0, Pattern.UNIX_LINES}) {
+      Pattern pattern = Pattern.compileWithReverseInnerMinInput(regex, flags, 0);
+      assertThat(pattern.reverseInnerSearch()).as(regex).isNotNull();
+      assertThat(pattern.prog().anchorEnd()).isFalse();
+      Pattern reference = Pattern.compileWithReverseInnerMinInput(regex, flags, Integer.MAX_VALUE);
+      java.util.regex.Pattern jdk =
+          java.util.regex.Pattern.compile(
+              regex, flags == 0 ? 0 : java.util.regex.Pattern.UNIX_LINES);
+      for (String input : lineInputs()) {
+        String what = regex + " flags " + flags + " on " + input.substring(0, 30);
+        for (int from = 0; from <= input.length(); from++) {
+          Matcher matcher = pattern.matcher(input);
+          Matcher expected = reference.matcher(input);
+          java.util.regex.Matcher jdkMatcher = jdk.matcher(input);
+          boolean found = matcher.find(from);
+          assertThat(found).as("%s from %d", what, from).isEqualTo(expected.find(from));
+          assertThat(found).as("%s from %d", what, from).isEqualTo(jdkMatcher.find(from));
+          if (found) {
+            assertThat(matcher.start()).isEqualTo(expected.start()).isEqualTo(jdkMatcher.start());
+            assertThat(matcher.end()).isEqualTo(expected.end()).isEqualTo(jdkMatcher.end());
+          }
+        }
+        List<Integer> all = findAll(pattern, input);
+        assertThat(all).as(what).isEqualTo(findAll(reference, input));
+        assertThat(all).as(what).isEqualTo(jdkFindAll(jdk, input));
+      }
+      // The searches above ran the reverse prefix DFA, so the plan wasn't just handed over.
+      assertThat(pattern.cachedReverseInnerDfa()).as(regex).isNotNull();
+
+      // Regions keep the ordinary path, which treats the region end as the text end under
+      // anchoring bounds.
+      Pattern regionOnly = Pattern.compileWithReverseInnerMinInput(regex, flags, 0);
+      for (String input : lineInputs()) {
+        for (boolean anchoring : new boolean[] {true, false}) {
+          for (boolean transparent : new boolean[] {true, false}) {
+            int start = 3;
+            int end = input.length() - 5;
+            Matcher matcher = regionOnly.matcher(input).region(start, end);
+            matcher.useAnchoringBounds(anchoring).useTransparentBounds(transparent);
+            java.util.regex.Matcher jdkMatcher = jdk.matcher(input).region(start, end);
+            jdkMatcher.useAnchoringBounds(anchoring).useTransparentBounds(transparent);
+            while (true) {
+              boolean found = matcher.find();
+              assertThat(found)
+                  .as("%s region anchoring %s transparent %s", regex, anchoring, transparent)
+                  .isEqualTo(jdkMatcher.find());
+              if (!found) {
+                break;
+              }
+              assertThat(matcher.start()).isEqualTo(jdkMatcher.start());
+              assertThat(matcher.end()).isEqualTo(jdkMatcher.end());
+            }
+          }
+        }
+      }
+      assertThat(regionOnly.cachedReverseInnerDfa()).as(regex).isNull();
+    }
+  }
+
+  /** Lines that end with each terminator, with the literals at line starts, ends and mid-line. */
+  private static List<String> lineInputs() {
+    List<String> lines =
+        List.of(
+            "ab = cd",
+            "k@x1",
+            "@xq",
+            "x:12",
+            "x:",
+            "zz@",
+            "  q=>r",
+            "=>s",
+            "ab" + EMOJI + "cd",
+            EMOJI + "@w",
+            "word word",
+            "say k@x2 q=>t ab" + EMOJI + "c x:3",
+            "ef=",
+            "a" + EMOJI);
+    List<String> inputs = new ArrayList<>();
+    for (String terminator : List.of("\r\n", "\r", "\n", "\u0085", "\u2028", "\u2029")) {
+      String text = String.join(terminator, lines);
+      inputs.add(text + terminator + text);
+      inputs.add(text + terminator + text + terminator);
+    }
+    // Mixed terminators, blank lines, a CR at the very end, and lone surrogates near the literals.
+    inputs.add(String.join("\r\n\n", lines) + "\r" + String.join("\n\r", lines) + "\u2028\r\n\r");
+    inputs.add(
+        String.join("\n", lines).replace("@", "\uD83D@").replace("=", "=\uDE00") + "\n\uDE00x:");
+    // Line starts between a CR and an LF, and after a lone CR, right before the literal.
+    inputs.add(String.join("a\r\n@x \r\n\r@x\r @x\n\r\n@x", lines));
+    return inputs;
+  }
+
+  /**
    * A forward DFA that gives up on its budget, a prefix DFA that does, and a prefix DFA that can't
    * tell where the match starts all hand the search over; the ordinary path finds the same match.
    */
@@ -590,8 +705,12 @@ class ReverseInnerRuntimeTest {
   }
 
   private static List<Integer> jdkFindAll(String regex, String input) {
+    return jdkFindAll(java.util.regex.Pattern.compile(regex), input);
+  }
+
+  private static List<Integer> jdkFindAll(java.util.regex.Pattern pattern, String input) {
     List<Integer> result = new ArrayList<>();
-    java.util.regex.Matcher matcher = java.util.regex.Pattern.compile(regex).matcher(input);
+    java.util.regex.Matcher matcher = pattern.matcher(input);
     while (matcher.find()) {
       for (int g = 0; g <= matcher.groupCount(); g++) {
         result.add(matcher.start(g));

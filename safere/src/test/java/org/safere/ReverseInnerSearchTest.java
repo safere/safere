@@ -110,8 +110,21 @@ class ReverseInnerSearchTest {
             EMOJI,
             "WALK{1,inf}",
             "INNER_LITERAL_PLAN"),
+        // End assertions may follow the literal, but no pivot may follow one.
+        row("(?m)\\w+\\s*=\\s*\\w*$", "CharClass", "=", "DFA", null),
+        row("\\w+\\s*:(?:\\d+|$)", "CharClass", ":", "DFA", null),
+        row("\\w+\\s*:(?:\\d+|\\z)", "CharClass", ":", "DFA", null),
+        row("(?m)\\w+\\s*=\\w*$\\s+[a-z]+@x", "CharClass", "=", "DFA", null),
+        row("(?m)\\w+\\s*$\\s+[a-z]+@x", "CharClass", null, null, "NO_PIVOT"),
+        row("(?m)(\\w+$)?\\s*=>", "None", null, null, "NO_PIVOT"),
+        // LineAnchor plans need a consuming prefix after the anchor and a literal that isn't one
+        // dense unit.
+        row("(?m)^[\\w.]+@x", "LineAnchor", "@x", "DFA(assert)", null),
+        row("(?m)^\\s*name:\\s*(\\w+)$", "LineAnchor", "name:", "DFA(assert)", null),
+        row("(?m)^ERROR:\\s*\\w+", "LineAnchor", null, null, "START_PLAN"),
+        row("(?m)^\\w+\\s*=\\s*\\d+", "LineAnchor", "=", "DFA(assert)", "LINE_ANCHOR_PLAN"),
         // Not applicable, or no literal satisfies the leftmost-first condition.
-        row("(?m)^[\\w.]+@x", "LineAnchor", null, null, "START_PLAN"),
+        row("(?m)^.*ERROR", "LeadingExpansion", null, null, "C1"),
         row(".*foo", "LeadingExpansion", null, null, "C1"),
         row("[^\\n]*ERROR", "LeadingExpansion", null, null, "C1"),
         row("[a-z]+ing\\b", "LeadingExpansion", null, null, "C1"),
@@ -123,7 +136,7 @@ class ReverseInnerSearchTest {
 
   @Test
   void pinsTheLiteralAndModeOfEveryRow() {
-    assertThat(modePinRows().count()).isEqualTo(34);
+    assertThat(modePinRows().count()).isEqualTo(44);
   }
 
   @ParameterizedTest(name = "{0}")
@@ -347,7 +360,7 @@ class ReverseInnerSearchTest {
 
   @Test
   void startPlansWithoutAKind() {
-    for (String regex : List.of("foo\\w+bar", "foo|bar", "(?m)^\\w+=", "[a-z]{3}[0-9]")) {
+    for (String regex : List.of("foo\\w+bar", "foo|bar", "(?m)^foo\\w+=", "[a-z]{3}[0-9]")) {
       Pattern pattern = Pattern.compile(regex);
       assertThat(ReverseInnerSearch.startPlanKind(pattern.startPlan())).as(regex).isNull();
       assertThat(pattern.reverseInnerAnalysis().rejection())
@@ -357,9 +370,78 @@ class ReverseInnerSearchTest {
   }
 
   @Test
+  void lineAnchorStartPlansHaveAKind() {
+    for (String regex : List.of("(?m)^\\w+=", "(?m)^[\\w.]+@x", "(?m)^\\s*name:")) {
+      assertThat(ReverseInnerSearch.startPlanKind(Pattern.compile(regex).startPlan()))
+          .as(regex)
+          .isEqualTo(ReverseInnerSearch.StartPlanKind.LINE_ANCHOR);
+    }
+  }
+
+  /**
+   * A line anchor without a literal start plan still needs a consuming prefix: with only the anchor
+   * before the literal, the line-anchor scan keeps the pattern.
+   */
+  @Test
+  void lineAnchorPrefixMustConsume() {
+    MultiAnchorDescriptor.StartPlan lineAnchor =
+        new MultiAnchorDescriptor.StartPlan.LineAnchor(
+            new Pattern.StartAcceleration(true, false, null), null);
+    assertThat(
+            ReverseInnerSearch.analyze(simplified("(?m)^ERROR:\\s*\\w+"), lineAnchor, null)
+                .rejection())
+        .isEqualTo(Rejection.LINE_ANCHOR_PLAN);
+    assertThat(
+            ReverseInnerSearch.analyze(simplified("(?m)^\\s*ERROR:\\s*\\w+"), lineAnchor, null)
+                .rejection())
+        .isNull();
+  }
+
+  /** Stripped end anchors are left to the end-anchored search, however the anchor is written. */
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "\\w+\\s*=$",
+        "\\w+\\s*=\\z",
+        "\\w+\\s*=\\Z",
+        "(\\w+\\s*=\\w+)$",
+        "(?:\\w+\\s*=\\w+$)",
+        "(?m)^\\w+=>\\s*\\w+\\z",
+        "(?d)\\w+\\s*=$"
+      })
+  void strippedEndAnchorsAreRejected(String regex) {
+    Pattern pattern = Pattern.compile(regex);
+    assertThat(pattern.prog().anchorEnd()).isTrue();
+    assertRejection(regex, Rejection.END_ANCHORED_PLAN);
+    // Without the stripped anchor, the same shape gets a plan.
+    assertThat(ReverseInnerSearch.analyze(simplified(regex), pattern.startPlan(), null).rejection())
+        .isNull();
+  }
+
+  /** Multiline {@code $} and unstripped text-end anchors after the literal keep the plan. */
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "(?m)\\w+\\s*=$",
+        "(?m)\\w+\\s*=\\w+$",
+        "(?md)\\w+\\s*=\\w+$",
+        "\\w+\\s*=(?:\\d+|$)",
+        "\\w+\\s*=(?:\\d+|\\Z)",
+        "\\w+\\s*=(?:$|;)\\s*\\w+",
+      })
+  void endAssertionsAfterTheLiteralKeepThePlan(String regex) {
+    Pattern pattern = Pattern.compile(regex);
+    assertThat(pattern.prog().anchorEnd()).isFalse();
+    assertThat(pattern.reverseInnerAnalysis().rejection()).isNull();
+    assertThat(pattern.reverseInnerSearch()).isNotNull();
+  }
+
+  @Test
   void patternLevelGates() {
-    assertRejection("\\w+\\s*=$", Rejection.PROGRAM_ASSERTION);
-    assertRejection("\\w+\\s*=\\z", Rejection.PROGRAM_ASSERTION);
+    assertRejection("\\w+\\s*=$", Rejection.END_ANCHORED_PLAN);
+    assertRejection("\\w+\\s*=\\z", Rejection.END_ANCHORED_PLAN);
+    assertRejection("\\A\\w+\\s*=", Rejection.DFA_TRUST);
+    assertRejection("(?:\\A|,)\\w+\\s*=", Rejection.PROGRAM_ASSERTION);
     assertRejection("^\\w+\\s*=", Rejection.DFA_TRUST);
     assertRejection("\\w+\\s*\\G=", Rejection.DFA_TRUST);
     assertRejection("\\w+\\s*=\\X", Rejection.DFA_TRUST);
@@ -605,7 +687,13 @@ class ReverseInnerSearchTest {
             seen.add(analysis.rejection());
           }
         });
-    assertThat(seen).contains(Rejection.C1, Rejection.INNER_LITERAL_PLAN, Rejection.START_PLAN);
+    assertThat(seen)
+        .contains(
+            Rejection.C1,
+            Rejection.INNER_LITERAL_PLAN,
+            Rejection.START_PLAN,
+            Rejection.NO_PIVOT,
+            Rejection.LINE_ANCHOR_PLAN);
   }
 
   private static Arguments row(
