@@ -51,6 +51,7 @@ sealed interface StringStartAccelerator {
     return create(plan, hasWordBoundary, false);
   }
 
+  @ColdPath("Compile time.")
   static StringStartAccelerator create(
       MultiAnchorDescriptor.StartPlan plan,
       boolean hasWordBoundary,
@@ -1346,6 +1347,11 @@ sealed interface StringStartAccelerator {
       return findCandidate(text, fromIndex, unixLines, null);
     }
 
+    @MaxBytecodeSize(
+        value = 420,
+        reason =
+            "Loop root: the leading-expansion candidate scan (two nested loops), compiled on its"
+                + " own.")
     int findCandidate(
         CharSequence text, int fromIndex, boolean unixLines, LeadingExpansionCursor cursor) {
       int floor = Math.max(0, fromIndex);

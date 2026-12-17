@@ -39,6 +39,7 @@ sealed interface Utf8StartAccelerator {
     return create(plan, hasWordBoundary, false);
   }
 
+  @ColdPath("Compile time.")
   static Utf8StartAccelerator create(
       MultiAnchorDescriptor.StartPlan plan, boolean hasWordBoundary, boolean unixLines) {
     if (plan == null || plan instanceof MultiAnchorDescriptor.StartPlan.None) {
@@ -742,6 +743,12 @@ sealed interface Utf8StartAccelerator {
       return AcceleratorPolicy.CHAR_CLASS;
     }
 
+    @WatchBytecodeSize(
+        value = WatchBytecodeSize.Cliff.FREQ_INLINE,
+        reason =
+            "Utf8StartAccelerator.findNextCandidate calls this for every UTF-8 CharClass start"
+                + " candidate on the Dfa, StartRegisterSearch, Matcher and Pattern find paths."
+                + " Keep the non-ASCII small-set searches in findNonAsciiSmallSetCandidate.")
     int findCandidate(Utf8InputScanner scanner, int fromIndex) {
       CharClassScanInfo info = scanInfo;
       if (info == null) {
@@ -1023,6 +1030,11 @@ sealed interface Utf8StartAccelerator {
       return findCandidate(scanner, fromIndex, null);
     }
 
+    @MaxBytecodeSize(
+        value = 420,
+        reason =
+            "Loop root: the leading-expansion candidate scan (two nested loops), compiled on its"
+                + " own.")
     int findCandidate(Utf8InputScanner scanner, int fromIndex, LeadingExpansionCursor cursor) {
       int floor = Math.max(0, fromIndex);
       int textLen = scanner.length();
@@ -1410,6 +1422,7 @@ sealed interface Utf8StartAccelerator {
           && (bytes[base + pos - 3] & 0xFF) == 0xE2;
     }
 
+    @MaxBytecodeSize(value = 460, reason = "Loop root: the line-start scan, compiled on its own.")
     private static int nextLineStartAfter(Utf8InputScanner scanner, int from, boolean unixLines) {
       int length = scanner.length();
       if (from >= length) {
