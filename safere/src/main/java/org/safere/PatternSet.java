@@ -20,10 +20,9 @@ import java.util.regex.PatternSyntaxException;
 /**
  * A compiled set of regular expression patterns that can be matched against a text simultaneously.
  *
- * <p>Unlike {@link Pattern}, which compiles and matches one pattern at a time, {@code PatternSet}
- * compiles multiple patterns into a single automaton and tests all of them in a single pass over
- * the input text. This is useful for tasks such as URL routing, lexical analysis, or content
- * filtering where the input must be checked against many patterns.
+ * <p>{@code PatternSet} checks DFA-compatible patterns in one pass over the input when the DFA
+ * stays within its state budget. This is useful for tasks such as URL routing, lexical analysis, or
+ * content filtering where the input must be checked against many patterns.
  *
  * <p>Usage:
  *
@@ -439,8 +438,8 @@ public final class PatternSet {
   }
 
   /**
-   * Builder for constructing a {@link PatternSet}. Patterns are added one at a time, then the set
-   * is compiled into a single automaton.
+   * Builder for constructing a {@link PatternSet}. Add patterns one at a time, then compile the
+   * set.
    *
    * <p>Once {@link #compile()} is called, no more patterns can be added.
    */
@@ -509,7 +508,7 @@ public final class PatternSet {
     }
 
     /**
-     * Compiles all added patterns into a single automaton.
+     * Compiles the set and partitions its members for shared DFA and individual matching.
      *
      * @return the compiled {@link PatternSet}
      * @throws IllegalStateException if no patterns have been added or if already compiled
@@ -559,20 +558,16 @@ public final class PatternSet {
         IntArrayList exactIds = null;
         List<Regexp> exactSimplified = null;
         ArrayDeque<Regexp> stack = new ArrayDeque<>();
-        Set<Regexp> visited = null;
         for (int i = 0; i < size; i++) {
           // Each pattern's flags are recorded on its own AST nodes, so patterns with different
           // flags can share one combined program.
           Regexp re = parsed.get(i);
-          if (containsExactOnlyOp(re, stack, null)) {
+          if (containsExactOnlyOp(re, stack, false)) {
             Regexp simplified = Simplifier.simplify(re);
             if (simplified == null) {
               throw new IllegalArgumentException("compiled pattern set too large");
             }
-            if (visited == null) {
-              visited = Collections.newSetFromMap(new IdentityHashMap<>());
-            }
-            if (containsExactOnlyOp(simplified, stack, visited)) {
+            if (containsExactOnlyOp(simplified, stack, true)) {
               if (exactIds == null) {
                 exactIds = new IntArrayList();
                 exactSimplified = new ArrayList<>();
@@ -667,16 +662,16 @@ public final class PatternSet {
 
   /**
    * Returns whether {@code root} contains an operator that the {@link PatternSet} DFA does not
-   * execute ({@code \X} or {@code \G}). Pass an identity {@code visited} set when walking a
-   * simplified AST, which may share subtrees across expanded repeats.
+   * execute ({@code \X} or {@code \G}). Simplified trees may share subtrees across expanded
+   * repeats, so visit each node only once.
    */
   private static boolean containsExactOnlyOp(
-      Regexp root, ArrayDeque<Regexp> stack, Set<Regexp> visited) {
+      Regexp root, ArrayDeque<Regexp> stack, boolean simplified) {
     stack.clear();
-    if (visited != null) {
-      visited.clear();
-      visited.add(root);
-    }
+    // Clearing a reused identity map scans its entire capacity for every subsequent member.
+    // Keep that work proportional to this tree, even after a much larger member.
+    Set<Regexp> visited =
+        simplified && root.subs != null ? Collections.newSetFromMap(new IdentityHashMap<>()) : null;
     stack.push(root);
     while (!stack.isEmpty()) {
       if (WorkCounterConfig.ENABLED) {
