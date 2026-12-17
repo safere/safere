@@ -35,10 +35,33 @@ Java-only benchmarks and focused RE2 or PCRE2 runs can skip those packages.
 
 ## Docker development environment
 
-Build the [development image](../Dockerfile.dev) and mount your checkout from the repository root.
+The [Development image workflow](../.github/workflows/development-image.yml)
+builds and tests the Linux x86-64 image on pull requests that change
+[Dockerfile.dev](../Dockerfile.dev) or the workflow. When those changes reach
+`main`, the workflow publishes the tested image to GHCR with the tags
+`latest` and `sha-<full commit SHA>`. You can also run it manually on `main`.
+
+GHCR creates private packages by default. While the image is private, you
+need read access to the package. Run `docker login ghcr.io -u YOUR_USERNAME`
+and enter a classic personal access token with `read:packages` at the password
+prompt. Maintainers can make the package public to allow anonymous pulls.
+
+Pull the image and give it the local name used in the examples below.
+
+```bash
+docker pull ghcr.io/safere/safere-dev:latest
+docker tag ghcr.io/safere/safere-dev:latest safere-dev
+```
+
+To build it locally, run this command from the repository root.
 
 ```bash
 docker build -t safere-dev - < Dockerfile.dev
+```
+
+Mount your checkout from the repository root.
+
+```bash
 docker run --rm -it --mount "type=bind,source=$PWD,target=/workspace" safere-dev
 ```
 
