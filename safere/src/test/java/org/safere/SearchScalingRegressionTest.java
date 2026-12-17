@@ -216,6 +216,53 @@ class SearchScalingRegressionTest {
   }
 
   @Test
+  void overlappingOptionalSuffixesShareWorkAcrossThreads() {
+    for (String suffix : new String[] {"\\X", "\\X(z?)*"}) {
+      long previous = 0;
+      for (int width : new int[] {32, 64, 128}) {
+        Pattern pattern = Pattern.compile("(?:a?){" + width + "}" + suffix);
+        Matcher matcher = pattern.matcher("a".repeat(512));
+        long work =
+            WorkCounter.countForTesting(() -> {
+              while (matcher.find()) {
+                // Include all searches, so the input length stays fixed as the width doubles.
+              }
+            });
+        assertThat(work).isPositive();
+        if (previous > 0) {
+          assertThat(work).as("width %s, suffix %s", width, suffix).isLessThan(3 * previous);
+        }
+        previous = work;
+      }
+    }
+  }
+
+  @Test
+  void optionalCapturesDoNotEnumerateEmptyPaths() {
+    EnginePathOptions nfaOnly =
+        EnginePathOptions.builder().dfa(false).onePass(false).bitState(false).build();
+    String chain = "(?:(a?)?){12}";
+    // Enclosing loops can revisit active alternatives and captures during a final empty iteration.
+    for (String regex :
+        new String[] {
+          chain + "a",
+          chain + "a(z?)*",
+          chain + "\\X",
+          chain + "\\X(z?)*",
+          "(?:" + chain + ")+",
+          "(?:" + chain + ")+?"
+        }) {
+      Pattern pattern = Pattern.compile(regex, 0, nfaOnly);
+      Matcher matcher = pattern.matcher("a");
+      long work = WorkCounter.countForTesting(() -> assertThat(matcher.matches()).isTrue());
+      assertThat(work)
+          .as("pattern %s", regex)
+          .isPositive()
+          .isLessThan(64L * pattern.prog().size() * 2);
+    }
+  }
+
+  @Test
   void optionalEpsilonChainsKeepWorkLinearInPatternSize() {
     for (String template : new String[] {"(?:\\b?){%d}a", "(?:(?:|b)?){%d}a"}) {
       long[] work = new long[2];

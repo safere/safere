@@ -76,7 +76,10 @@ final class Nfa {
 
     final int[] visitedInst;
     int visitedGeneration = 1;
+    // Only a cluster instruction can have multiple visit variants at a position. Keep the
+    // other marks in visitedInst, plus a sparse list for delayed-queue checkpoints.
     final Set<Long> visitedGrapheme;
+    final IntArrayList visitedIds;
     final boolean hasGraphemeSemantics;
 
     QueueState(int progSize, boolean hasGraphemeSemantics, QueueLayout layout) {
@@ -87,6 +90,7 @@ final class Nfa {
               ? new int[Math.min(16, progSize + 1)]
               : null;
       this.visitedInst = new int[progSize + 1];
+      this.visitedIds = hasGraphemeSemantics ? new IntArrayList() : null;
       this.visitedGrapheme = hasGraphemeSemantics ? new HashSet<>() : null;
       this.hasGraphemeSemantics = hasGraphemeSemantics;
     }
@@ -95,16 +99,23 @@ final class Nfa {
       return size == 0;
     }
 
+    void markVisited(int id) {
+      if (hasGraphemeSemantics && visitedInst[id] != visitedGeneration) {
+        visitedIds.add(id);
+      }
+      visitedInst[id] = visitedGeneration;
+    }
+
     void clear() {
       size = 0;
       if (hasGraphemeSemantics) {
         visitedGrapheme.clear();
-      } else {
-        visitedGeneration++;
-        if (visitedGeneration == 0) {
-          Arrays.fill(visitedInst, 0);
-          visitedGeneration = 1;
-        }
+        visitedIds.clear();
+      }
+      visitedGeneration++;
+      if (visitedGeneration == 0) {
+        Arrays.fill(visitedInst, 0);
+        visitedGeneration = 1;
       }
     }
   }
@@ -817,6 +828,10 @@ final class Nfa {
       delayed.forEach((position, queue) -> {
         key.add(position);
         appendTailQueue(key, queue, position);
+        key.add(queue.visitedIds.size());
+        for (int i = 0; i < queue.visitedIds.size(); i++) {
+          key.add(queue.visitedIds.get(i));
+        }
         key.add(queue.visitedGrapheme.size());
         for (long visit : queue.visitedGrapheme) {
           key.add((int) visit);
@@ -894,12 +909,12 @@ final class Nfa {
     for (int i = 0; i < source.size; i++) {
       NfaThread t = source.threads[i];
       boolean visited;
-      if (destination.hasGraphemeSemantics) {
-        long key = visitKey(prog.inst(t.id), t.id, text, pos, t.graphemeStart);
+      if (prog.inst(t.id).op == InstOp.GRAPHEME_CLUSTER) {
+        long key = visitKey(t.id, text, pos, t.graphemeStart);
         visited = !destination.visitedGrapheme.add(key);
       } else {
         visited = destination.visitedInst[t.id] == destination.visitedGeneration;
-        destination.visitedInst[t.id] = destination.visitedGeneration;
+        destination.markVisited(t.id);
       }
       if (!visited) {
         // Transfer the live thread without copying its registers. Exchange the inactive slot so
@@ -929,11 +944,8 @@ final class Nfa {
     return delayedGrapheme.computeIfAbsent(pos, unused -> allocQueueState());
   }
 
-  private long visitKey(Inst ip, int id, InputScanner text, int pos, int graphemeStart) {
+  private long visitKey(int id, InputScanner text, int pos, int graphemeStart) {
     long instructionKey = ((long) id) << GraphemeSupport.visitKeyVariantBits();
-    if (ip.op != InstOp.GRAPHEME_CLUSTER) {
-      return instructionKey;
-    }
     return instructionKey
         | GraphemeSupport.visitVariant(
             text,
@@ -1030,7 +1042,7 @@ final class Nfa {
             t0[restoreIndex] = (int) frame;
           } else {
             // This epsilon expansion is complete; later entries at this position are skipped.
-            markExpansionComplete(q, -2 - restoreIndex, text, pos);
+            q.markVisited(-2 - restoreIndex);
           }
           continue;
         }
@@ -1043,63 +1055,35 @@ final class Nfa {
 
       int instructionId = id;
       id = 0;
-      Inst ip = prog.inst(instructionId);
-      // Loop instructions are excluded from the visited set: progress registers terminate
-      // zero-width iterations, while fresh entries reset only their own loop's register.
-      //
-      // ALT and CAPTURE can be revisited by a final empty iteration with different captures.
-      // With progress loops, NOP and assertions are memoized after expansion. A nested visit can
-      // carry changed loop progress and must reach the final empty iteration, but later visits
-      // after completion are redundant. Marking them before expansion loses the loop exit;
-      // omitting memoization entirely enumerates the paths through optional epsilon chains.
-      // Without progress loops, marking on entry is sufficient and avoids completion bookkeeping.
-      if (ip.op != InstOp.PROGRESS_CHECK
-          && ip.op != InstOp.LOOP_ENTER
-          && ip.op != InstOp.ALT
-          && ip.op != InstOp.CAPTURE
-          && ((ip.op != InstOp.NOP
-                  && ip.op != InstOp.EMPTY_WIDTH
-                  && ip.op != InstOp.PREVIOUS_MATCH_END)
-              || prog.numLoopRegs() == 0)) {
-        if (q.hasGraphemeSemantics) {
-          long visitKey = visitKey(ip, instructionId, text, pos, pos);
-          if (!q.visitedGrapheme.add(visitKey)) {
-            continue;
-          }
-        } else {
-          if (q.visitedInst[instructionId] == q.visitedGeneration) {
-            continue;
-          }
-          q.visitedInst[instructionId] = q.visitedGeneration;
-        }
-      } else if (ip.op == InstOp.NOP
-          || ip.op == InstOp.EMPTY_WIDTH
-          || ip.op == InstOp.PREVIOUS_MATCH_END) {
-        if (isExpansionComplete(q, instructionId, text, pos)) {
-          continue;
-        }
-        if (ip.op == InstOp.NOP) {
-          stack.pushCompletion(instructionId);
-        }
+      // PROGRESS_CHECK depends on the loop register and is never marked. Cluster visits
+      // use their own keys because their continuation can depend on the cluster start.
+      if (q.visitedInst[instructionId] == q.visitedGeneration) {
+        continue;
       }
-
+      Inst ip = prog.inst(instructionId);
       switch (ip.opCode) {
         case InstOp.OP_FAIL -> {}
 
         case InstOp.OP_ALT -> {
+          visitEpsilon(q, stack, instructionId);
           stack.pushInstruction(ip.out1, consumedInput);
           id = ip.out;
         }
 
         case InstOp.OP_ALT_MATCH -> {
+          q.markVisited(instructionId);
           addThread(q, instructionId, t0, -1);
           stack.pushInstruction(ip.out, consumedInput);
           id = ip.out1;
         }
 
-        case InstOp.OP_NOP -> id = ip.out;
+        case InstOp.OP_NOP -> {
+          visitEpsilon(q, stack, instructionId);
+          id = ip.out;
+        }
 
         case InstOp.OP_CAPTURE -> {
+          visitEpsilon(q, stack, instructionId);
           if (ip.arg < ncapture) {
             int opos = t0[ip.arg];
             t0[ip.arg] = pos;
@@ -1110,12 +1094,10 @@ final class Nfa {
 
         case InstOp.OP_PREVIOUS_MATCH_END -> {
           if (pos == context.previousMatchEnd()) {
-            if (prog.numLoopRegs() > 0) {
-              stack.pushCompletion(instructionId);
-            }
+            visitEpsilon(q, stack, instructionId);
             id = ip.out;
-          } else if (prog.numLoopRegs() > 0) {
-            markExpansionComplete(q, instructionId, text, pos);
+          } else {
+            q.markVisited(instructionId);
           }
         }
 
@@ -1138,13 +1120,10 @@ final class Nfa {
                     prog.hasTextAnchor());
           }
           if ((ip.arg & ~cachedFlags) == 0) {
-            if (prog.numLoopRegs() > 0) {
-              stack.pushCompletion(instructionId);
-            }
+            visitEpsilon(q, stack, instructionId);
             id = ip.out;
-          } else if (prog.numLoopRegs() > 0) {
-            // A failed assertion has no continuation; its expansion is already complete.
-            markExpansionComplete(q, instructionId, text, pos);
+          } else {
+            q.markVisited(instructionId);
           }
         }
 
@@ -1156,9 +1135,6 @@ final class Nfa {
           // same loop is higher priority than that expansion's remaining alternatives, so it is
           // expanded. Without this, alternating lazy/greedy nesting re-expands each inner loop
           // once per enclosing iteration, exponentially in the nesting depth.
-          if (isExpansionComplete(q, instructionId, text, pos)) {
-            continue;
-          }
           int regIdx = ncapture + ip.arg;
           int saved = t0[regIdx];
           t0[regIdx] = -1;
@@ -1190,10 +1166,8 @@ final class Nfa {
           }
         }
 
-        case InstOp.OP_CHAR_RANGE,
-            InstOp.OP_CHAR_CLASS,
-            InstOp.OP_GRAPHEME_CLUSTER,
-            InstOp.OP_MATCH -> {
+        case InstOp.OP_CHAR_RANGE, InstOp.OP_CHAR_CLASS, InstOp.OP_MATCH -> {
+          q.markVisited(instructionId);
           // A consumer that cannot match this scalar cannot contribute any accepting path.
           // Keep its visited mark, but avoid materializing capture state and a queue entry.
           if (queueCp != Integer.MIN_VALUE
@@ -1202,9 +1176,25 @@ final class Nfa {
                       && (queueCp < 0 || !ip.matchesCharClass(queueCp))))) {
             break;
           }
-          addThread(q, instructionId, t0, ip.op == InstOp.GRAPHEME_CLUSTER ? pos : -1);
+          addThread(q, instructionId, t0, -1);
+        }
+        case InstOp.OP_GRAPHEME_CLUSTER -> {
+          if (q.visitedGrapheme.add(visitKey(instructionId, text, pos, pos))) {
+            addThread(q, instructionId, t0, pos);
+          }
         }
       }
+    }
+  }
+
+  private void visitEpsilon(QueueState q, AddToThreadqStack stack, int id) {
+    // The first path has priority. Captures affect the result but cannot select a successor.
+    // A final empty iteration can revisit an active expansion with different loop progress.
+    // In that case defer the mark until all branches finish, including any capture restores.
+    if (prog.numLoopRegs() == 0) {
+      q.markVisited(id);
+    } else {
+      stack.pushCompletion(id);
     }
   }
 
@@ -1324,22 +1314,6 @@ final class Nfa {
     q.size++;
   }
 
-  private boolean isExpansionComplete(QueueState q, int instructionId, InputScanner text, int pos) {
-    if (q.hasGraphemeSemantics) {
-      return q.visitedGrapheme.contains(
-          visitKey(prog.inst(instructionId), instructionId, text, pos, pos));
-    }
-    return q.visitedInst[instructionId] == q.visitedGeneration;
-  }
-
-  private void markExpansionComplete(QueueState q, int instructionId, InputScanner text, int pos) {
-    if (q.hasGraphemeSemantics) {
-      q.visitedGrapheme.add(visitKey(prog.inst(instructionId), instructionId, text, pos, pos));
-    } else {
-      q.visitedInst[instructionId] = q.visitedGeneration;
-    }
-  }
-
   /**
    * Processes all threads in {@code rq} for the current input character. Threads at CHAR_RANGE
    * instructions that match the character are advanced to the delayed queues. Threads at MATCH
@@ -1414,15 +1388,7 @@ final class Nfa {
                       text, scalarEnd, graphemeStart, context.graphemeContext())) {
                 addToThreadq(destination, ip.out, text, scalarEnd, capture, true);
               } else {
-                boolean visited;
-                if (destination.hasGraphemeSemantics) {
-                  long key = visitKey(ip, id, text, scalarEnd, graphemeStart);
-                  visited = !destination.visitedGrapheme.add(key);
-                } else {
-                  visited = destination.visitedInst[id] == destination.visitedGeneration;
-                  destination.visitedInst[id] = destination.visitedGeneration;
-                }
-                if (!visited) {
+                if (destination.visitedGrapheme.add(visitKey(id, text, scalarEnd, graphemeStart))) {
                   addThread(destination, id, capture, graphemeStart);
                 }
               }

@@ -21,7 +21,7 @@ public final class WorkBoundFuzzer {
 
   /** Requires a library built with the work-counters Maven profile. */
   public static void fuzzerTestOneInput(FuzzedDataProvider data) {
-    check(data.consumeInt(1, 16), data.consumeInt(16, 256), data.consumeBoolean());
+    check(data.consumeInt(1, 512), data.consumeInt(16, 256), data.consumeBoolean());
   }
 
   static void check(int width, int length, boolean unicode) {
