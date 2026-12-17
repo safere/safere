@@ -34,6 +34,28 @@ import org.junit.jupiter.params.provider.ValueSource;
 class UnicodePropertySyntaxTest {
 
   @ParameterizedTest
+  @ValueSource(strings = {"IsWord", "IsWORD", "IswOrD"})
+  void isWordUsesUnicodeWordCharactersRegardlessOfFlags(String name) {
+    for (String flags : List.of("", "(?i)", "(?U)")) {
+      for (String form : List.of("\\p{%s}", "[\\P{%s}]")) {
+        String regex = flags + form.formatted(name);
+        for (String input :
+            List.of("a", "é", "𐐀", "٣", "_", "\u203f", "\u0301", "\u200c", "\u200d", "!", "😀")) {
+          assertMatchesJdk(regex, input);
+        }
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"Word", "gc=Word", "general_category=Word", "Is_Word", "IsW-ord"})
+  void wordRequiresIsPrefixAndExactSeparators(String name) {
+    for (String flags : List.of("", "(?U)")) {
+      assertRejectedByBoth(flags + "\\p{" + name + "}");
+    }
+  }
+
+  @ParameterizedTest
   @ValueSource(
       strings = {
         "LD",

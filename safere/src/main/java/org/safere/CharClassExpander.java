@@ -66,6 +66,10 @@ final class CharClassExpander {
 
     if (name.startsWith("Is") && name.length() > 2) {
       String stripped = name.substring(2);
+      // OpenJDK accepts the Word property only with Is and always uses Unicode \w.
+      if (stripped.equalsIgnoreCase("Word")) {
+        return new Group(UnicodeTables.unicodeWord(), CaseFoldPolicy.NONE);
+      }
       int[][] table = UnicodeProperties.lookupScriptOrCategory(stripped);
       if (table != null) {
         return new Group(table, scriptOrCategoryCaseFoldPolicy(stripped));
