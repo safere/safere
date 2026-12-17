@@ -54,9 +54,30 @@ func TestCaptureBoundsAdvanceAcrossMultibyteEmptyMatches(t *testing.T) {
 	}
 }
 
-func TestEveryRunnablePatternCompiles(t *testing.T) {
+func TestCompileAndFindSearchesWithinInput(t *testing.T) {
+	loadManifest("../target/benchmark-corpus/manifest.json")
+	for _, tc := range []struct {
+		input string
+		want  bool
+	}{
+		{"compile.firstFind.wordZ.match", true},
+		{"compile.firstFind.wordZ.noMatch", false},
+	} {
+		search := prepare(planEntry{
+			Operation: "compileAndFind",
+			Patterns:  []string{"[a-z]+z"},
+			Inputs:    []string{tc.input},
+		})
+		if got := search(); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.input, got, tc.want)
+		}
+	}
+}
+
+func TestRunnablePatternsCompileAndTimedOperationsPrepare(t *testing.T) {
 	plan := loadManifest("../target/benchmark-corpus/manifest.json")
 	checked := 0
+	prepared := make(map[string]bool)
 	for _, entry := range plan.ExecutionPlan.Entries {
 		if entry.EngineID != engineID || entry.Status != "runnable" {
 			continue
@@ -66,6 +87,15 @@ func TestEveryRunnablePatternCompiles(t *testing.T) {
 			if _, err := regexp.Compile(pattern); err != nil {
 				t.Errorf("%s pattern %q: %v", entry.WorkloadID, pattern, err)
 			}
+		}
+		switch entry.Measurement.Mode {
+		case "retainedMemory", "singleShotColdStart":
+			continue
+		}
+		// Check dispatch without loading and hashing every workload's inputs.
+		if !prepared[entry.Operation] {
+			prepare(entry)
+			prepared[entry.Operation] = true
 		}
 	}
 	if checked == 0 {
