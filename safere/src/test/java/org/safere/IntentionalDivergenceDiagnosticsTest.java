@@ -188,6 +188,88 @@ class IntentionalDivergenceDiagnosticsTest {
     assertThat(seen).isEmpty();
   }
 
+  @Test
+  void patternSetEmitsParseDiagnosticsOnceAndDefersFallbackCompilation() {
+    List<IntentionalDivergence> seen = new ArrayList<>();
+    List<Long> compiledPatternIds = new ArrayList<>();
+    Pattern.setDiagnostics(
+        new SafeReMatchDiagnostics() {
+          @Override
+          void onIntentionalDivergence(IntentionalDivergence divergence) {
+            seen.add(divergence);
+          }
+
+          @Override
+          public void onPatternCompiled(PatternCompiledEvent event) {
+            compiledPatternIds.add(event.pattern().patternId());
+          }
+        });
+
+    PatternSet.Builder builder = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+    builder.add("(?x)#\\Q\n[a-z]+b");
+    builder.add("(?x)#\\Q\n\\Xz");
+    assertThat(seen)
+        .containsExactly(
+            IntentionalDivergence.COMMENT_QUOTING, IntentionalDivergence.COMMENT_QUOTING);
+    assertThat(compiledPatternIds).isEmpty();
+
+    seen.clear();
+    PatternSet set = builder.compile();
+    assertThat(seen).isEmpty();
+    assertThat(compiledPatternIds).isEmpty();
+
+    // Ordinary member runs on the DFA; only the exact-only member compiles lazily on first match.
+    assertThat(set.match("123 xyb 456")).containsExactly(0);
+    assertThat(seen).isEmpty();
+    assertThat(set.cachedFallbackPattern(0)).isNull();
+    assertThat(set.cachedFallbackPattern(1)).isNotNull();
+    assertThat(compiledPatternIds).containsExactly(set.cachedFallbackPattern(1).patternId());
+
+    // Repeated matching reuses the cached fallback pattern without recompiling or re-emitting.
+    assertThat(set.match("e\u0301z")).containsExactly(1);
+    assertThat(seen).isEmpty();
+    assertThat(compiledPatternIds).hasSize(1);
+
+    // Eliminated \X{0} members and forced DFA bailout also emit parse diagnostics only at add().
+    seen.clear();
+    compiledPatternIds.clear();
+    PatternSet.Builder bailoutBuilder = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+    bailoutBuilder.add("(?x)#\\Q\n\\X{0}");
+    bailoutBuilder.add("(?x)#\\Q\nabc");
+    assertThat(seen)
+        .containsExactly(
+            IntentionalDivergence.COMMENT_QUOTING, IntentionalDivergence.COMMENT_QUOTING);
+    seen.clear();
+    PatternSet bailoutSet = bailoutBuilder.compile(1);
+    assertThat(seen).isEmpty();
+    assertThat(compiledPatternIds).isEmpty();
+    assertThat(bailoutSet.match("abc")).containsExactly(0, 1);
+    assertThat(seen).isEmpty();
+    assertThat(compiledPatternIds)
+        .containsExactly(
+            bailoutSet.cachedFallbackPattern(0).patternId(),
+            bailoutSet.cachedFallbackPattern(1).patternId());
+
+    // If onPatternCompiled throws during lazy compilation, the cache slot remains null and a later
+    // call succeeds once the listener is cleared.
+    RuntimeException failure = new IllegalStateException("compile listener failed");
+    PatternSet.Builder failingBuilder = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+    failingBuilder.add("\\X");
+    PatternSet failingSet = failingBuilder.compile();
+    Pattern.setDiagnostics(
+        new SafeReMatchDiagnostics() {
+          @Override
+          public void onPatternCompiled(PatternCompiledEvent event) {
+            throw failure;
+          }
+        });
+    assertThatThrownBy(() -> failingSet.match("a")).isSameAs(failure);
+    assertThat(failingSet.cachedFallbackPattern(0)).isNull();
+    Pattern.setDiagnostics(SafeReMatchDiagnostics.NONE);
+    assertThat(failingSet.match("a")).containsExactly(0);
+    assertThat(failingSet.cachedFallbackPattern(0)).isNotNull();
+  }
+
   private static SafeReMatchDiagnostics listener(Consumer<IntentionalDivergence> callback) {
     return new SafeReMatchDiagnostics() {
       @Override

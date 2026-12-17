@@ -551,6 +551,14 @@ final class Dfa {
       throw new IllegalArgumentException(
           "PatternSet DFA requires a program compiled without loop registers");
     }
+    if (prog.hasGraphemeClusterInstruction()) {
+      throw new IllegalArgumentException(
+          "PatternSet DFA does not support consuming grapheme cluster instructions");
+    }
+    if (prog.hasPreviousMatchEnd()) {
+      throw new IllegalArgumentException(
+          "PatternSet DFA does not support previous-match boundary assertions");
+    }
     return new Dfa(prog, maxStates, setup, true, null, null, null, false, true);
   }
 

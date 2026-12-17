@@ -128,23 +128,33 @@ final class Compiler extends Walker<Compiler.Frag> {
 
   /** Simplifies a source AST once, preserving capture writes in every repeat copy. */
   static Prepared prepare(Regexp re) {
-    int numCaptures = maxCapture(re) + 1;
-    // Repeat copies share source capture identities. Later accepted copies must still write
-    // their captures; retaining an earlier value is the engine's omission/rollback behavior.
-    Regexp sre = Simplifier.simplify(re);
-    if (sre == null) {
+    return prepareSimplified(re, Simplifier.simplify(re));
+  }
+
+  /**
+   * Builds a {@link Prepared} tree from an unsimplified source AST and its already-simplified form,
+   * counting captures on the unsimplified tree to avoid re-walking shared repeat subtrees.
+   */
+  static Prepared prepareSimplified(Regexp source, Regexp simplified) {
+    if (simplified == null) {
       return null;
     }
-
+    int numCaptures = maxCapture(source) + 1;
     // Detect anchoring, stripping the anchor nodes.
-    boolean isAnchorStart = isAnchorStart(sre);
-    Regexp stripped = stripAnchorStart(sre);
+    boolean isAnchorStart = isAnchorStart(simplified);
+    Regexp stripped = stripAnchorStart(simplified);
     boolean isAnchorEnd = isAnchorEnd(stripped);
     boolean isDollarEnd = isAnchorEnd && isDollarAnchorEnd(stripped);
     boolean dollarUnixLines = isDollarEnd && isUnixDollarAnchorEnd(stripped);
     stripped = stripAnchorEnd(stripped);
     return new Prepared(
-        stripped, sre, numCaptures, isAnchorStart, isAnchorEnd, isDollarEnd, dollarUnixLines);
+        stripped,
+        simplified,
+        numCaptures,
+        isAnchorStart,
+        isAnchorEnd,
+        isDollarEnd,
+        dollarUnixLines);
   }
 
   /**

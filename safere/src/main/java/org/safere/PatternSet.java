@@ -8,9 +8,13 @@ package org.safere;
 import static java.util.Objects.requireNonNull;
 
 import java.lang.ref.SoftReference;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.regex.PatternSyntaxException;
 
 /**
@@ -38,9 +42,13 @@ import java.util.regex.PatternSyntaxException;
  * Pattern#CASE_INSENSITIVE}, through {@link Builder#add(String, int)}. A pattern's flags apply only
  * to that pattern.
  *
- * <p>This class is modeled on RE2's {@code RE2::Set}. The compiled automaton uses the DFA engine
- * for fast matching. If the DFA exhausts its state budget, the match falls back to running each
- * pattern individually through the NFA.
+ * <p>This class is modeled on RE2's {@code RE2::Set}. DFA-compatible patterns are combined into a
+ * single DFA automaton for fast matching. Members that require exact matching after simplification
+ * (such as consuming grapheme clusters {@code \X} or the previous-match boundary {@code \G}) are
+ * evaluated separately alongside the combined DFA, and their results are merged in ascending index
+ * order. If the DFA exhausts its state budget, the match falls back to running each pattern
+ * individually. Fallback {@link Pattern} instances are compiled lazily on first use with the same
+ * non-capturing parse flags as the set and cached across calls.
  */
 public final class PatternSet {
 
@@ -57,12 +65,23 @@ public final class PatternSet {
   }
 
   private final Anchor anchor;
+
+  /** Combined DFA program for DFA-compatible members, or {@code null} if every member is exact. */
   private final Prog prog;
+
+  /** Sorted indices of members requiring exact matching, or {@code null} if none. */
+  private final int[] exactIndices;
+
   private final int size;
   private final List<String> patterns;
   private final int[] flags;
-  private final List<Pattern> fallbackPatterns;
   private final int maxDfaStates;
+  private final int fallbackMaxInst;
+
+  /** Lazily populated cache of per-member fallback patterns compiled with {@code NEVER_CAPTURE}. */
+  private volatile AtomicReferenceArray<Pattern> fallbackPatterns;
+
+  private final Object fallbackCacheLock = new Object();
 
   /** Lazily built immutable DFA setup shared across per-thread DFA instances. */
   private volatile Dfa.Setup dfaSetup;
@@ -96,18 +115,20 @@ public final class PatternSet {
   private PatternSet(
       Anchor anchor,
       Prog prog,
+      int[] exactIndices,
       int size,
       List<String> patterns,
       int[] flags,
-      List<Pattern> fallbackPatterns,
-      int maxDfaStates) {
+      int maxDfaStates,
+      int fallbackMaxInst) {
     this.anchor = anchor;
     this.prog = prog;
+    this.exactIndices = exactIndices;
     this.size = size;
     this.patterns = patterns;
     this.flags = flags;
-    this.fallbackPatterns = fallbackPatterns;
     this.maxDfaStates = maxDfaStates;
+    this.fallbackMaxInst = fallbackMaxInst;
   }
 
   /**
@@ -154,7 +175,28 @@ public final class PatternSet {
    * @return {@code true} if at least one pattern matches
    */
   public boolean matches(String text) {
-    return !match(text).isEmpty();
+    requireNonNull(text, "text");
+    if (prog == null) {
+      return anyFallbackMatches(text);
+    }
+
+    Dfa.ManyMatchResult dfaResult =
+        getOrCreateDfa().doSearchMany(text, anchor != Anchor.UNANCHORED);
+    if (dfaResult == null) {
+      return anyFallbackMatches(text);
+    }
+    if (dfaResult.matched()) {
+      return true;
+    }
+    if (exactIndices == null) {
+      return false;
+    }
+    for (int index : exactIndices) {
+      if (matchesFallbackMember(index, text)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -169,30 +211,28 @@ public final class PatternSet {
    */
   public List<Integer> match(String text) {
     requireNonNull(text, "text");
-    boolean anchored = (anchor != Anchor.UNANCHORED);
-
-    if (prog.hasGraphemeClusterInstruction() || prog.hasPreviousMatchEnd()) {
+    if (prog == null) {
       return matchFallback(text);
     }
 
-    // Try DFA multi-match first.
-    Dfa.ManyMatchResult dfaResult = getOrCreateDfa().doSearchMany(text, anchored);
+    // Try DFA multi-match first for DFA-compatible members.
+    Dfa.ManyMatchResult dfaResult =
+        getOrCreateDfa().doSearchMany(text, anchor != Anchor.UNANCHORED);
     if (dfaResult != null) {
-      if (!dfaResult.matched()) {
-        return Collections.emptyList();
+      if (exactIndices == null) {
+        return toMatchList(dfaResult);
       }
-      List<Integer> result = new ArrayList<>(dfaResult.matchIds().length);
-      for (int id : dfaResult.matchIds()) {
-        result.add(id);
-      }
-      return Collections.unmodifiableList(result);
+      return mergeWithExactMatches(dfaResult, text);
     }
 
-    // DFA bailed out — fall back to running each pattern individually through NFA.
+    // DFA bailed out; fall back to evaluating each member individually.
     return matchFallback(text);
   }
 
   Dfa.Setup dfaSetup() {
+    if (prog == null) {
+      return null;
+    }
     Dfa.Setup setup = dfaSetup;
     if (setup == null) {
       synchronized (dfaCacheLock) {
@@ -251,9 +291,21 @@ public final class PatternSet {
     return dfas;
   }
 
-  /** Returns the compiled program. Package-private for testing. */
+  /**
+   * Returns the combined DFA program, or {@code null} if every member requires exact matching.
+   * Package-private for testing.
+   */
   Prog prog() {
     return prog;
+  }
+
+  /**
+   * Returns the cached fallback pattern at {@code index} without compiling it. Package-private for
+   * testing.
+   */
+  Pattern cachedFallbackPattern(int index) {
+    AtomicReferenceArray<Pattern> cache = fallbackPatterns;
+    return cache != null ? cache.get(index) : null;
   }
 
   /** Returns the current thread's cached DFA without creating it. Package-private for testing. */
@@ -268,26 +320,100 @@ public final class PatternSet {
     return ref != null ? ref.get() : null;
   }
 
+  private static List<Integer> toMatchList(Dfa.ManyMatchResult dfaResult) {
+    if (!dfaResult.matched()) {
+      return Collections.emptyList();
+    }
+    int[] matchIds = dfaResult.matchIds();
+    List<Integer> result = new ArrayList<>(matchIds.length);
+    for (int id : matchIds) {
+      result.add(id);
+    }
+    return Collections.unmodifiableList(result);
+  }
+
+  private List<Integer> mergeWithExactMatches(Dfa.ManyMatchResult dfaResult, String text) {
+    int[] dfaIds = dfaResult.matchIds();
+    int dfaPos = 0;
+    List<Integer> result = null;
+    for (int exactId : exactIndices) {
+      if (matchesFallbackMember(exactId, text)) {
+        if (result == null) {
+          result = new ArrayList<>(dfaIds.length + 1);
+        }
+        while (dfaPos < dfaIds.length && dfaIds[dfaPos] < exactId) {
+          result.add(dfaIds[dfaPos++]);
+        }
+        result.add(exactId);
+      }
+    }
+    if (result == null) {
+      return toMatchList(dfaResult);
+    }
+    while (dfaPos < dfaIds.length) {
+      result.add(dfaIds[dfaPos++]);
+    }
+    return Collections.unmodifiableList(result);
+  }
+
   /**
-   * Fallback matching that runs each pattern individually through the NFA. Used when the DFA
-   * exceeds its state budget.
+   * Fallback matching that evaluates each member individually. Used when every member requires
+   * exact matching or when the DFA exceeds its state budget.
    */
   private List<Integer> matchFallback(String text) {
-    List<Integer> result = new ArrayList<>();
+    List<Integer> result = null;
     for (int i = 0; i < size; i++) {
-      Pattern p = fallbackPatterns.get(i);
-      Matcher m = p.matcher(text);
-      boolean matched =
-          switch (anchor) {
-            case UNANCHORED -> m.find();
-            case ANCHOR_START -> m.lookingAt();
-            case ANCHOR_BOTH -> m.matches();
-          };
-      if (matched) {
+      if (matchesFallbackMember(i, text)) {
+        if (result == null) {
+          result = new ArrayList<>();
+        }
         result.add(i);
       }
     }
-    return Collections.unmodifiableList(result);
+    return result == null ? Collections.emptyList() : Collections.unmodifiableList(result);
+  }
+
+  private boolean anyFallbackMatches(String text) {
+    for (int i = 0; i < size; i++) {
+      if (matchesFallbackMember(i, text)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private boolean matchesFallbackMember(int index, String text) {
+    Matcher m = fallbackPattern(index).matcher(text);
+    return switch (anchor) {
+      case UNANCHORED -> m.find();
+      case ANCHOR_START -> m.lookingAt();
+      case ANCHOR_BOTH -> m.matches();
+    };
+  }
+
+  private Pattern fallbackPattern(int index) {
+    AtomicReferenceArray<Pattern> cache = fallbackPatterns;
+    if (cache == null) {
+      synchronized (fallbackCacheLock) {
+        cache = fallbackPatterns;
+        if (cache == null) {
+          cache = new AtomicReferenceArray<>(size);
+          fallbackPatterns = cache;
+        }
+      }
+    }
+    Pattern cached = cache.get(index);
+    if (cached != null) {
+      return cached;
+    }
+    // Compile outside fallbackCacheLock so distinct members do not serialize and synchronous
+    // diagnostics listeners cannot deadlock by touching this PatternSet from another thread.
+    Pattern compiled =
+        Pattern.compileForPatternSet(patterns.get(index), flags[index], fallbackMaxInst);
+    if (cache.compareAndSet(index, null, compiled)) {
+      return compiled;
+    }
+    return cache.get(index);
   }
 
   /**
@@ -300,6 +426,7 @@ public final class PatternSet {
     private final Anchor anchor;
     private final List<String> patterns = new ArrayList<>();
     private final IntArrayList flags = new IntArrayList();
+    private final List<Regexp> parsed = new ArrayList<>();
     private boolean compiled;
 
     /**
@@ -349,12 +476,13 @@ public final class PatternSet {
       requireNonNull(pattern, "pattern");
       Pattern.validateFlags(flags);
       int effectiveFlags = Pattern.effectiveFlags(flags);
-      // Validate the pattern by parsing it.
-      Parser.parse(pattern, setParseFlags(effectiveFlags));
+      // Validate the pattern by parsing it and retain the AST for compile().
+      Regexp ast = Parser.parse(pattern, setParseFlags(effectiveFlags));
 
       int index = patterns.size();
       patterns.add(pattern);
       this.flags.add(effectiveFlags);
+      parsed.add(ast);
       return index;
     }
 
@@ -385,7 +513,8 @@ public final class PatternSet {
      * Package-private for testing.
      *
      * @param maxDfaStates maximum number of DFA states before falling back to NFA
-     * @param maxInst maximum number of compiled instructions allowed for the combined automaton
+     * @param maxInst maximum number of compiled instructions allowed across the combined DFA
+     *     automaton and any exact-only member programs
      * @return the compiled {@link PatternSet}
      */
     PatternSet compile(int maxDfaStates, int maxInst) {
@@ -400,50 +529,151 @@ public final class PatternSet {
       int parseFlags = SET_PARSE_FLAGS;
       int size = patterns.size();
       int[] patternFlags = flags.toArray();
+      Prog dfaProg = null;
+      int[] exactIndices = null;
+      boolean hasGraphemeSemantics = false;
+      try {
+        List<Regexp> dfaTagged = new ArrayList<>(size);
+        IntArrayList exactIds = null;
+        List<Regexp> exactSimplified = null;
+        ArrayDeque<Regexp> stack = new ArrayDeque<>();
+        Set<Regexp> visited = null;
+        for (int i = 0; i < size; i++) {
+          // Each pattern's flags are recorded on its own AST nodes, so patterns with different
+          // flags can share one combined program.
+          Regexp re = parsed.get(i);
+          if (containsExactOnlyOp(re, stack, null)) {
+            Regexp simplified = Simplifier.simplify(re);
+            if (simplified == null) {
+              throw new IllegalArgumentException("compiled pattern set too large");
+            }
+            if (visited == null) {
+              visited = Collections.newSetFromMap(new IdentityHashMap<>());
+            }
+            if (containsExactOnlyOp(simplified, stack, visited)) {
+              if (exactIds == null) {
+                exactIds = new IntArrayList();
+                exactSimplified = new ArrayList<>();
+              }
+              exactIds.add(i);
+              exactSimplified.add(simplified);
+              continue;
+            }
+            // Keep the unsimplified AST for dfaTagged so Compiler.prepare(combined) simplifies it
+            // once, matching Pattern.compileForPatternSet and keeping maxCapture() on a tree.
+          }
+          Regexp haveMatch = Regexp.haveMatch(i, parseFlags);
+          dfaTagged.add(Regexp.concat(List.of(re, haveMatch), parseFlags));
+        }
 
-      List<Regexp> tagged = new ArrayList<>(size);
-      List<Pattern> fallbackPatterns = new ArrayList<>(size);
-      for (int i = 0; i < size; i++) {
-        String pattern = patterns.get(i);
-        // Each pattern's flags are recorded on its own AST nodes, so patterns with different flags
-        // can share one combined program.
-        Regexp re = Parser.parse(pattern, setParseFlags(patternFlags[i]));
-        fallbackPatterns.add(Pattern.compile(pattern, patternFlags[i]));
-        Regexp haveMatch = Regexp.haveMatch(i, parseFlags);
-        tagged.add(Regexp.concat(List.of(re, haveMatch), parseFlags));
+        int remainingInst = maxInst;
+        if (!dfaTagged.isEmpty()) {
+          Regexp combined =
+              dfaTagged.size() == 1
+                  ? dfaTagged.getFirst()
+                  : Regexp.alternate(dfaTagged, parseFlags);
+          // Compile for DFA execution so nullable repetitions do not emit
+          // LOOP_ENTER/PROGRESS_CHECK instructions, which the DFA cannot track and would treat as
+          // skippable. PatternSet only reports match existence without captures, so empty-stop
+          // splitting is unnecessary.
+          dfaProg = Compiler.compileForDfa(Compiler.prepare(combined), false, false, remainingInst);
+          if (dfaProg == null) {
+            throw new IllegalArgumentException("compiled pattern set too large");
+          }
+          if (anchor == Anchor.ANCHOR_START || anchor == Anchor.ANCHOR_BOTH) {
+            dfaProg.setAnchorStart(true);
+          }
+          if (anchor == Anchor.ANCHOR_BOTH) {
+            dfaProg.setAnchorEnd(true);
+          }
+          hasGraphemeSemantics = dfaProg.hasGraphemeSemantics();
+          remainingInst -= dfaProg.size();
+        }
+
+        if (exactIds != null) {
+          exactIndices = exactIds.toArray();
+          // Enforce the shared instruction budget upfront so lazy fallback compilation cannot
+          // surprise callers with a size error during match(). Reuse the simplified AST from
+          // partitioning rather than running Simplifier.simplify() a second time.
+          for (int i = 0; i < exactIndices.length; i++) {
+            if (remainingInst <= 0) {
+              throw new IllegalArgumentException("compiled pattern set too large");
+            }
+            int index = exactIndices[i];
+            Prog exactProg =
+                Compiler.compile(
+                    Compiler.prepareSimplified(parsed.get(index), exactSimplified.get(i)),
+                    false,
+                    false,
+                    remainingInst);
+            if (exactProg == null) {
+              throw new IllegalArgumentException("compiled pattern set too large");
+            }
+            hasGraphemeSemantics |= exactProg.hasGraphemeSemantics();
+            remainingInst -= exactProg.size();
+          }
+        }
+      } finally {
+        parsed.clear();
       }
 
-      Regexp combined;
-      if (size == 1) {
-        combined = tagged.getFirst();
-      } else {
-        combined = Regexp.alternate(tagged, parseFlags);
+      if (hasGraphemeSemantics) {
+        // Keep static grapheme table initialization out of the first match() call.
+        GraphemeSupport.prepareTables();
       }
 
-      // Compile for DFA execution so nullable repetitions do not emit LOOP_ENTER/PROGRESS_CHECK
-      // instructions, which the DFA cannot track and would treat as skippable. PatternSet only
-      // reports match existence without captures, so empty-stop splitting is unnecessary.
-      Prog prog = Compiler.compileForDfa(Compiler.prepare(combined), false, false, maxInst);
-      if (prog == null) {
-        throw new IllegalArgumentException("compiled pattern set too large");
-      }
-
-      if (anchor == Anchor.ANCHOR_START || anchor == Anchor.ANCHOR_BOTH) {
-        prog.setAnchorStart(true);
-      }
-      if (anchor == Anchor.ANCHOR_BOTH) {
-        prog.setAnchorEnd(true);
-      }
-
+      // Guarded NFA compilation adds at most LOOP_ENTER/PROGRESS_CHECK overhead per nullable
+      // repeat (<= 2x the unguarded DFA-compiled size plus fixed start/match overhead), so allow
+      // that headroom when lazily compiling a DFA member that already fit in maxInst. Clamp to
+      // Integer.MAX_VALUE / 2 so Compiler's 2 * maxInst walk budget cannot overflow int.
+      int fallbackMaxInst =
+          (int)
+              Math.min(
+                  Integer.MAX_VALUE / 2,
+                  Math.max(Compiler.DEFAULT_MAX_INST, 2L * Math.max(0, maxInst) + 8L));
       return new PatternSet(
           anchor,
-          prog,
+          dfaProg,
+          exactIndices,
           size,
           List.copyOf(patterns),
           patternFlags,
-          List.copyOf(fallbackPatterns),
-          maxDfaStates);
+          maxDfaStates,
+          fallbackMaxInst);
     }
+  }
+
+  /**
+   * Returns whether {@code root} contains an operator that the {@link PatternSet} DFA does not
+   * execute ({@code \X} or {@code \G}). Pass an identity {@code visited} set when walking a
+   * simplified AST, which may share subtrees across expanded repeats.
+   */
+  private static boolean containsExactOnlyOp(
+      Regexp root, ArrayDeque<Regexp> stack, Set<Regexp> visited) {
+    stack.clear();
+    if (visited != null) {
+      visited.clear();
+      visited.add(root);
+    }
+    stack.push(root);
+    while (!stack.isEmpty()) {
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record();
+      }
+      Regexp node = stack.pop();
+      if (node.op == RegexpOp.GRAPHEME_CLUSTER || node.op == RegexpOp.PREVIOUS_MATCH_END) {
+        return true;
+      }
+      if (node.subs != null) {
+        for (int i = node.subs.size() - 1; i >= 0; i--) {
+          Regexp child = node.subs.get(i);
+          if (visited == null || visited.add(child)) {
+            stack.push(child);
+          }
+        }
+      }
+    }
+    return false;
   }
 
   /** Returns the parse flags for a set member compiled with the given effective match flags. */
