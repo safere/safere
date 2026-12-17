@@ -7,6 +7,28 @@ For report collection and publication, also use the
 
 ## Benchmarking
 
+### Comparing engines across runtimes
+
+Start with the question a reader wants to answer. For a Java application
+switching libraries, keep the application's input and required output fixed.
+For a cross-runtime comparison, measure how each engine performs the same
+task in its native environment. Use the same logical input and require the
+same observable behavior. Let each runtime use its usual API and data types.
+
+Distinguish the result an application needs from the value the harness uses
+to consume it. For example, if the task is to retrieve captured text, both
+engines must capture the same text. A length sum used to consume that text
+can count UTF-8 bytes in one runner and UTF-16 code units in another.
+The capture `éαβ` contributes six bytes or three UTF-16 code units.
+Neither runner should scan or transcode the text just to make the sums equal.
+
+Validate outside the timed loop. Compare the logical results directly or
+derive the expected value independently in each runner's units. Document
+those units and the work inside the timed loop. If the application requires
+a specific representation, such as UTF-16 offsets, include any conversion
+it needs in the measurement. Give materially different tasks distinct
+[workload IDs](CROSS_ENGINE_EXECUTION.md).
+
 ### Running Benchmarks
 
 **Use `./run-java-benchmarks.sh` for SafeRE's Java benchmark suite.** Use the

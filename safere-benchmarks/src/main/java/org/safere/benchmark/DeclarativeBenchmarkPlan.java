@@ -382,7 +382,8 @@ final class DeclarativeBenchmarkPlan {
     String inputRepresentationReason = workload.optionalString("inputRepresentationReason");
     ResultConsumption consumption =
         ResultConsumption.fromJson(workload.requiredString("resultConsumption"));
-    ExpectedResult expected = parseExpected(workload.optionalObject("expected"), axes.keySet());
+    ExpectedResult expected =
+        parseExpected(workload.optionalObject("expected"), axes.keySet(), operation);
     MatcherLifecycle lifecycle = parseLifecycle(workload.optionalObject("lifecycle"));
     Measurement measurement = parseMeasurement(workload.requiredObject("measurement"));
     String disabledReason = workload.optionalString("disabledReason");
@@ -595,15 +596,25 @@ final class DeclarativeBenchmarkPlan {
     return Collections.unmodifiableMap(arguments);
   }
 
-  private static ExpectedResult parseExpected(JsonObject object, Set<String> axes) {
+  private static ExpectedResult parseExpected(
+      JsonObject object, Set<String> axes, Operation operation) {
     if (object == null) {
       return null;
     }
     JsonReader expected = new JsonReader("expected result", object);
-    expected.requireOnly("type", "value", "axis");
+    expected.requireOnly("type", "value", "axis", "utf8Bytes");
     ResultType type = ResultType.fromJson(expected.requiredString("type"));
     JsonElement value = object.get("value");
     String axis = expected.optionalString("axis");
+    Integer utf8Bytes = expected.optionalInt("utf8Bytes");
+    boolean captureSum =
+        operation == Operation.FIND_ALL_GROUP_LENGTH_SUM
+            || operation == Operation.MATCHES_GROUP_LENGTH_SUM;
+    if (utf8Bytes != null
+        && (!captureSum || type != ResultType.INTEGER || utf8Bytes < 0 || axis != null)) {
+      throw new IllegalArgumentException(
+          "utf8Bytes requires a fixed integer capture length sum and a nonnegative byte count");
+    }
     if ((value == null || value.isJsonNull()) == (axis == null)) {
       throw new IllegalArgumentException("Expected result requires exactly one value or axis");
     }
@@ -614,7 +625,19 @@ final class DeclarativeBenchmarkPlan {
       return new ExpectedResult(type, null, axis);
     }
     type.validate(value);
-    return new ExpectedResult(type, value.deepCopy(), null);
+    if (utf8Bytes != null) {
+      int utf16 = expected.requiredInt("value");
+      if (utf16 < 0 || utf8Bytes < utf16 || utf8Bytes > 3L * utf16) {
+        throw new IllegalArgumentException(
+            "Expected nonnegative UTF-16 capture length and 1 to 3 UTF-8 bytes per code unit"
+                + " (value="
+                + utf16
+                + ", utf8Bytes="
+                + utf8Bytes
+                + ")");
+      }
+    }
+    return new ExpectedResult(type, value, null, utf8Bytes);
   }
 
   private static MatcherLifecycle parseLifecycle(JsonObject object) {
@@ -939,7 +962,12 @@ final class DeclarativeBenchmarkPlan {
     }
   }
 
-  record ExpectedResult(ResultType type, JsonElement value, String axisReference) {
+  record ExpectedResult(
+      ResultType type, JsonElement value, String axisReference, Integer utf8Bytes) {
+    ExpectedResult(ResultType type, JsonElement value, String axisReference) {
+      this(type, value, axisReference, null);
+    }
+
     ExpectedResult {
       Objects.requireNonNull(type);
       if ((value == null) == (axisReference == null)) {

@@ -685,6 +685,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn group_length_sum_counts_utf8_bytes() {
+        let total: usize = compile("(a)?(é有😀)")
+            .captures_iter("aé有😀,é有😀")
+            .map(|captures| group_length_sum(&captures, &[1, 2]))
+            .sum();
+        assert_eq!(total, 19);
+    }
+
+    #[test]
     fn functional_replacement_consumes_literal_captures_and_handles_nonparticipation() {
         for (pattern, input, expected) in [("(.)", r"$\", r"$\"), ("(x)?y", "y", "")] {
             let prepared = Prepared {

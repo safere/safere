@@ -1046,6 +1046,18 @@ int main(int argc, char* argv[]) {
               kEngineId);
       return 1;
     }
+    std::vector<std::unique_ptr<RE2>> captures;
+    captures.push_back(std::make_unique<RE2>("(a)?(é有😀),?"));
+    const json arguments = {{"groups", {1, 2}}};
+    if (execute_workload(
+            {{"operation", "findAllGroupLengthSum"}, {"arguments", arguments}},
+            captures, {"aé有😀,é有😀"}) != 19 ||
+        execute_workload(
+            {{"operation", "matchesGroupLengthSum"}, {"arguments", arguments}},
+            captures, {"aé有😀", "é有😀"}) != 19) {
+      fprintf(stderr, "%s self-test failed UTF-8 capture lengths\n", kEngineId);
+      return 1;
+    }
     RE2 empty("");
     std::vector<int> bounds;
     if (capture_bounds(empty, "a\xE6\x9C\x89", {0}, false, &bounds) != 5 ||

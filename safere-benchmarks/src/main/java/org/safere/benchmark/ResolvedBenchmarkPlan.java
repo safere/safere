@@ -406,7 +406,19 @@ final class ResolvedBenchmarkPlan {
     if (workload.expected() != null) {
       JsonObject expected = new JsonObject();
       expected.addProperty("type", workload.expected().type().jsonName());
-      expected.add("value", workload.expected().value());
+      Integer bytes = workload.expected().utf8Bytes();
+      if (bytes == null) {
+        expected.add("value", workload.expected().value());
+      } else {
+        switch (engine.runner()) {
+          case "cpp", "go", "rust" -> expected.addProperty("value", bytes);
+          // Java adapters return captures as String even when the input is UTF-8.
+          case "java", "dotnet" -> expected.add("value", workload.expected().value());
+          default ->
+              throw new IllegalArgumentException(
+                  "Unknown capture length units for runner " + engine.runner());
+        }
+      }
       entry.add("expected", expected);
     }
     entry.add("lifecycle", lifecycle(workload.lifecycle()));

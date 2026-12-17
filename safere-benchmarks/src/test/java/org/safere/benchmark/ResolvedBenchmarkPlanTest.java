@@ -6,6 +6,7 @@
 package org.safere.benchmark;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -17,8 +18,101 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class ResolvedBenchmarkPlanTest {
+
+  @Test
+  void captureLengthSumsUseNativeTextUnits() {
+    for (String operation : List.of("findAllGroupLengthSum", "matchesGroupLengthSum")) {
+      JsonObject data = integerWorkload(operation, captureSum(3, 6));
+      JsonObject workload = data.getAsJsonArray("workloads").get(0).getAsJsonObject();
+      data.remove("patternProfiles");
+      workload.add("patterns", JsonParser.parseString("[\"(é😀)\"]"));
+      data.getAsJsonArray("inputs")
+          .get(0)
+          .getAsJsonObject()
+          .getAsJsonObject("recipe")
+          .addProperty("text", "é😀");
+
+      JsonObject plan = ResolvedBenchmarkPlan.create(data);
+      for (String engine :
+          List.of(
+              "re2_cpp",
+              "pcre2_jit",
+              "go_regexp",
+              "rust_regex",
+              "safere-string",
+              "safere-utf8",
+              "safere-utf8-vector",
+              "jdk-string",
+              "dotnet_nonbacktracking")) {
+        JsonObject row = entry(plan, "Synthetic.find@" + engine);
+        assertThat(row.get("status").getAsString()).as(engine).isEqualTo("runnable");
+        JsonObject expected = row.getAsJsonObject("expected");
+        boolean bytes = Set.of("re2_cpp", "pcre2_jit", "go_regexp", "rust_regex").contains(engine);
+        assertThat(expected.get("value").getAsInt()).as(engine).isEqualTo(bytes ? 6 : 3);
+        assertThat(expected.has("utf8Bytes")).isFalse();
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      textBlock =
+          """
+          findAllCount,          '{"type":"integer","value":1,"utf8Bytes":1}'
+          findAllGroupLengthSum, '{"type":"boolean","value":true,"utf8Bytes":1}'
+          findAllGroupLengthSum, '{"type":"integer","value":1,"utf8Bytes":-1}'
+          findAllGroupLengthSum, '{"type":"integer","axis":"size","utf8Bytes":1}'
+          """)
+  void byteLengthOverrideRequiresAFixedIntegerCaptureSum(String operation, String expected) {
+    JsonObject data =
+        integerWorkload(operation, JsonParser.parseString(expected).getAsJsonObject());
+    assertThatIllegalArgumentException()
+        .isThrownBy(() -> ResolvedBenchmarkPlan.create(data))
+        .withMessageContaining("fixed integer capture length sum");
+  }
+
+  @ParameterizedTest
+  @CsvSource({"6, 3", "-1, 0", "1, 4", "0, 1"})
+  void rejectsInconsistentCaptureLengths(int units, int bytes) {
+    JsonObject data = integerWorkload("findAllGroupLengthSum", captureSum(units, bytes));
+    assertThatIllegalArgumentException()
+        .isThrownBy(() -> ResolvedBenchmarkPlan.create(data))
+        .withMessageContaining("UTF-16");
+  }
+
+  @ParameterizedTest
+  @CsvSource({"0, 0", "1, 1", "1, 3", "2147483647, 2147483647"})
+  void acceptsCaptureLengthBounds(int units, int bytes) {
+    JsonObject data = integerWorkload("matchesGroupLengthSum", captureSum(units, bytes));
+    assertThat(ResolvedBenchmarkPlan.create(data).has("entries")).isTrue();
+  }
+
+  private static JsonObject captureSum(int units, int bytes) {
+    JsonObject expected = new JsonObject();
+    expected.addProperty("type", "integer");
+    expected.addProperty("value", units);
+    expected.addProperty("utf8Bytes", bytes);
+    return expected;
+  }
+
+  private static JsonObject integerWorkload(String operation, JsonObject expected) {
+    JsonObject data = normalizedData();
+    JsonObject workload = data.getAsJsonArray("workloads").get(0).getAsJsonObject();
+    workload.addProperty("operation", operation);
+    workload.addProperty("resultConsumption", "integer");
+    if (!operation.equals("findAllCount")) {
+      workload.add("arguments", JsonParser.parseString("{\"groups\":[1]}"));
+    }
+    if (expected.has("axis")) {
+      workload.add("axes", JsonParser.parseString("{\"size\":[1]}"));
+    }
+    workload.add("expected", expected);
+    return data;
+  }
 
   @Test
   void retainedMemoryRejectsOrdinarySearchOperations() {
