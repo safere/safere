@@ -149,6 +149,9 @@ class GraphemeBoundarySearchTest {
           "\\X\\X|(?iu)[ab]",
           "\\X\\X|\\p{ASCII}",
           "\\X\\X|(?U)\\p{ASCII}",
+          "\\X\\X|\\p{IsASCII}",
+          "\\X\\X|\\p{L1}",
+          "\\X\\X|(?U)\\p{gc=Digit}",
           "\\X\\X|\\d",
         }) {
       Matcher matcher = Pattern.compile(regex).matcher(flag);
@@ -172,6 +175,8 @@ class GraphemeBoundarySearchTest {
           "\\X\\X|(?iu)[\\u00FF]{0}z",
           "\\X\\X|(?i)[a-z]",
           "\\X\\X|\\p{L}",
+          "\\X\\X|\\p{IsDigit}",
+          "\\X\\X|\\p{LD}",
           "\\X\\X|(?U)\\d",
         }) {
       Matcher matcher = Pattern.compile(regex).matcher(flag);

@@ -5,7 +5,9 @@
 
 package org.safere;
 
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Expands parsed character-class atoms according to SafeRE's regex flags and Unicode property
@@ -21,6 +23,10 @@ final class CharClassExpander {
     JAVA_CASED_PROPERTY
   }
 
+  private static final Group LATIN1 = new Group(new int[][] {{0, 0xff}}, CaseFoldPolicy.NONE);
+  private static final Group ALL =
+      new Group(new int[][] {{0, Utils.MAX_RUNE}}, CaseFoldPolicy.NONE);
+
   static final class Group {
     private final int[][] table;
     private final CaseFoldPolicy caseFoldPolicy;
@@ -28,6 +34,11 @@ final class CharClassExpander {
     Group(int[][] table, CaseFoldPolicy caseFoldPolicy) {
       this.table = table;
       this.caseFoldPolicy = caseFoldPolicy;
+    }
+
+    // The JDK uses BMP predicates for ASCII POSIX classes and Latin-1, even under (?U).
+    boolean usesBmpPropertyPredicate() {
+      return this == LATIN1 || caseFoldPolicy == CaseFoldPolicy.ASCII_POSIX;
     }
 
     int[][] table() {
@@ -48,18 +59,6 @@ final class CharClassExpander {
   }
 
   static Group lookupUnicodeGroup(String name, boolean unicodeCharacterClass) {
-    int[][] table = JavaCharacterClasses.lookup(name);
-    if (table != null) {
-      return new Group(table, javaClassCaseFoldPolicy(name));
-    }
-    table =
-        unicodeCharacterClass
-            ? UnicodeTables.unicodePosixPropertyGroups().get(name)
-            : UnicodeTables.POSIX_PROPERTY_GROUPS.get(name);
-    if (table != null) {
-      return new Group(table, posixPropertyCaseFoldPolicy(name, unicodeCharacterClass));
-    }
-
     int eq = name.indexOf('=');
     if (eq >= 0) {
       return lookupKeywordProperty(name.substring(0, eq), name.substring(eq + 1));
@@ -67,7 +66,11 @@ final class CharClassExpander {
 
     if (name.startsWith("Is") && name.length() > 2) {
       String stripped = name.substring(2);
-      table = UnicodeProperties.lookupScriptOrCategory(stripped);
+      // OpenJDK accepts the Word property only with Is and always uses Unicode \w.
+      if (stripped.equalsIgnoreCase("Word")) {
+        return new Group(UnicodeTables.unicodeWord(), CaseFoldPolicy.NONE);
+      }
+      int[][] table = UnicodeProperties.lookupScriptOrCategory(stripped);
       if (table != null) {
         return new Group(table, scriptOrCategoryCaseFoldPolicy(stripped));
       }
@@ -75,19 +78,53 @@ final class CharClassExpander {
       if (table != null) {
         return new Group(table, binaryPropertyCaseFoldPolicy(stripped));
       }
-      table = UnicodeProperties.lookupCategory(stripped);
-      if (table != null) {
-        return new Group(table, categoryCaseFoldPolicy(stripped));
+      Group property = lookupProperty(stripped, true);
+      if (property != null) {
+        return property;
       }
       table = UnicodeProperties.lookupScript(stripped);
       return table == null ? null : new Group(table, CaseFoldPolicy.NONE);
     }
 
     if (name.startsWith("In") && name.length() > 2) {
-      table = UnicodeProperties.lookupBlock(name.substring(2));
+      int[][] table = UnicodeProperties.lookupBlock(name.substring(2));
       return table == null ? null : new Group(table, CaseFoldPolicy.NONE);
     }
 
+    return lookupProperty(name, unicodeCharacterClass);
+  }
+
+  // Is always enables Unicode POSIX names. Category keywords always use ASCII POSIX
+  // names. Only bare names depend on UNICODE_CHARACTER_CLASS.
+  private static Group lookupProperty(String name, boolean unicodePosix) {
+    if (unicodePosix) {
+      String canonical = UnicodePosixNames.BY_UPPERCASE.get(name.toUpperCase(Locale.ROOT));
+      if (canonical != null) {
+        return new Group(
+            UnicodeTables.unicodePosixPropertyGroups().get(canonical),
+            switch (canonical) {
+              case "Lower", "Upper" -> CaseFoldPolicy.JAVA_CASED_PROPERTY;
+              default -> CaseFoldPolicy.NONE;
+            });
+      }
+    }
+    int[][] table = UnicodeTables.POSIX_PROPERTY_GROUPS.get(name);
+    if (table != null) {
+      return new Group(table, CaseFoldPolicy.ASCII_POSIX);
+    }
+    switch (name) {
+      case "L1" -> {
+        return LATIN1;
+      }
+      case "all" -> {
+        return ALL;
+      }
+      case "LD" -> name = "javaLetterOrDigit";
+    }
+    table = JavaCharacterClasses.lookup(name);
+    if (table != null) {
+      return new Group(table, javaClassCaseFoldPolicy(name));
+    }
     table = UnicodeProperties.lookupCategory(name);
     return table == null ? null : new Group(table, categoryCaseFoldPolicy(name));
   }
@@ -155,20 +192,17 @@ final class CharClassExpander {
   }
 
   private static Group lookupKeywordProperty(String key, String value) {
-    String normalizedKey = normalizePropertyName(key);
+    String normalizedKey = key.toLowerCase(Locale.ROOT);
     return switch (normalizedKey) {
-      case "SCRIPT", "SC" -> {
+      case "script", "sc" -> {
         int[][] table = UnicodeProperties.lookupScript(value);
         yield table == null ? null : new Group(table, CaseFoldPolicy.NONE);
       }
-      case "BLOCK", "BLK" -> {
+      case "block", "blk" -> {
         int[][] table = UnicodeProperties.lookupBlock(value);
         yield table == null ? null : new Group(table, CaseFoldPolicy.NONE);
       }
-      case "GENERALCATEGORY", "GC" -> {
-        int[][] table = UnicodeProperties.lookupCategory(value);
-        yield table == null ? null : new Group(table, categoryCaseFoldPolicy(value));
-      }
+      case "general_category", "gc" -> lookupProperty(value, false);
       default -> null;
     };
   }
@@ -199,15 +233,19 @@ final class CharClassExpander {
     ccb.addTable(UnicodeTables.unicodeGroups().get("Lt"));
   }
 
-  private static CaseFoldPolicy posixPropertyCaseFoldPolicy(
-      String name, boolean unicodeCharacterClass) {
-    if (unicodeCharacterClass) {
-      return switch (name) {
-        case "Lower", "Upper" -> CaseFoldPolicy.JAVA_CASED_PROPERTY;
-        default -> CaseFoldPolicy.NONE;
-      };
+  private static final class UnicodePosixNames {
+    static final Map<String, String> BY_UPPERCASE = buildIndex();
+
+    private static Map<String, String> buildIndex() {
+      Map<String, String> names = new HashMap<>();
+      for (String key : UnicodeTables.POSIX_PROPERTY_GROUPS.keySet()) {
+        // ASCII only participates in the case-sensitive fallback.
+        if (!key.equals("ASCII")) {
+          names.put(key.toUpperCase(Locale.ROOT), key);
+        }
+      }
+      return Map.copyOf(names);
     }
-    return CaseFoldPolicy.ASCII_POSIX;
   }
 
   private static CaseFoldPolicy javaClassCaseFoldPolicy(String name) {
