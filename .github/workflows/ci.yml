@@ -816,6 +816,8 @@ jobs:
       # A cancellation alone can also mean a user stopped a running test.
       - name: Verify that GitHub could not assign a macOS runner
         id: macos-capacity
+        # Let alls-green report every job. Only a successful outcome allows the cancellation.
+        continue-on-error: true
         if: "!cancelled() && needs.benchmark-smoke-test-cpp-macos.result == 'cancelled'"
         env:
           GH_TOKEN: ${{ github.token }}
