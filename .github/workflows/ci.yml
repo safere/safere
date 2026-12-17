@@ -824,6 +824,8 @@ jobs:
         shell: bash
         run: |
           repo="repos/$GITHUB_REPOSITORY"
+          # Partial reruns can copy the macOS job without its runner details or annotations.
+          # If this attempt lacks that evidence, rerun the macOS job or all jobs.
           attempt="$repo/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
           check_url=$(gh api --paginate "$attempt/jobs?per_page=100" | jq -ers '
             [.[].jobs[] | select(.name == "benchmark-smoke-test-cpp (macos-latest)")]
