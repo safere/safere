@@ -1030,8 +1030,8 @@ public final class Matcher implements MatchResult {
    * search from {@code startLimit} reported to end at {@code end}, or {@link #DFA_BOUNDS_UNDECIDED}
    * when an exact engine must decide them. {@code end} is greater than {@code startLimit}.
    *
-   * <p>Every DFA path that derives group zero from a forward end uses this method, so {@link
-   * #find()}, {@code split} and {@code replaceAll} share one rule for it:
+   * <p>Eager {@link #find()} and the {@code split} and replacement loops use this method when
+   * deriving group zero from a forward end, so they share one rule for it:
    *
    * <ul>
    *   <li>A start-anchored program starts at {@code startLimit}.
@@ -1040,6 +1040,9 @@ public final class Matcher implements MatchResult {
    *   <li>Otherwise a reverse longest-match search anchored at {@code end} and limited at {@code
    *       startLimit} returns the start. No third, anchored forward pass follows it.
    * </ul>
+   *
+   * <p>Nullable-loop deferred bounds use a separate path: {@link #resolveDeferredFindWithDfa} runs
+   * its own reverse search and may run an anchored forward pass when the program has a text anchor.
    *
    * <p>Why the reverse result is exact. Callers have checked {@link
    * Pattern#dfaGroupZeroReliable()}, so {@code end} is the end of the leftmost-first match; let
