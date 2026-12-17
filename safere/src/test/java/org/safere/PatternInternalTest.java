@@ -322,10 +322,20 @@ class PatternInternalTest {
     assertThat(pattern.canOnePassPrimary()).isTrue();
   }
 
-  @ParameterizedTest
-  @ValueSource(strings = {"^[a-z]+@[a-z]+\\.com", "([a-z]+)@([a-z]+)\\.com"})
-  void onePassIsBuiltEagerlyWhenFindCanUseIt(String regex) {
-    assertThat(Pattern.compile(regex).onePassAnalyzed()).isTrue();
+  @Test
+  void onePassIsBuiltOnFirstRelevantUseWhenFindOrCapturesCanUseIt() {
+    Pattern anchored = Pattern.compile("^[a-z]+@[a-z]+\\.com");
+    assertThat(anchored.onePassAnalyzed()).isFalse();
+    assertThat(anchored.matcher("user@example.com").find()).isTrue();
+    assertThat(anchored.onePassAnalyzed()).isTrue();
+
+    Pattern capturing = Pattern.compile("([a-z]+)@([a-z]+)\\.com");
+    assertThat(capturing.onePassAnalyzed()).isFalse();
+    Matcher matcher = capturing.matcher("mail user@example.com");
+    assertThat(matcher.find()).isTrue();
+    assertThat(capturing.onePassAnalyzed()).isFalse();
+    assertThat(matcher.group(1)).isEqualTo("user");
+    assertThat(capturing.onePassAnalyzed()).isTrue();
   }
 
   @ParameterizedTest
@@ -374,8 +384,9 @@ class PatternInternalTest {
       })
   void lazyOnePassProgramsExtractCapturesButNeverMatchAsPrimary(String regex) {
     Pattern pattern = Pattern.compile(regex);
-    assertThat(pattern.onePassAnalyzed()).isTrue();
+    assertThat(pattern.onePassAnalyzed()).isFalse();
     assertThat(pattern.onePass()).isNotNull();
+    assertThat(pattern.onePassAnalyzed()).isTrue();
     assertThat(pattern.canOnePassSubmatch()).isTrue();
     assertThat(pattern.canOnePassPrimary()).isFalse();
     assertThat(pattern.canOnePassFind()).isFalse();
@@ -422,9 +433,10 @@ class PatternInternalTest {
   @Test
   void nullableQuantifierWithoutNullableAlternationRetainsOnePassSubmatch() {
     Pattern withCapture = Pattern.compile("(a)*");
-    assertThat(withCapture.onePassAnalyzed()).isTrue();
+    assertThat(withCapture.onePassAnalyzed()).isFalse();
     assertThat(withCapture.canOnePassPrimary()).isFalse();
     assertThat(withCapture.canOnePassSubmatch()).isTrue();
+    assertThat(withCapture.onePassAnalyzed()).isTrue();
 
     Pattern withoutCapture = Pattern.compile("^a*$");
     assertThat(withoutCapture.canOnePassPrimary()).isFalse();

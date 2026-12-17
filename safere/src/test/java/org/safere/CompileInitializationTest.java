@@ -156,7 +156,12 @@ class CompileInitializationTest {
   @Test
   void dfaCompilationWithoutWordBoundariesDoesNotInitializeNfa()
       throws IOException, InterruptedException, URISyntaxException {
+    // Forward DFA setup is deferred until first DFA use, so compile alone loads neither engine,
+    // and building the setup still avoids initializing Nfa when there are no word boundaries.
     assertThat(runFreshProcess("[a-z]+"))
+        .doesNotContain("Initializing 'org/safere/Dfa'")
+        .doesNotContain("Initializing 'org/safere/Nfa'");
+    assertThat(runFreshProcess("[a-z]+", "", "dfa-setup"))
         .contains("Initializing 'org/safere/Dfa'")
         .doesNotContain("Initializing 'org/safere/Nfa'");
   }

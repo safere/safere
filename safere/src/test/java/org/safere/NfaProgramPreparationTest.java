@@ -8,6 +8,7 @@ package org.safere;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.lang.ref.SoftReference;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
@@ -21,16 +22,17 @@ import org.junit.jupiter.api.Test;
 @DisabledForCrosscheck("inspects package-private engine preparation")
 class NfaProgramPreparationTest {
   @Test
-  void ordinaryCapturePathsReuseTheEagerSharedProgram() throws Exception {
+  void ordinaryCapturePathsReuseThePreparedSharedProgram() throws Exception {
     for (String regex : List.of("(a|ab)+b?", "(?s).*(a.*b|c+)x?.*")) {
       Pattern pattern = Pattern.compile(regex);
+      assertThat(preparedProgram(pattern)).isNull();
+      String input = "aab".repeat(10_000);
+      Matcher matcher = pattern.matcher(input);
+      assertThat(matcher.find()).isTrue();
       Prog prepared = preparedProgram(pattern);
       assertThat(prepared).isNotNull();
       assertThat(pattern.nfaProg(pattern.prog())).isSameAs(prepared);
       assertThat(prepared.didFlatten()).isTrue();
-      String input = "aab".repeat(10_000);
-      Matcher matcher = pattern.matcher(input);
-      assertThat(matcher.find()).isTrue();
       assertThat(matcher.group(1)).isNotNull();
       Utf8Matcher utf8 = pattern.matcher(Utf8Input.validated(input.getBytes(UTF_8)));
       assertThat(utf8.find()).isTrue();
@@ -46,7 +48,9 @@ class NfaProgramPreparationTest {
         List.of("(a|ab)*?", "(?:(a){1,2})*?", "((a)|(ab))+?b?", "(a(b)?)+", "((é)|(éa))+?b")) {
       Pattern pattern = Pattern.compile(regex);
       Prog graph = pattern.prog();
+      Prog prepared = pattern.flatProg();
       Prog flat = pattern.nfaProg(graph);
+      assertThat(flat).as(regex).isSameAs(prepared);
       assertThat(graph.didFlatten()).as(regex).isFalse();
       assertThat(flat.didFlatten()).as(regex).isTrue();
       int groups = graph.numCaptures();
@@ -174,8 +178,10 @@ class NfaProgramPreparationTest {
   }
 
   private static Prog preparedProgram(Pattern pattern) throws Exception {
-    Field field = Pattern.class.getDeclaredField("flatProg");
+    Field field = Pattern.class.getDeclaredField("flatProgRef");
     field.setAccessible(true);
-    return (Prog) field.get(pattern);
+    @SuppressWarnings("unchecked")
+    SoftReference<Prog> ref = (SoftReference<Prog>) field.get(pattern);
+    return ref != null ? ref.get() : null;
   }
 }

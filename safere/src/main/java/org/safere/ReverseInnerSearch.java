@@ -5,6 +5,7 @@
 
 package org.safere;
 
+import java.lang.ref.SoftReference;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
@@ -171,7 +172,7 @@ final class ReverseInnerSearch {
   private final InitialState initialState;
   private final long initialSelection;
   private final int minInputUnits;
-  private volatile Dfa.Setup reversePrefixSetup;
+  private volatile SoftReference<Dfa.Setup> reversePrefixSetupRef;
 
   private ReverseInnerSearch(
       String literal,
@@ -384,27 +385,33 @@ final class ReverseInnerSearch {
     return reversePrefixProg;
   }
 
-  /** The DFA setup for {@link #reversePrefixProg()}, built on first use; null in WALK mode. */
+  /**
+   * The DFA setup for {@link #reversePrefixProg()}, built on first use and held softly (rebuilt if
+   * reclaimed); null in WALK mode.
+   */
   Dfa.Setup reversePrefixSetup() {
     if (reversePrefixProg == null) {
       return null;
     }
-    Dfa.Setup setup = reversePrefixSetup;
+    SoftReference<Dfa.Setup> ref = reversePrefixSetupRef;
+    Dfa.Setup setup = ref != null ? ref.get() : null;
     if (setup == null) {
       synchronized (this) {
-        setup = reversePrefixSetup;
+        ref = reversePrefixSetupRef;
+        setup = ref != null ? ref.get() : null;
         if (setup == null) {
           setup = Dfa.buildSetup(reversePrefixProg);
-          reversePrefixSetup = setup;
+          reversePrefixSetupRef = new SoftReference<>(setup);
         }
       }
     }
     return setup;
   }
 
-  /** Whether {@link #reversePrefixSetup()} has been built, for tests. */
+  /** Whether {@link #reversePrefixSetup()} is currently cached, for tests. */
   boolean reversePrefixSetupBuilt() {
-    return reversePrefixSetup != null;
+    SoftReference<Dfa.Setup> ref = reversePrefixSetupRef;
+    return ref != null && ref.get() != null;
   }
 
   InitialState initialState() {

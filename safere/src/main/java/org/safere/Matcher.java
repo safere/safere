@@ -4025,8 +4025,10 @@ public final class Matcher implements MatchResult {
       }
     }
 
-    if (isFullyAnchoredOnePassPattern()) {
-      String anchoredOnePassResult = replaceAnchoredOnePass(replacement, limit > 1);
+    OnePass anchoredOnePass = fullyAnchoredOnePass();
+    if (anchoredOnePass != null) {
+      String anchoredOnePassResult =
+          replaceAnchoredOnePass(anchoredOnePass, replacement, limit > 1);
       if (anchoredOnePassResult != null) {
         return anchoredOnePassResult;
       }
@@ -4084,19 +4086,20 @@ public final class Matcher implements MatchResult {
   }
 
   /**
-   * Returns whether the pattern itself admits {@link #replaceAnchoredOnePass}: OnePass-eligible and
-   * anchored at both ends. These are compile-time properties, so {@code replaceImpl} checks them
-   * before calling in and {@code replaceAnchoredOnePass} only checks the per-call conditions.
+   * Returns a strong reference to the OnePass automaton when the pattern admits {@link
+   * #replaceAnchoredOnePass}: anchored at both ends and OnePass-eligible. Checks anchoring first so
+   * partially anchored patterns do not build OnePass here.
    */
-  private boolean isFullyAnchoredOnePassPattern() {
+  private OnePass fullyAnchoredOnePass() {
     Prog prog = parentPattern.prog();
-    return parentPattern.canOnePassFind()
-        && prog.anchorStart()
-        && (prog.anchorEnd() || prog.dollarAnchorEnd());
+    if (!prog.anchorStart() || (!prog.anchorEnd() && !prog.dollarAnchorEnd())) {
+      return null;
+    }
+    return parentPattern.onePassForFind();
   }
 
-  /** Callers must first check {@link #isFullyAnchoredOnePassPattern()}. */
-  private String replaceAnchoredOnePass(String replacement, boolean replaceAll) {
+  /** Callers must pass the non-null automaton returned by {@link #fullyAnchoredOnePass()}. */
+  private String replaceAnchoredOnePass(OnePass onePass, String replacement, boolean replaceAll) {
     boolean regionActive = (regionStart != 0 || regionEnd != text.length());
     if (regionActive || searchFrom != 0) {
       return null;
@@ -4120,8 +4123,7 @@ public final class Matcher implements MatchResult {
     diagnosticParticipation(MatchStrategy.ONE_PASS, StrategyRole.CANDIDATE_VERIFICATION);
 
     InputScanner scanner = activeScanner();
-    int[] result =
-        parentPattern.onePass().search(scanner, 0, text.length(), false, numCaptures, groups);
+    int[] result = onePass.search(scanner, 0, text.length(), false, numCaptures, groups);
 
     if (result == null) {
       diagnosticBoundary(MatchStrategy.ONE_PASS);
@@ -4214,7 +4216,7 @@ public final class Matcher implements MatchResult {
     if (needsCaptures) {
       recordInnerCaptureDemand();
     }
-    boolean useOnePass = needsCaptures && parentPattern.canOnePassSubmatch();
+    OnePass onePass = needsCaptures ? parentPattern.onePassForSubmatch() : null;
 
     int textLen = text.length();
     StringBuilder sb = new StringBuilder(textLen);
@@ -4236,11 +4238,10 @@ public final class Matcher implements MatchResult {
       if (needsCaptures) {
         Arrays.fill(groups, 2, groups.length, -1);
         int[] resultGroups = null;
-        if (useOnePass) {
+        if (onePass != null) {
           // The DFA fixed this match's bounds; requiring the match to end there matches the exact
           // submatch contract and skips per-position match checks.
-          resultGroups =
-              parentPattern.onePass().search(text, matchStart, matchEnd, true, numCaptures, groups);
+          resultGroups = onePass.search(text, matchStart, matchEnd, true, numCaptures, groups);
           if (resultGroups != null) {
             diagnosticCapture(MatchStrategy.ONE_PASS);
           }
@@ -5470,22 +5471,21 @@ public final class Matcher implements MatchResult {
     // grapheme programs, and disabled OnePass options. Lazy quantifiers are allowed: OnePass must
     // end at deferredMatchEnd, and a one-pass program has at most one path to it.
     int[] result = null;
-    if (parentPattern.canOnePassSubmatch()) {
+    OnePass onePass = parentPattern.onePassForSubmatch();
+    if (onePass != null) {
       int ncap = 2 * Math.max(prog.numCaptures(), 1);
       if (onePassScratchCap == null || onePassScratchCap.length < ncap) {
         onePassScratchCap = new int[ncap];
       }
       result =
-          parentPattern
-              .onePass()
-              .search(
-                  scanner,
-                  deferredMatchStart,
-                  deferredMatchEnd,
-                  true,
-                  prog.numCaptures(),
-                  groups,
-                  onePassScratchCap);
+          onePass.search(
+              scanner,
+              deferredMatchStart,
+              deferredMatchEnd,
+              true,
+              prog.numCaptures(),
+              groups,
+              onePassScratchCap);
       if (result != null) {
         diagnosticCapture(MatchStrategy.ONE_PASS);
       }
@@ -7066,8 +7066,13 @@ public final class Matcher implements MatchResult {
 
     @Override
     public boolean find(Matcher matcher, boolean regionActive) {
-      if (!matcher.parentPattern.canOnePassFind()
+      Pattern pattern = matcher.parentPattern;
+      if (!pattern.prog().anchorStart()
           || matcher.activeScanner().length() > matcher.onePassTextLimit()) {
+        return matcher.doFindCore(regionActive);
+      }
+      OnePass onePass = pattern.onePassForFind();
+      if (onePass == null) {
         return matcher.doFindCore(regionActive);
       }
       if (matcher.searchFrom > 0
@@ -7077,17 +7082,14 @@ public final class Matcher implements MatchResult {
       }
       matcher.diagnosticBoundary(MatchStrategy.ONE_PASS);
       int[] result =
-          matcher
-              .parentPattern
-              .onePass()
-              .search(
-                  matcher.activeScanner(),
-                  0,
-                  matcher.activeScanner().length(),
-                  false,
-                  numCaptures,
-                  matcher.groups);
-      if (result != null && matcher.parentPattern.numGroups() > 0) {
+          onePass.search(
+              matcher.activeScanner(),
+              0,
+              matcher.activeScanner().length(),
+              false,
+              numCaptures,
+              matcher.groups);
+      if (result != null && pattern.numGroups() > 0) {
         matcher.diagnosticCapture(MatchStrategy.ONE_PASS);
       }
       return matcher.applyFullMatchResult(result);
@@ -7100,11 +7102,11 @@ public final class Matcher implements MatchResult {
       }
       matcher.capturesResolved = true;
       Pattern pattern = matcher.parentPattern;
-      if (pattern.canOnePassPrimary()) {
+      OnePass onePass = pattern.onePassForPrimary();
+      if (onePass != null) {
         if (matcher.terminalPrefilterRejects(0)) {
           return matcher.applyFailedMatchResult();
         }
-        OnePass onePass = pattern.onePass();
         matcher.diagnosticBoundary(MatchStrategy.ONE_PASS);
         int[] result =
             matcher.text != null
@@ -7126,20 +7128,19 @@ public final class Matcher implements MatchResult {
       matcher.capturesResolved = true;
       Pattern pattern = matcher.parentPattern;
       Prog prog = pattern.prog();
-      if (pattern.canOnePassPrimary()
-          && !prog.hasGraphemeSemantics()
-          && !prog.anchorEnd()
-          && !prog.dollarAnchorEnd()) {
-        matcher.diagnosticBoundary(MatchStrategy.ONE_PASS);
-        OnePass onePass = pattern.onePass();
-        int[] result =
-            matcher.text != null
-                ? onePass.search(matcher.text, false, numCaptures, matcher.groups)
-                : onePass.search(matcher.activeScanner(), false, numCaptures, matcher.groups);
-        if (result != null && pattern.numGroups() > 0) {
-          matcher.diagnosticCapture(MatchStrategy.ONE_PASS);
+      if (!prog.hasGraphemeSemantics() && !prog.anchorEnd() && !prog.dollarAnchorEnd()) {
+        OnePass onePass = pattern.onePassForPrimary();
+        if (onePass != null) {
+          matcher.diagnosticBoundary(MatchStrategy.ONE_PASS);
+          int[] result =
+              matcher.text != null
+                  ? onePass.search(matcher.text, false, numCaptures, matcher.groups)
+                  : onePass.search(matcher.activeScanner(), false, numCaptures, matcher.groups);
+          if (result != null && pattern.numGroups() > 0) {
+            matcher.diagnosticCapture(MatchStrategy.ONE_PASS);
+          }
+          return matcher.applyFullMatchResult(result);
         }
-        return matcher.applyFullMatchResult(result);
       }
       return matcher.lookingAtCore();
     }

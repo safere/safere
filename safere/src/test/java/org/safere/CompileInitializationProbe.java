@@ -37,6 +37,11 @@ public final class CompileInitializationProbe {
           throw new AssertionError("expected the DFA to match");
         }
       }
+      case "dfa-setup" -> {
+        if (Pattern.compile(regex).forwardDfaSetup() == null) {
+          throw new AssertionError("expected a forward DFA setup");
+        }
+      }
       case "compile" -> Pattern.compile(regex);
       default -> throw new IllegalArgumentException(args[1]);
     }
