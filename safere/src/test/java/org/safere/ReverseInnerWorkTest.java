@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 import java.util.function.IntFunction;
+import java.util.function.IntToLongFunction;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
@@ -222,6 +223,24 @@ class ReverseInnerWorkTest {
     assertThat(quarantinedUntil[0]).isPositive();
     assertLinear(smallWork.units(), largeWork.units(), regex);
     assertThat(largeWork.units()).isLessThan(25L * N);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"==", "@foo"})
+  void firstSplitTokenDoesNotScanUnreadTailForAbsentClassMember(String pivot) {
+    Pattern pattern = Pattern.compile("\\w+\\s*" + pivot + "[\\x01\\x03]");
+    assertThat(pattern.reverseInnerSearch()).isNotNull();
+    // The delimiter uses the second member beyond the small-set prefilter's near window.
+    String token = ".".repeat(200);
+    String prefix = token + "abc" + pivot + "\003";
+    IntToLongFunction work =
+        size -> {
+          String input = prefix + ".".repeat(size);
+          return WorkCounter.countForTesting(
+              () -> assertThat(pattern.splitAsStream(input).findFirst()).contains(token));
+        };
+    long small = work.applyAsLong(4096);
+    assertThat(work.applyAsLong(131072)).isLessThanOrEqualTo(2 * small);
   }
 
   @Test

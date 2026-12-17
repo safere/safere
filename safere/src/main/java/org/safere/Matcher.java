@@ -561,6 +561,9 @@ public final class Matcher implements MatchResult {
 
   long reverseInnerSelection;
 
+  // Pattern.splitAsStream creates a dedicated matcher owned by the spliterator.
+  private boolean splitStream;
+
   private InputScanner graphemeContextInput;
   private int graphemeContextStart;
   private int graphemeContextEnd;
@@ -1136,6 +1139,11 @@ public final class Matcher implements MatchResult {
 
   /** Returns whether {@code reject} rejects the current String input from {@code from}. */
   boolean rejectsFrom(RejectPrefilter reject, int from) {
+    // As in probeFirstSplitDelimiter, bound searches for absent alternatives on a stream.
+    // This applies both before the literal scan and at its first hit.
+    if (splitStream && from == 0) {
+      return reject.canRejectBeforeSplitStream(text, enginePathOptions());
+    }
     return reject.canReject(text, activeScanner(), from, enginePathOptions());
   }
 
@@ -5939,6 +5947,7 @@ public final class Matcher implements MatchResult {
   static final int SPLIT_STREAM_CHARACTERISTICS = Spliterator.ORDERED | Spliterator.NONNULL;
 
   Spliterator<String> splitSpliterator() {
+    splitStream = true;
     return new SplitSpliterator();
   }
 
@@ -7211,7 +7220,7 @@ public final class Matcher implements MatchResult {
       }
       String text = matcher.text;
       InputScanner scanner = matcher.activeScanner();
-      if (reject != null && reject.canReject(text, scanner, from, matcher.enginePathOptions())) {
+      if (reject != null && matcher.rejectsFrom(reject, from)) {
         return ReverseInnerSearch.NO_MATCH;
       }
       return search.find(matcher, text, scanner, from, tailReject);
