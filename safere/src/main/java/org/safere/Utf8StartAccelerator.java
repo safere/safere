@@ -743,48 +743,42 @@ sealed interface Utf8StartAccelerator {
     }
 
     int findCandidate(Utf8InputScanner scanner, int fromIndex) {
-      if (scanInfo == null) {
+      CharClassScanInfo info = scanInfo;
+      if (info == null) {
         return fromIndex;
       }
-      return switch (scanInfo) {
-        case CharClassScanInfo.UnicodeSmallSet smallSet when nonAsciiUtf8 != null -> {
-          char[] chars = smallSet.chars();
-          int length = scanner.length();
-          if (chars.length == 1) {
-            yield scanner.indexOfUtf8Sequence(nonAsciiUtf8, fromIndex, length);
-          }
-          int ascii = chars[0];
-          int first = scanner.indexOfAsciiOrNonAscii(ascii, fromIndex, length);
-          if (first < 0 || scanner.asciiAt(first) == ascii) {
-            yield first;
-          }
-          yield scanner.indexOfMixedPair(ascii, nonAsciiUtf8, first, length);
+      if (nonAsciiUtf8 != null && info instanceof CharClassScanInfo.UnicodeSmallSet smallSet) {
+        return findNonAsciiSmallSetCandidate(scanner, smallSet.chars(), fromIndex);
+      }
+      if (info instanceof CharClassScanInfo.AsciiSmallSet smallSet) {
+        char[] chars = smallSet.chars();
+        if (chars.length == 1) {
+          return scanner.indexOfAscii(chars[0], fromIndex, scanner.length());
         }
-        case CharClassScanInfo.AsciiSmallSet smallSet -> {
-          char[] chars = smallSet.chars();
-          yield switch (chars.length) {
-            case 1 -> scanner.indexOfAscii(chars[0], fromIndex, scanner.length());
-            case 2 -> scanner.indexOfAsciiPair(chars[0], chars[1], fromIndex, scanner.length());
-            case 3 ->
-                scanner.indexOfCodePointClass(
-                    smallSet.ranges(),
-                    smallSet.bitmap0(),
-                    smallSet.bitmap1(),
-                    fromIndex,
-                    scanner.length());
-            default ->
-                scanner.indexOfCodePointClass(
-                    smallSet.ranges(),
-                    smallSet.bitmap0(),
-                    smallSet.bitmap1(),
-                    fromIndex,
-                    scanner.length());
-          };
+        if (chars.length == 2) {
+          return scanner.indexOfAsciiPair(chars[0], chars[1], fromIndex, scanner.length());
         }
-        case CharClassScanInfo other ->
-            scanner.indexOfCodePointClass(
-                other.ranges(), other.bitmap0(), other.bitmap1(), fromIndex, scanner.length());
-      };
+      }
+      return scanner.indexOfCodePointClass(
+          info.ranges(), info.bitmap0(), info.bitmap1(), fromIndex, scanner.length());
+    }
+
+    /**
+     * Searches for one non-ASCII character, or for an ASCII and a non-ASCII character (see {@link
+     * #nonAsciiUtf8(CharClassScanInfo)}).
+     */
+    private int findNonAsciiSmallSetCandidate(
+        Utf8InputScanner scanner, char[] chars, int fromIndex) {
+      int length = scanner.length();
+      if (chars.length == 1) {
+        return scanner.indexOfUtf8Sequence(nonAsciiUtf8, fromIndex, length);
+      }
+      int ascii = chars[0];
+      int first = scanner.indexOfAsciiOrNonAscii(ascii, fromIndex, length);
+      if (first < 0 || scanner.asciiAt(first) == ascii) {
+        return first;
+      }
+      return scanner.indexOfMixedPair(ascii, nonAsciiUtf8, first, length);
     }
   }
 
