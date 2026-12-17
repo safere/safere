@@ -16,7 +16,10 @@ permissions:
 
 jobs:
   check:
-    if: github.event_name == 'pull_request'
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'workflow_dispatch' &&
+       (github.repository != 'safere/safere' || github.ref != 'refs/heads/main'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -69,7 +72,9 @@ jobs:
             '
 
   publish:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: >-
+      github.repository == 'safere/safere' &&
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     concurrency: publish-development-image
