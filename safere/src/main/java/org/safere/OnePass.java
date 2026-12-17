@@ -117,13 +117,20 @@ final class OnePass {
   /** Whether empty-width checks need the grapheme-cluster boundary flag. */
   private final boolean hasGraphemeSemantics;
 
+  /** Whether any action tests a word-boundary flag. */
+  private final boolean testsWordFlags;
+
+  /** Whether any action tests a line or text-anchor flag. Stripped anchors never do. */
+  private final boolean testsTextFlags;
+
   private OnePass(
       long[] flatActions,
       int[] boundaries,
       boolean anchorEnd,
       boolean dollarAnchorEnd,
       boolean dollarAnchorUnixLines,
-      boolean hasGraphemeSemantics) {
+      boolean hasGraphemeSemantics,
+      int usedEmpty) {
     this.flatActions = flatActions;
     this.boundaries = boundaries;
     this.asciiClassMap = buildAsciiClassMap(boundaries);
@@ -131,6 +138,18 @@ final class OnePass {
     this.dollarAnchorEnd = anchorEnd && dollarAnchorEnd;
     this.dollarAnchorUnixLines = dollarAnchorUnixLines;
     this.hasGraphemeSemantics = hasGraphemeSemantics;
+    this.testsWordFlags = (usedEmpty & EmptyOp.WORD_BOUNDARIES) != 0;
+    this.testsTextFlags = (usedEmpty & EmptyOp.TEXT_ANCHORS) != 0;
+  }
+
+  /** Test-only accessor for whether any action tests a word-boundary flag. */
+  boolean testsWordFlags() {
+    return testsWordFlags;
+  }
+
+  /** Test-only accessor for whether any action tests a line or text-anchor flag. */
+  boolean testsTextFlags() {
+    return testsTextFlags;
   }
 
   // -------------------------------------------------------------------------
@@ -185,6 +204,7 @@ final class OnePass {
     int[] nextStates = new int[numClasses];
     int[] capMasks = new int[numClasses];
     int[] emptyFlagsList = new int[numClasses];
+    int usedEmpty = 0;
 
     while (workHead < workTail) {
       int instId = worklist[workHead++];
@@ -331,6 +351,7 @@ final class OnePass {
             }
           }
           case MATCH -> {
+            usedEmpty |= emptyFlags;
             long action = encodeAction(0, capMask, emptyFlags);
             long existing = tables.matchAction(stateIndex);
             if (existing != NO_ACTION && existing != action) {
@@ -346,6 +367,7 @@ final class OnePass {
 
       for (int cls = 0; cls < numClasses; cls++) {
         if (nextStates[cls] != -1) {
+          usedEmpty |= emptyFlagsList[cls];
           long action =
               encodeAction(
                   nextStates[cls] * tables.stride(), capMasks[cls], emptyFlagsList[cls], matched);
@@ -364,7 +386,8 @@ final class OnePass {
         prog.anchorEnd(),
         prog.dollarAnchorEnd(),
         prog.dollarAnchorUnixLines(),
-        prog.hasGraphemeSemantics());
+        prog.hasGraphemeSemantics(),
+        usedEmpty);
   }
 
   /**
@@ -599,9 +622,7 @@ final class OnePass {
         long matchAct = fa[stateOffset + matchColumn];
         if (matchAct != NO_ACTION) {
           int reqEmpty = (int) (matchAct & EMPTY_MASK);
-          if (reqEmpty == 0
-              || (reqEmpty & ~Nfa.emptyFlags(text, pos, hasGraphemeSemantics, graphemeContext))
-                  == 0) {
+          if (reqEmpty == 0 || (reqEmpty & ~emptyFlags(text, pos, graphemeContext)) == 0) {
             int capMask = (int) ((matchAct >>> CAP_SHIFT) & CAP_REG_MASK);
             if (capMask != 0) {
               applyCaptures(capMask, pos, cap);
@@ -675,7 +696,7 @@ final class OnePass {
       if (conditions != 0) {
         int reqEmpty = (int) (conditions & EMPTY_MASK);
         if (reqEmpty != 0) {
-          int curEmpty = Nfa.emptyFlags(text, pos, hasGraphemeSemantics, graphemeContext);
+          int curEmpty = emptyFlags(text, pos, graphemeContext);
           if ((reqEmpty & ~curEmpty) != 0) {
             break;
           }
@@ -694,9 +715,7 @@ final class OnePass {
       long matchAct = fa[stateOffset + matchColumn];
       if (matchAct != NO_ACTION) {
         int reqEmpty = (int) (matchAct & EMPTY_MASK);
-        if (reqEmpty == 0
-            || (reqEmpty & ~Nfa.emptyFlags(text, pos, hasGraphemeSemantics, graphemeContext))
-                == 0) {
+        if (reqEmpty == 0 || (reqEmpty & ~emptyFlags(text, pos, graphemeContext)) == 0) {
           int capMask = (int) ((matchAct >>> CAP_SHIFT) & CAP_REG_MASK);
           if (capMask != 0) {
             applyCaptures(capMask, pos, cap);
@@ -806,8 +825,7 @@ final class OnePass {
       int[] cap,
       GraphemeSupport.Context graphemeContext) {
     int reqEmpty = (int) (conditions & EMPTY_MASK);
-    if (reqEmpty != 0
-        && (reqEmpty & ~Nfa.emptyFlags(text, pos, hasGraphemeSemantics, graphemeContext)) != 0) {
+    if (reqEmpty != 0 && (reqEmpty & ~emptyFlags(text, pos, graphemeContext)) != 0) {
       return false;
     }
     int capMask = (int) ((conditions >>> CAP_SHIFT) & CAP_REG_MASK);
@@ -815,6 +833,11 @@ final class OnePass {
       applyCaptures(capMask, pos, cap);
     }
     return true;
+  }
+
+  /** Returns flags exact on every bit some action tests; see {@link #build(Prog)}. */
+  private int emptyFlags(InputScanner text, int pos, GraphemeSupport.Context context) {
+    return Nfa.emptyFlags(text, pos, hasGraphemeSemantics, context, testsWordFlags, testsTextFlags);
   }
 
   /**

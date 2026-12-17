@@ -63,6 +63,21 @@ final class EmptyOp {
   /** Explicit {@code \b{g}} boundary, including String surrogate-context compatibility. */
   public static final int EXPLICIT_GRAPHEME_CLUSTER_BOUNDARY = 1 << 13;
 
+  /** Line and text anchors; computed together by {@code Nfa.anchorFlags}. */
+  static final int TEXT_ANCHORS =
+      BEGIN_LINE
+          | END_LINE
+          | BEGIN_TEXT
+          | END_TEXT
+          | DOLLAR_END
+          | UNIX_DOLLAR_END
+          | UNIX_BEGIN_LINE
+          | UNIX_END_LINE;
+
+  /** Grapheme cluster boundaries; computed together by {@code GraphemeSupport.boundaryFlags}. */
+  static final int GRAPHEME_BOUNDARIES =
+      GRAPHEME_CLUSTER_BOUNDARY | EXPLICIT_GRAPHEME_CLUSTER_BOUNDARY;
+
   /** All flags combined. */
   public static final int ALL_FLAGS = (1 << 14) - 1;
 
