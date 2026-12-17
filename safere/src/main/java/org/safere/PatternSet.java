@@ -79,7 +79,11 @@ public final class PatternSet {
   private final int fallbackMaxInst;
 
   /** Lazily populated cache of per-member fallback patterns compiled with {@code NEVER_CAPTURE}. */
-  private volatile AtomicReferenceArray<Pattern> fallbackPatterns;
+  private volatile AtomicReferenceArray<FallbackSlot> fallbackPatterns;
+
+  private static final class FallbackSlot {
+    volatile Pattern pattern;
+  }
 
   private final Object fallbackCacheLock = new Object();
 
@@ -304,8 +308,9 @@ public final class PatternSet {
    * testing.
    */
   Pattern cachedFallbackPattern(int index) {
-    AtomicReferenceArray<Pattern> cache = fallbackPatterns;
-    return cache != null ? cache.get(index) : null;
+    AtomicReferenceArray<FallbackSlot> cache = fallbackPatterns;
+    FallbackSlot slot = cache != null ? cache.get(index) : null;
+    return slot != null ? slot.pattern : null;
   }
 
   /** Returns the current thread's cached DFA without creating it. Package-private for testing. */
@@ -392,7 +397,7 @@ public final class PatternSet {
   }
 
   private Pattern fallbackPattern(int index) {
-    AtomicReferenceArray<Pattern> cache = fallbackPatterns;
+    AtomicReferenceArray<FallbackSlot> cache = fallbackPatterns;
     if (cache == null) {
       synchronized (fallbackCacheLock) {
         cache = fallbackPatterns;
@@ -402,18 +407,35 @@ public final class PatternSet {
         }
       }
     }
-    Pattern cached = cache.get(index);
+    FallbackSlot slot = cache.get(index);
+    if (slot == null) {
+      FallbackSlot fresh = new FallbackSlot();
+      FallbackSlot existing = cache.compareAndExchange(index, null, fresh);
+      slot = existing == null ? fresh : existing;
+    }
+    Pattern cached = slot.pattern;
     if (cached != null) {
       return cached;
     }
-    // Compile outside fallbackCacheLock so distinct members do not serialize and synchronous
-    // diagnostics listeners cannot deadlock by touching this PatternSet from another thread.
-    Pattern compiled =
-        Pattern.compileForPatternSet(patterns.get(index), flags[index], fallbackMaxInst);
-    if (cache.compareAndSet(index, null, compiled)) {
-      return compiled;
+    // Only callers preparing the same member need to wait for each other.
+    Pattern compiled;
+    synchronized (slot) {
+      cached = slot.pattern;
+      if (cached != null) {
+        return cached;
+      }
+      compiled = Pattern.compileForPatternSet(patterns.get(index), flags[index], fallbackMaxInst);
+      slot.pattern = compiled;
     }
-    return cache.get(index);
+    // A synchronous listener may match this set again, even on another thread. Publish the
+    // complete pattern first and release the lock before invoking user code.
+    try {
+      compiled.notifyCompiled();
+    } catch (RuntimeException | Error failure) {
+      slot.pattern = null;
+      throw failure;
+    }
+    return compiled;
   }
 
   /**

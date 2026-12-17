@@ -524,7 +524,10 @@ public final class Pattern implements Serializable {
               reverseInnerTailReject(reverseInnerSearch, reject),
               prog.numCaptures());
     }
+  }
 
+  /** Called after construction, and after cache publication for a PatternSet member. */
+  void notifyCompiled() {
     SafeReMatchDiagnostics listener = diagnostics();
     if (SafeReMatchDiagnostics.isEnabled(listener)) {
       listener.onPatternCompiled(new PatternCompiledEvent(descriptor()));
@@ -735,15 +738,18 @@ public final class Pattern implements Serializable {
     Objects.requireNonNull(enginePathOptions, "enginePathOptions");
     int effectiveFlags = effectiveFlags(flags);
     int parseFlags = toParseFlags(effectiveFlags);
-    return compileInternal(
-        regex,
-        flags,
-        effectiveFlags,
-        parseFlags,
-        Compiler.DEFAULT_MAX_INST,
-        true,
-        enginePathOptions,
-        reverseInnerMinInputUnits);
+    Pattern result =
+        compileInternal(
+            regex,
+            flags,
+            effectiveFlags,
+            parseFlags,
+            Compiler.DEFAULT_MAX_INST,
+            true,
+            enginePathOptions,
+            reverseInnerMinInputUnits);
+    result.notifyCompiled();
+    return result;
   }
 
   private static Pattern compileInternal(

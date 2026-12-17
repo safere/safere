@@ -11,6 +11,9 @@ import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.regex.PatternSyntaxException;
 import java.util.stream.Stream;
@@ -268,6 +271,35 @@ class IntentionalDivergenceDiagnosticsTest {
     Pattern.setDiagnostics(SafeReMatchDiagnostics.NONE);
     assertThat(failingSet.match("a")).containsExactly(0);
     assertThat(failingSet.cachedFallbackPattern(0)).isNotNull();
+  }
+
+  @Test
+  void fallbackListenerCanMatchTheSameMemberWithoutRecompiling() {
+    for (String member : List.of("\\X", "a")) {
+      PatternSet.Builder builder = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      builder.add(member);
+      PatternSet set = builder.compile(1);
+      AtomicInteger events = new AtomicInteger();
+      Pattern.setDiagnostics(
+          new SafeReMatchDiagnostics() {
+            @Override
+            public void onPatternCompiled(PatternCompiledEvent event) {
+              if (events.incrementAndGet() == 1) {
+                assertThat(set.matches("a")).isTrue();
+                assertThat(
+                        CompletableFuture.supplyAsync(() -> set.matches("a"))
+                            .orTimeout(5, TimeUnit.SECONDS)
+                            .join())
+                    .isTrue();
+                assertThat(set.cachedFallbackPattern(0).patternId())
+                    .isEqualTo(event.pattern().patternId());
+              }
+            }
+          });
+      assertThat(set.match("a")).containsExactly(0);
+      assertThat(events.get()).isOne();
+      Pattern.setDiagnostics(SafeReMatchDiagnostics.NONE);
+    }
   }
 
   private static SafeReMatchDiagnostics listener(Consumer<IntentionalDivergence> callback) {
