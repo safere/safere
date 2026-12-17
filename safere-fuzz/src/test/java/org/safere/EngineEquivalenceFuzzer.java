@@ -32,11 +32,13 @@ public final class EngineEquivalenceFuzzer {
           .startRegister(false)
           .bitState(false)
           .lazyCaptureExtraction(false)
+          .fixedOffsetCaptures(false)
           .build();
 
   static final List<EnginePathOptions> PATHS =
       List.of(
           EnginePathOptions.allEnabled(),
+          EnginePathOptions.builder().fixedOffsetCaptures(false).build(),
           EnginePathOptions.builder().startRegister(false).build(),
           EnginePathOptions.builder().startAcceleration(false).build(),
           options(true, true, true),
@@ -70,6 +72,8 @@ public final class EngineEquivalenceFuzzer {
           "[ab]*%s",
           "(\\w+)%s",
           "^([ab]*)%s",
+          // Non-fixed-offset capture so group 1 still triggers the 512 capture-demand cutoff.
+          "^([ab]*)x*%s",
           "^[aé😀]*%s$",
           "(a+|é)(%s)",
           "\\w+%s\\d*",
@@ -116,6 +120,10 @@ public final class EngineEquivalenceFuzzer {
                 atom + "|",
                 "(?:" + atom + ")+",
                 "(" + atom + ")?b",
+                "(" + atom + ")" + suffix,
+                "a(" + atom + "+)b",
+                "(" + atom + "|" + atom + atom + ")",
+                "(" + atom + "+?)",
                 "^" + atom + "+$",
                 "a" + atom + "b",
                 "(?iu)k" + atom,

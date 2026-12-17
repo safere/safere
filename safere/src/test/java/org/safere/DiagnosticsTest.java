@@ -1090,8 +1090,12 @@ class DiagnosticsTest {
   @Test
   void captureHistoryFromEagerResultsPreservesAcceleratedDfaRejection() {
     Pattern.setDiagnostics(diagnostics);
+    // Disable fixed-offset derivation so capture access flips innerCapturesObserved for this
+    // capture-history test.
+    EnginePathOptions noFixedOffset =
+        EnginePathOptions.builder().fixedOffsetCaptures(false).build();
     for (boolean utf8 : new boolean[] {false, true}) {
-      Pattern pattern = Pattern.compile("(error:\\[)[A-Z](\\] code:500)");
+      Pattern pattern = Pattern.compile("(error:\\[)[A-Z](\\] code:500)", 0, noFixedOffset);
       String successful = "error:[C] code:500";
       String rejected = "error:[x] code:500 ".repeat(20);
       if (utf8) {
@@ -1189,6 +1193,7 @@ class DiagnosticsTest {
             .startAcceleration(accelerate)
             .onePass(false)
             .shiftDfa(false)
+            .fixedOffsetCaptures(false)
             .build();
     Pattern pattern =
         Pattern.compile((anchored ? "^" : "") + "(error:\\[)[A-Z](\\] code:500)", 0, options);
@@ -2089,6 +2094,10 @@ class DiagnosticsTest {
   private static Stream<Arguments> onePassCapabilityAlignmentCases() {
     EnginePathOptions defaults = EnginePathOptions.allEnabled();
     EnginePathOptions onePassDisabled = EnginePathOptions.builder().onePass(false).build();
+    // Fixed-offset derivation takes precedence over OnePass submatch when both apply, so disable it
+    // on derivable lazy patterns below to verify their OnePass capture-extraction path runs.
+    EnginePathOptions fixedOffsetDisabled =
+        EnginePathOptions.builder().fixedOffsetCaptures(false).build();
     return Stream.of(
         Arguments.of("^([a-z]+):(\\d+)$", defaults, "abc:123", true, true),
         Arguments.of("([a-z]+):(\\d+)", defaults, "abc:123", true, true),
@@ -2100,9 +2109,9 @@ class DiagnosticsTest {
         Arguments.of("(a*|b)c", defaults, "ac", false, false),
         Arguments.of("^([a-z]+?)b$", defaults, "aab", false, false),
         Arguments.of("([a-z]+?)b", defaults, "aab", false, false),
-        Arguments.of("<([^>]*?)>", defaults, "<ab>", false, true),
+        Arguments.of("<([^>]*?)>", fixedOffsetDisabled, "<ab>", false, true),
         Arguments.of("^b*x(?:(a)?b)*?y", defaults, "bxaby", false, true),
-        Arguments.of("k=(\\d+?);", defaults, "k=12;", false, true),
+        Arguments.of("k=(\\d+?);", fixedOffsetDisabled, "k=12;", false, true),
         Arguments.of("\\b{g}(a+)", defaults, "aaa", false, false),
         Arguments.of("(\\X)", defaults, "a", false, false),
         Arguments.of(
@@ -2303,6 +2312,62 @@ class DiagnosticsTest {
           assertThat(event.outcome()).isEqualTo(MatchOutcome.MATCH);
           assertThat(event.boundaryStrategy()).isNotEqualTo(MatchStrategy.SHIFT_DFA);
           assertThat(event.captureMode()).isEqualTo(CaptureMode.NONE);
+        });
+  }
+
+  @Test
+  void fixedOffsetCaptureDiagnosticsReportFixedOffsetAndFallbackWhenDisabled() {
+    Pattern.setDiagnostics(diagnostics);
+
+    Pattern derivable = Pattern.compile("\\b(\\w+)\\b");
+    assertThat(derivable.analysis().capabilities())
+        .contains(PatternCapability.FIXED_OFFSET_CAPTURE_EXTRACTION);
+
+    // Inline replaceAll($1) through replaceDfaOptimized derives captures without building OnePass.
+    assertThat(derivable.matcher("hello world").replaceAll("[$1]")).isEqualTo("[hello] [world]");
+    assertThat(operationsFor(derivable))
+        .singleElement()
+        .satisfies(event -> {
+          assertThat(event.outcome()).isEqualTo(MatchOutcome.MATCH);
+          assertThat(event.captureStrategy()).isEqualTo(MatchStrategy.FIXED_OFFSET);
+          assertThat(event.captureMode()).isEqualTo(CaptureMode.EAGER);
+        });
+
+    // Opaque region matches() resolves captures inside the operation via FIXED_OFFSET.
+    diagnostics.operations.clear();
+    Pattern lazyDerivable = Pattern.compile("([a-z]+?)b");
+    Matcher regionMatches = lazyDerivable.matcher("xaabx").region(1, 4);
+    assertThat(regionMatches.matches()).isTrue();
+    assertThat(regionMatches.group(1)).isEqualTo("aa");
+    assertThat(operationsFor(lazyDerivable))
+        .singleElement()
+        .satisfies(event -> {
+          assertThat(event.outcome()).isEqualTo(MatchOutcome.MATCH);
+          assertThat(event.captureStrategy()).isEqualTo(MatchStrategy.FIXED_OFFSET);
+          assertThat(event.captureMode()).isEqualTo(CaptureMode.EAGER);
+        });
+
+    // Mutation guard: disabling fixed-offset derivation flips the reported strategy back to an
+    // engine (OnePass for \b(\w+)\b, BitState for the non-one-pass lazy pattern ([a-z]+?)b).
+    EnginePathOptions disabled = EnginePathOptions.builder().fixedOffsetCaptures(false).build();
+    Pattern wordNoDeriv = Pattern.compile("\\b(\\w+)\\b", 0, disabled);
+    assertThat(wordNoDeriv.analysis().capabilities())
+        .doesNotContain(PatternCapability.FIXED_OFFSET_CAPTURE_EXTRACTION);
+    assertThat(wordNoDeriv.matcher("hello world").replaceAll("[$1]")).isEqualTo("[hello] [world]");
+    assertThat(operationsFor(wordNoDeriv))
+        .singleElement()
+        .satisfies(event -> {
+          assertThat(event.captureStrategy()).isEqualTo(MatchStrategy.ONE_PASS);
+          assertThat(event.captureMode()).isEqualTo(CaptureMode.EAGER);
+        });
+
+    Pattern lazyNoDeriv = Pattern.compile("([a-z]+?)b", 0, disabled);
+    assertThat(lazyNoDeriv.matcher("xaabx").region(1, 4).matches()).isTrue();
+    assertThat(operationsFor(lazyNoDeriv))
+        .singleElement()
+        .satisfies(event -> {
+          assertThat(event.captureStrategy()).isEqualTo(MatchStrategy.BIT_STATE);
+          assertThat(event.captureMode()).isEqualTo(CaptureMode.EAGER);
         });
   }
 

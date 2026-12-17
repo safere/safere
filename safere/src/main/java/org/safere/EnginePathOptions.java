@@ -26,7 +26,8 @@ record EnginePathOptions(
     boolean reverseDfa,
     boolean startRegister,
     boolean bitState,
-    boolean lazyCaptureExtraction) {
+    boolean lazyCaptureExtraction,
+    boolean fixedOffsetCaptures) {
 
   private static final EnginePathOptions ALL_ENABLED = builder().build();
 
@@ -66,6 +67,7 @@ record EnginePathOptions(
     accessors.put(EnginePath.START_REGISTER, EnginePathOptions::startRegister);
     accessors.put(EnginePath.BIT_STATE, EnginePathOptions::bitState);
     accessors.put(EnginePath.LAZY_CAPTURE_EXTRACTION, EnginePathOptions::lazyCaptureExtraction);
+    accessors.put(EnginePath.FIXED_OFFSET_CAPTURES, EnginePathOptions::fixedOffsetCaptures);
     return Map.copyOf(accessors);
   }
 
@@ -86,6 +88,7 @@ record EnginePathOptions(
     private boolean startRegister = true;
     private boolean bitState = true;
     private boolean lazyCaptureExtraction = true;
+    private boolean fixedOffsetCaptures = true;
 
     Builder literalFastPaths(boolean enabled) {
       literalFastPaths = enabled;
@@ -147,6 +150,11 @@ record EnginePathOptions(
       return this;
     }
 
+    Builder fixedOffsetCaptures(boolean enabled) {
+      fixedOffsetCaptures = enabled;
+      return this;
+    }
+
     EnginePathOptions build() {
       return new EnginePathOptions(
           literalFastPaths,
@@ -160,7 +168,8 @@ record EnginePathOptions(
           reverseDfa,
           startRegister,
           bitState,
-          lazyCaptureExtraction);
+          lazyCaptureExtraction,
+          fixedOffsetCaptures);
     }
   }
 }
