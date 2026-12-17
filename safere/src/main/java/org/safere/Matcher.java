@@ -6584,15 +6584,50 @@ public final class Matcher implements MatchResult {
 
     @Override
     public boolean find(Matcher matcher, boolean regionActive) {
-      if (isStartAnchored && matcher.searchFrom > 0) {
+      if (isStartAnchored) {
+        return findStartAnchored(matcher);
+      }
+      if (foldCase || unicodeFold || matcher.textScanner instanceof StringRegionInputScanner) {
+        return findFoldedOrInRegion(matcher, regionActive);
+      }
+      matcher.diagnosticBoundary(MatchStrategy.LITERAL);
+      if (matcher.activeScanner() instanceof Utf8InputScanner utf8Scanner) {
+        return findUtf8(matcher, utf8Scanner);
+      }
+      String text = matcher.text;
+      if (text == null) {
+        return matcher.doFindCore(regionActive);
+      }
+      int from = matcher.searchFrom;
+      int idx =
+          matcher.literalDenseHint
+              ? literalSearchPlan.indexOfAfterShortGap(text, from)
+              : literalSearchPlan.indexOf(text, from);
+      matcher.literalDenseHint = idx >= 0 && idx - from < StringLiteralSearch.DENSE_GAP_THRESHOLD;
+      return finishFind(matcher, idx, matchLengthChars);
+    }
+
+    private boolean findStartAnchored(Matcher matcher) {
+      if (matcher.searchFrom > 0) {
         return matcher.applyFailedMatchResult();
       }
-      if (isStartAnchored) {
-        // Preserves the clearing formerly done by applyFullMatchResult; deferred state is not
-        // expected here.
-        matcher.clearDeferredCaptureState();
-        return matchLiteral(matcher, false);
-      }
+      // Preserves the clearing formerly done by applyFullMatchResult; deferred state is not
+      // expected here.
+      matcher.clearDeferredCaptureState();
+      return matchLiteral(matcher, false);
+    }
+
+    private boolean findUtf8(Matcher matcher, Utf8InputScanner utf8Scanner) {
+      int idx =
+          rareByteOffset >= 0
+              ? utf8Scanner.indexOf(
+                  literalUtf8, failure, shifts, matcher.searchFrom, rareByteOffset)
+              : utf8Scanner.indexOf(literalUtf8, failure, shifts, matcher.searchFrom);
+      return finishFind(matcher, idx, matchLengthBytes);
+    }
+
+    /** Finds a case-insensitive literal, or any literal within a region. */
+    private boolean findFoldedOrInRegion(Matcher matcher, boolean regionActive) {
       if (foldCase
           && matcher.text == null
           && !(matcher.textScanner instanceof StringRegionInputScanner)) {
@@ -6600,7 +6635,6 @@ public final class Matcher implements MatchResult {
       }
       matcher.diagnosticBoundary(MatchStrategy.LITERAL);
       int idx;
-      int matchLength;
       if (matcher.textScanner instanceof StringRegionInputScanner regionScanner) {
         if (unicodeFold) {
           idx =
@@ -6612,7 +6646,6 @@ public final class Matcher implements MatchResult {
         } else {
           idx = regionScanner.indexOf(literal, matcher.searchFrom, regionScanner.length());
         }
-        matchLength = matchLengthChars;
       } else if (unicodeFold) {
         idx =
             indexOfUnicodeIgnoreCase(
@@ -6623,8 +6656,9 @@ public final class Matcher implements MatchResult {
                 anchorHigh,
                 classHashChain,
                 matcher.searchFrom);
-        matchLength = matchLengthChars;
-      } else if (foldCase) {
+      } else {
+        // Not in a region and not Unicode-folded, so this find() reached here for foldCase, and
+        // the fallback check above guarantees String input.
         idx =
             indexOfIgnoreCase(
                 matcher.text,
@@ -6634,25 +6668,11 @@ public final class Matcher implements MatchResult {
                 anchorHigh,
                 classHashChain,
                 matcher.searchFrom);
-        matchLength = matchLengthChars;
-      } else if (matcher.activeScanner() instanceof Utf8InputScanner utf8Scanner) {
-        idx =
-            rareByteOffset >= 0
-                ? utf8Scanner.indexOf(
-                    literalUtf8, failure, shifts, matcher.searchFrom, rareByteOffset)
-                : utf8Scanner.indexOf(literalUtf8, failure, shifts, matcher.searchFrom);
-        matchLength = matchLengthBytes;
-      } else if (matcher.text != null) {
-        int from = matcher.searchFrom;
-        idx =
-            matcher.literalDenseHint
-                ? literalSearchPlan.indexOfAfterShortGap(matcher.text, from)
-                : literalSearchPlan.indexOf(matcher.text, from);
-        matcher.literalDenseHint = idx >= 0 && idx - from < StringLiteralSearch.DENSE_GAP_THRESHOLD;
-        matchLength = matchLengthChars;
-      } else {
-        return matcher.doFindCore(regionActive);
       }
+      return finishFind(matcher, idx, matchLengthChars);
+    }
+
+    private static boolean finishFind(Matcher matcher, int idx, int matchLength) {
       if (idx < 0) {
         matcher.diagnosticBoundary(MatchStrategy.LITERAL);
         return matcher.applyFailedMatchResult();
