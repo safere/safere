@@ -9,6 +9,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
@@ -57,6 +58,20 @@ class EntryPointWorkParityTest {
     }
   }
 
+  /**
+   * Reverse-inner literal searches with a match. {@code replaceAll} and {@code split} run the
+   * search as {@link Matcher#find()} does; the UTF-8 and existence entry points don't (see {@link
+   * #knownGaps}).
+   */
+  private static final List<Scenario> REVERSE_INNER_MATCHES =
+      List.of(
+          new Scenario("\\w+\\s*=\\s*\\d+", "key = 42"),
+          new Scenario("[\\w.+-]{1,64}@[\\w-]+\\.[\\w.-]+", "a.b@example.com"),
+          new Scenario(
+              "(?i)(?s)\\s*\\n*(?:<block>|\\[block\\])\\s*\\n?renderElement\\(.*?\\)\\s*\\n?"
+                  + "(?:</block>|\\[/block\\])",
+              "\n<block>\nrenderElement(id=1)\n</block>\n"));
+
   private static final List<Scenario> SCENARIOS =
       List.of(
           new Scenario("hello", ""),
@@ -92,7 +107,13 @@ class EntryPointWorkParityTest {
           new Scenario(".*error: \\w+", "error: disk"),
           new Scenario("[^\\n]*error: \\w+", "error: -"),
           new Scenario("status=3\\d\\d took=(\\d+)ms", ""),
-          new Scenario("status=3\\d\\d took=(\\d+)ms", "status=302 took=5ms"));
+          new Scenario("status=3\\d\\d took=(\\d+)ms", "status=302 took=5ms"),
+          // A reverse-inner literal search, which find() runs before its ordinary path, on an
+          // input without its literal; the matching ones are in REVERSE_INNER_MATCHES.
+          new Scenario("\\w+\\s*=\\s*\\d+", ""),
+          REVERSE_INNER_MATCHES.get(0),
+          REVERSE_INNER_MATCHES.get(1),
+          REVERSE_INNER_MATCHES.get(2));
 
   /** Entry points that stop at the first match, compared with one {@link Matcher#find()}. */
   private static final Map<String, BiConsumer<Pattern, String>> FIRST_MATCH =
@@ -121,7 +142,19 @@ class EntryPointWorkParityTest {
   private static final Map<String, String> KNOWN_GAPS = knownGaps();
 
   private static Map<String, String> knownGaps() {
-    return Map.of();
+    // find(), replaceAll and split on String input run the reverse-inner search; the UTF-8 and
+    // existence entry points never have, so they scan these inputs with the reject prefilter and
+    // the DFA, about twice find()'s work.
+    String reverseInnerStringOnly =
+        "the reverse-inner search runs for String find(), replaceAll and split only";
+    Map<String, String> gaps = new HashMap<>();
+    for (Scenario scenario : REVERSE_INNER_MATCHES) {
+      for (String entryPoint :
+          List.of("Utf8Matcher.find", "Pattern.find(Utf8Input)", "asPredicate")) {
+        gaps.put(scenario + " " + entryPoint, reverseInnerStringOnly);
+      }
+    }
+    return Map.copyOf(gaps);
   }
 
   @Test
@@ -169,7 +202,8 @@ class EntryPointWorkParityTest {
           new DenseScenario("\\b\\w+\\b", "the quick brown fox jumps over the lazy dog "),
           new DenseScenario("[a-z]+\\b", "the quick brown fox jumps over the lazy dog "),
           new DenseScenario("\\w+=\\w+", "k1=v12, "),
-          new DenseScenario("[,;]\\s*", "k1=v12, "));
+          new DenseScenario("[,;]\\s*", "k1=v12, "),
+          new DenseScenario("\\w+\\s*=\\s*\\d+", "k1 = 12, "));
 
   /** The loops over every match in a dense input, including the lazy split stream. */
   private static final Map<String, BiConsumer<Pattern, String>> DENSE_LOOPS =

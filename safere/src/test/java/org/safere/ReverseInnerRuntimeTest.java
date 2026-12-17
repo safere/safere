@@ -74,6 +74,89 @@ class ReverseInnerRuntimeTest {
     assertThat(pattern.matcher(input).find(303)).isFalse();
   }
 
+  /**
+   * {@code replaceAll}, {@code replaceFirst}, {@code split} and {@code splitAsStream} run the
+   * search for every match and produce what the ordinary path and {@code java.util.regex} produce.
+   */
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "\\w+\\s*=",
+        "\\w{1,64}=",
+        "\\b\\w+\\s*=",
+        "\\w+\\s*=\\s*\\d+",
+        "[\\w.+-]{1,64}@[\\w-]+\\.[\\w.-]+",
+        "\\w+(?:\\.\\w+)*@\\w+",
+        "(?:\\d{1,3}\\.){3}\\d{1,3}",
+        "\\w+\\s*://\\w+",
+        "([\\w.+-]{1,64})@([\\w-]+)\\.[\\w.-]+",
+        "[^\\x{1F600}\\s]{1,64}\\x{1F600}(?:[^;\\n]*;|\\w)",
+        "(?i)(?s)\\s*\\n*(?:<block>|\\[block\\])\\s*\\n?renderElement\\(.*?\\)\\s*\\n?"
+            + "(?:</block>|\\[/block\\])",
+      })
+  void replaceAllAndSplitMatchJavaUtilRegex(String regex) {
+    Pattern pattern = Pattern.compileWithReverseInnerMinInput(regex, 0, 0);
+    assertThat(pattern.reverseInnerSearch()).isNotNull();
+    Pattern reference = Pattern.compileWithReverseInnerMinInput(regex, 0, Integer.MAX_VALUE);
+    java.util.regex.Pattern jdk = java.util.regex.Pattern.compile(regex);
+    List<String> inputs = new ArrayList<>(inputs());
+    inputs.add(PROSE.repeat(4) + "\n<block>\nrenderElement(id=1)\n</block>\n" + PROSE.repeat(4));
+    for (String input : inputs) {
+      String what = regex + " on " + input.substring(0, Math.min(40, input.length()));
+      String replacement = jdk.matcher("").groupCount() > 0 ? "<$1|$0>" : "<$0>";
+      String expected = jdk.matcher(input).replaceAll(replacement);
+      assertThat(pattern.matcher(input).replaceAll(replacement)).as(what).isEqualTo(expected);
+      assertThat(reference.matcher(input).replaceAll(replacement)).as(what).isEqualTo(expected);
+      assertThat(pattern.matcher(input).replaceAll("X"))
+          .as(what)
+          .isEqualTo(jdk.matcher(input).replaceAll("X"));
+      assertThat(pattern.matcher(input).replaceAll(m -> m.start() + "-" + m.end()))
+          .as(what)
+          .isEqualTo(jdk.matcher(input).replaceAll(m -> m.start() + "-" + m.end()));
+      assertThat(pattern.matcher(input).replaceFirst("X"))
+          .as(what)
+          .isEqualTo(jdk.matcher(input).replaceFirst("X"));
+      for (int limit : new int[] {0, -1, 1, 3}) {
+        assertThat(pattern.split(input, limit)).as(what).containsExactly(jdk.split(input, limit));
+      }
+      assertThat(pattern.splitAsStream(input).toList())
+          .as(what)
+          .isEqualTo(jdk.splitAsStream(input).toList());
+    }
+  }
+
+  /**
+   * {@code replaceAll} and {@code split} reach the search, which builds its per-thread prefix DFA.
+   * A diagnosed {@code replaceAll} leaves it alone, as a diagnosed {@code find()} does.
+   */
+  @Test
+  void replaceAllAndSplitRunTheSearch() {
+    String regex = "\\w+\\s*=";
+    String input = PROSE.repeat(8) + "key = value " + PROSE.repeat(8) + "k2 = v";
+
+    Pattern replaced = Pattern.compile(regex);
+    assertThat(replaced.matcher(input).replaceAll("X")).contains("X value").endsWith("X v");
+    assertThat(replaced.cachedReverseInnerDfa()).isNotNull();
+
+    Pattern split = Pattern.compile(regex);
+    assertThat(split.split(input)).hasSize(3);
+    assertThat(split.cachedReverseInnerDfa()).isNotNull();
+
+    Pattern streamed = Pattern.compile(regex);
+    assertThat(streamed.splitAsStream(input).count()).isEqualTo(3);
+    assertThat(streamed.cachedReverseInnerDfa()).isNotNull();
+
+    Pattern diagnosed = Pattern.compile(regex);
+    SafeReMatchDiagnostics previous = Pattern.diagnostics();
+    Pattern.setDiagnostics(new SafeReMatchDiagnostics() {});
+    try {
+      assertThat(diagnosed.matcher(input).replaceAll("X")).contains("X value");
+    } finally {
+      Pattern.setDiagnostics(previous);
+    }
+    assertThat(diagnosed.cachedReverseInnerDfa()).isNull();
+  }
+
   @Test
   void handOverContinuesTheOrdinarySearchAndRestoresSearchFrom() throws Exception {
     // Every '=' is refuted (no digit before it), so the selection policy quarantines the search

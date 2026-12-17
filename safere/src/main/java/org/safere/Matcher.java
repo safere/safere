@@ -947,6 +947,41 @@ public final class Matcher implements MatchResult {
     return cachedStartRegister;
   }
 
+  /**
+   * Runs the pattern's reverse-inner search, when it has one, for the {@code split} or {@code
+   * replaceAll} search from {@code start}. Callers run it before start acceleration, as {@link
+   * ReverseInnerPreparedRunner} runs it before {@link #doFindCore}, and no region is active.
+   *
+   * @return packed group-zero bounds, {@link #DFA_BOUNDS_NO_MATCH}, or a hand-over ({@link
+   *     ReverseInnerSearch#isResume}) whose low 32 bits are where the search continues; no match
+   *     starts before that position
+   */
+  private long reverseInnerGroupZeroBounds(int start) {
+    // ReverseInnerSearch packs a match like packPositions, and its NO_MATCH is DFA_BOUNDS_NO_MATCH.
+    ReverseInnerPreparedRunner reverseInner = reverseInnerRunner();
+    return reverseInner != null
+        ? reverseInner.groupZeroBounds(this, start)
+        : ReverseInnerSearch.handOver(start);
+  }
+
+  /**
+   * Whether a {@code split} or {@code replaceAll} search from {@code start} runs the pattern's
+   * reverse-inner search. That search applies the pattern's reject prefilter as it does for {@link
+   * #find()}, so these operations skip their own whole-input reject before it.
+   */
+  private boolean reverseInnerSearchRunsFrom(int start) {
+    ReverseInnerPreparedRunner reverseInner = reverseInnerRunner();
+    return reverseInner != null && reverseInner.runsFrom(this, start);
+  }
+
+  private ReverseInnerPreparedRunner reverseInnerRunner() {
+    return parentPattern.reverseInnerSearch() != null
+            && parentPattern.preparedMatchRunner(false)
+                instanceof ReverseInnerPreparedRunner reverseInner
+        ? reverseInner
+        : null;
+  }
+
   /** {@link #dfaGroupZeroBounds} found that no match starts at or after the search start. */
   private static final long DFA_BOUNDS_NO_MATCH = -1L;
 
@@ -4048,6 +4083,7 @@ public final class Matcher implements MatchResult {
       if (!hasEndAnchoredCandidate
           && rejectPrefilter != null
           && text != null
+          && !reverseInnerSearchRunsFrom(searchFrom)
           && (diagnosticsAccumulator() == null
               ? rejectPrefilter.canReject(text, null, searchFrom, enginePathOptions())
               : rejectWithDiagnostics(
@@ -4399,25 +4435,31 @@ public final class Matcher implements MatchResult {
     if (pos > scanner.length() || (isStartAnchored && pos > 0)) {
       return 0;
     }
-    boolean startPositionPreselected = false;
-    boolean exactCandidate = false;
-    if (enginePathOptions().startAcceleration() && !isStartAnchored) {
-      StringStartAccelerator accelerator = parentPattern.stringStartAccelerator();
-      if (accelerator != null && startAccelerationAllowed(pos, parentPattern.stringStartPolicy())) {
-        int candidate =
-            accelerator instanceof StringStartAccelerator.Literal
-                    || accelerator instanceof StringStartAccelerator.CaseInsensitiveLiteral
-                ? nextLiteralPrefixCandidate(accelerator, pos)
-                : findNextStringStartCandidate(accelerator, pos);
-        if (candidate < 0) {
-          return 0;
+    // As find() runs the reverse-inner search before doFindCore, run it before start acceleration.
+    long bounds = reverseInnerGroupZeroBounds(pos);
+    if (ReverseInnerSearch.isResume(bounds)) {
+      pos = (int) bounds;
+      boolean startPositionPreselected = false;
+      boolean exactCandidate = false;
+      if (enginePathOptions().startAcceleration() && !isStartAnchored) {
+        StringStartAccelerator accelerator = parentPattern.stringStartAccelerator();
+        if (accelerator != null
+            && startAccelerationAllowed(pos, parentPattern.stringStartPolicy())) {
+          int candidate =
+              accelerator instanceof StringStartAccelerator.Literal
+                      || accelerator instanceof StringStartAccelerator.CaseInsensitiveLiteral
+                  ? nextLiteralPrefixCandidate(accelerator, pos)
+                  : findNextStringStartCandidate(accelerator, pos);
+          if (candidate < 0) {
+            return 0;
+          }
+          pos = candidate;
+          startPositionPreselected = true;
+          exactCandidate = parentPattern.stringStartPolicy().isExactMatchCandidate();
         }
-        pos = candidate;
-        startPositionPreselected = true;
-        exactCandidate = parentPattern.stringStartPolicy().isExactMatchCandidate();
       }
+      bounds = dfaGroupZeroBounds(scanner, pos, startPositionPreselected, exactCandidate, true);
     }
-    long bounds = dfaGroupZeroBounds(scanner, pos, startPositionPreselected, exactCandidate, true);
     if (bounds == DFA_BOUNDS_NO_MATCH) {
       return 0;
     }
@@ -5878,7 +5920,7 @@ public final class Matcher implements MatchResult {
     // As in replaceImpl, try the end-anchored search before the reject prefilter.
     int start = parentPattern.endAnchoredSearchStart(activeScanner(), 0, true, null);
     RejectPrefilter filter = parentPattern.findPlan().stringReject();
-    if (start < -1 && filter != null && text != null) {
+    if (start < -1 && filter != null && text != null && !reverseInnerSearchRunsFrom(0)) {
       boolean rejected =
           incremental
               ? filter.canRejectBeforeSplitStream(text, enginePathOptions())
@@ -6172,14 +6214,19 @@ public final class Matcher implements MatchResult {
       }
     }
 
-    int effectiveStart = fromIndex;
+    // As find() runs the reverse-inner search before doFindCore, run it before start acceleration.
+    long reverseInner = reverseInnerGroupZeroBounds(fromIndex);
+    if (!ReverseInnerSearch.isResume(reverseInner)) {
+      return reverseInner;
+    }
+    int effectiveStart = (int) reverseInner;
     boolean startPositionPreselected = false;
     boolean exactCandidate = false;
     if (options.startAcceleration() && text != null && !prog.anchorStart()) {
       StringStartAccelerator accelerator = parentPattern.stringStartAccelerator();
       if (accelerator != null
-          && startAccelerationAllowed(fromIndex, parentPattern.stringStartPolicy())) {
-        int idx = findNextStringStartCandidate(accelerator, fromIndex);
+          && startAccelerationAllowed(effectiveStart, parentPattern.stringStartPolicy())) {
+        int idx = findNextStringStartCandidate(accelerator, effectiveStart);
         if (idx < 0) {
           return -1L;
         }
@@ -7128,6 +7175,46 @@ public final class Matcher implements MatchResult {
       } finally {
         matcher.searchFrom = from;
       }
+    }
+
+    /**
+     * Whether {@link #groupZeroBounds} runs the search from {@code from} instead of handing over at
+     * once: the gates of {@link #find} for String input without a region. Unlike {@code find()},
+     * which leaves nullable-loop patterns to its deferred path when a caller may never read the
+     * match start, these loops need every match's bounds, so that case runs the search too.
+     */
+    boolean runsFrom(Matcher matcher, int from) {
+      String text = matcher.text;
+      return text != null
+          && matcher.diagnosticOperation == null
+          && text.length() - from >= search.minInputUnits()
+          && from >= matcher.reverseInnerResume
+          && search.selected(matcher.reverseInnerSelection, from)
+          && matcher.activeScanner() instanceof StringInputScanner;
+    }
+
+    /**
+     * Runs the search for one match of a {@code split} or {@code replaceAll} loop over String input
+     * without a region as {@link #find} runs it for a {@code find()}: with the same gates (see
+     * {@link #runsFrom}), reject prefilters, and per-matcher selection and pause state, so a loop
+     * over every match does the same work as a loop over {@code find()}. Like {@code find()}, these
+     * operations don't run the pattern's own reject prefilter before a search that this runs (see
+     * {@link #runsFrom}).
+     *
+     * @return {@code start << 32 | end} for a match, {@link ReverseInnerSearch#NO_MATCH}, or a
+     *     hand-over ({@link ReverseInnerSearch#isResume}) whose low 32 bits are where the ordinary
+     *     search continues; that is {@code from} itself when the search doesn't run
+     */
+    long groupZeroBounds(Matcher matcher, int from) {
+      if (!runsFrom(matcher, from)) {
+        return ReverseInnerSearch.handOver(from);
+      }
+      String text = matcher.text;
+      InputScanner scanner = matcher.activeScanner();
+      if (reject != null && reject.canReject(text, scanner, from, matcher.enginePathOptions())) {
+        return ReverseInnerSearch.NO_MATCH;
+      }
+      return search.find(matcher, text, scanner, from, tailReject);
     }
 
     @Override

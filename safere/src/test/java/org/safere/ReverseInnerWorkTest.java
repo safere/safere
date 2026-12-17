@@ -247,10 +247,11 @@ class ReverseInnerWorkTest {
     } finally {
       Pattern.setDiagnostics(previous);
     }
-    // replaceAll(String) on a pattern the DFA replace loop handles doesn't call find(), so it
-    // doesn't run the search; existence searches keep the ordinary path too.
+    // replaceAll(String) on a pattern the DFA replace loop handles runs the search for each match
+    // as find() does; existence searches keep the ordinary path.
     assertThat(hits(() -> assertThat(pattern.matcher(input).replaceAll("")).doesNotContain("=")))
-        .isZero();
+        .isEqualTo(1);
+    assertThat(hits(() -> assertThat(pattern.split(input)).hasSize(2))).isEqualTo(1);
     assertThat(hits(() -> assertThat(pattern.asPredicate().test(input)).isTrue())).isZero();
     // replaceAll with a function, or on a pattern the DFA replace loop doesn't handle, goes
     // through find(), which runs the search.
