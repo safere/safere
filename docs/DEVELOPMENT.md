@@ -42,6 +42,61 @@ docker build -t safere-dev - < Dockerfile.dev
 docker run --rm -it --mount "type=bind,source=$PWD,target=/workspace" safere-dev
 ```
 
+The image runs as the non-root `ubuntu` user (UID and GID 1000). Use a writable
+checkout. Start with a clean checkout if a host build left CMake caches with
+absolute paths.
+The first build needs network access to fetch project dependencies.
+
+The image includes the Java, C++, Go, Rust, and .NET toolchains, plus Boost
+headers and Ragel for Hyperscan on Linux x86-64. To check the bundled
+benchmark suites and the repo-assist helpers inside the container, run
+
+```bash
+./collect-benchmark-results.sh --smoke --cross-language --skip-openjdk-regex
+./run-vector-benchmarks.sh --fastbuild --smoke --end-to-end --trials pair/first/absent/1024/0
+skill=.agents/skills/repo-assist
+./tools/machine-run -- uv run --project "$skill" --locked pytest "$skill/tests"
+```
+
+For the [external OpenJDK suite](../safere-benchmarks/README.md), mount its
+writable checkout at `/safere-openjdk-regex-benchmarks` and omit
+`--skip-openjdk-regex`.
+
+Live repo-assist runs require an authenticated GitHub CLI with `gh api --slurp`
+support. The image omits `gh`. For the example below, set `GH_CLI` to the
+absolute path of a Linux `gh` executable for the container's architecture.
+Omit that mount if your environment already supplies `gh`.
+
+Run this command from the main checkout. Share the same writable state
+directory across sessions so the run lock, checkpoints, reports, and review
+worktrees survive container removal.
+Keep both paths identical on the host and in the container because Git stores
+absolute paths for linked worktrees.
+
+```bash
+state="${SAFERE_REPO_ASSIST_ROOT:-$HOME/.codex/safere-pr-review}"
+mkdir -p "$state"
+docker run --rm -it --workdir "$PWD" \
+  --mount "type=bind,source=$GH_CLI,target=/usr/local/bin/gh,readonly" \
+  --mount "type=bind,source=$PWD,target=$PWD" \
+  --mount "type=bind,source=$state,target=$state" \
+  --env "SAFERE_REPO_ASSIST_ROOT=$state" safere-dev
+```
+
+If your runner already supplies an authenticated `gh`, skip the login step.
+For the standalone command above, run `gh auth login` inside each new
+container. The command mounts the repo-assist state directory but leaves
+the GitHub CLI configuration in the container, so `--rm` discards it on exit.
+
+Select `$PWD` as the checkout.
+Mount any additional linked worktrees that repo-assist needs at their host paths.
+
+Local fuzz tests use Maven's Jazzer dependency. To check packaging with
+`safere-fuzz/oss-fuzz/build.sh`, set `OUT` to a fresh output directory and
+`JAZZER_JUNIT_PATH` to the `jazzer-junit` JAR resolved by Maven. Run the
+generated launchers in the [OSS-Fuzz environment](../safere-fuzz/oss-fuzz/README.md),
+which provides the Jazzer driver and agent.
+
 ## Exclusive machine access
 
 Tests, builds, profiling, fuzzing, and benchmarks share one exclusive reservation

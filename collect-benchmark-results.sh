@@ -341,8 +341,20 @@ if [ "$MODE" = "smoke" ]; then
 fi
 
 log "Updating latest symlink"
-mkdir -p "$SCRIPT_DIR/benchmark-results"
-ln -sfn "$OUTPUT_DIR" "$SCRIPT_DIR/benchmark-results/latest"
+results_dir="$SCRIPT_DIR/benchmark-results"
+mkdir -p "$results_dir"
+# Keep the link usable when the host and container mount the checkout at different paths.
+target="$(python3 - "$OUTPUT_DIR" "$results_dir" "$SCRIPT_DIR" <<'PY'
+import os
+import sys
+
+output, results, checkout = map(os.path.realpath, sys.argv[1:])
+if os.path.commonpath([output, checkout]) == checkout:
+    output = os.path.relpath(output, results)
+print(output)
+PY
+)"
+ln -sfn -- "$target" "$results_dir/latest"
 
 log "Done"
 cat <<EOF
