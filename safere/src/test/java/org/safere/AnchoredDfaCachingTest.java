@@ -90,12 +90,19 @@ class AnchoredDfaCachingTest {
     operation.accept(1_000);
     operation.accept(10_000);
 
-    long smallerWork = WorkCounter.countForTesting(() -> operation.accept(1_000));
-    long largerWork = WorkCounter.countForTesting(() -> operation.accept(10_000));
+    WorkCounter.DfaWork smaller = WorkCounter.countDfaWorkForTesting(() -> operation.accept(1_000));
+    WorkCounter.DfaWork larger = WorkCounter.countDfaWorkForTesting(() -> operation.accept(10_000));
 
-    assertThat(largerWork)
+    // Cached and position-dependent transitions both count as forward steps. Only the latter
+    // bypass the cache, and neither contributes to ordinary String work units.
+    assertThat(smaller.forwardDfaSteps()).isPositive();
+    assertThat(larger.forwardDfaSteps()).isPositive();
+    assertThat(larger.dfaUncachedSteps())
         .as("ordinary anchored transitions should use the DFA cache independent of input length")
-        .isLessThanOrEqualTo(smallerWork * 2 + 10);
+        .isLessThanOrEqualTo(smaller.dfaUncachedSteps() * 2 + 10);
+    assertThat(larger.units())
+        .as("scanner and fallback work should stay bounded")
+        .isLessThanOrEqualTo(smaller.units() * 2 + 10);
   }
 
   private static String nonMatchingInput(int size) {
