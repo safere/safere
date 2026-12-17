@@ -101,6 +101,13 @@ final class Dfa {
   /** Derived proof metadata; excluded from semantic state-cache keys. */
   private static final int FLAG_UNIVERSAL_PREFIX = 1 << 21;
 
+  /**
+   * Flat transition entry for a cached transition to the dead state. It is negative, so the hot
+   * loops test for it only on the branch that already handles accepting and attention entries, and
+   * it is never the negation of a real row offset, all of which are positive {@code int}s.
+   */
+  private static final int DEAD_TAG = Integer.MIN_VALUE;
+
   /** Maximum number of DFA states before bailing out to NFA. */
   private static final int DEFAULT_MAX_STATES = 10_000;
 
@@ -243,16 +250,17 @@ final class Dfa {
   private final boolean hasCrLfContext;
 
   /**
-   * Code unit that requires one-unit lookahead on a forward transition ({@code '\r'} when the
-   * program reads standard {@code BEGIN_LINE}), or {@code -1} when no unit requires lookahead.
+   * Code unit after which {@link EmptyOp#BEGIN_LINE} is resolved one transition later, or {@code
+   * -1} when no instruction reads it. In a forward program this is {@code '\r'}: a standard line
+   * starts after a carriage return unless a line feed follows. In a reversed program it is {@code
+   * '\n'}: there {@code BEGIN_LINE} is the original standard {@code (?m)$}, which holds before a
+   * line feed unless a carriage return precedes it. Either way, the unit that decides the assertion
+   * is the next one the scan consumes, so {@link #computeNext} leaves the assertion unresolved in
+   * the destination (marked by {@link #FLAG_CRLF_CONTEXT}) and fires it in the next transition
+   * unless that transition consumes the second half of a CRLF pair. Transitions stay cacheable by
+   * {@code (state, class)}.
    */
-  private final int crLookaheadUnit;
-
-  /**
-   * Whether a reverse transition on a line feed depends on the character before it (see {@link
-   * #reverseTransitionDependsOnPosition}).
-   */
-  private final boolean lineFeedFollowsContext;
+  private final int deferredLineStartUnit;
 
   /** Sorted code point boundaries defining equivalence classes. */
   private final int[] boundaries;
@@ -605,12 +613,7 @@ final class Dfa {
     }
     this.hasCrLfContext = (usedEmptyFlags & (EmptyOp.BEGIN_LINE | EmptyOp.END_LINE)) != 0;
     boolean readsBeginLine = (usedEmptyFlags & EmptyOp.BEGIN_LINE) != 0;
-    // Forward programs that read standard BEGIN_LINE: whether a carriage return starts a line
-    // depends on the unit after it, so a transition consuming it is not cacheable.
-    this.crLookaheadUnit = !prog.reversed() && readsBeginLine ? '\r' : -1;
-    // Reversed programs that read reversed BEGIN_LINE (an original standard (?m)$): END_LINE
-    // before a line feed is false when the unread unit before it is a carriage return.
-    this.lineFeedFollowsContext = prog.reversed() && readsBeginLine;
+    this.deferredLineStartUnit = !readsBeginLine ? -1 : prog.reversed() ? '\n' : '\r';
     this.fastStartStates =
         !hasGraphemeSemantics && !prog.hasTextAnchor() && !hasCrLfContext
             ? new State[prog.hasWordBoundary() ? 64 : 4]
@@ -717,11 +720,18 @@ final class Dfa {
 
   private void addTransition(State from, int cls, State to) {
     from.next[cls] = to;
-    // Negative entries already leave the hot loop for match handling. On DFAs with inner
-    // narrowing, also flag failure frontiers so observing failure adds no per-character test.
-    boolean needsAttention = to.isMatch() || (innerLiteralSearch != null && to.isStartState);
-    int offset = to.id * numClasses;
-    transitions[from.id * numClasses + cls] = needsAttention ? -offset : offset;
+    int entry;
+    // Test the dead state first: an empty unanchored start expansion can mark it as a start state.
+    if (to == deadState) {
+      entry = DEAD_TAG;
+    } else {
+      // Negative entries already leave the hot loop for match handling. On DFAs with inner
+      // narrowing, also flag failure frontiers so observing failure adds no per-character test.
+      boolean needsAttention = to.isMatch() || (innerLiteralSearch != null && to.isStartState);
+      int offset = to.id * numClasses;
+      entry = needsAttention ? -offset : offset;
+    }
+    transitions[from.id * numClasses + cls] = entry;
   }
 
   /**
@@ -1254,17 +1264,18 @@ final class Dfa {
       int pos,
       int limit,
       int stateOffset,
-      int posDepThreshold,
       int maxInputUnits) {
     int[] transitions = this.transitions;
     int[] lowClassMap = this.lowClassMap;
     while (pos > limit) {
       int ch = lowAt(stringText, text, pos - 1);
-      if (ch < 0 || reverseTransitionDependsOnPosition(text, ch, pos - 1, posDepThreshold)) {
+      // Callers start at or below the position-dependent threshold, so every destination here
+      // is cacheable.
+      if (ch < 0) {
         break;
       }
       int next = transitions[stateOffset + lowClassMap[ch]];
-      // Unknown, dead, and accepting transitions go through ordinary state handling.
+      // Unknown, dead (DEAD_TAG), and accepting transitions go through ordinary state handling.
       if (next <= 0) {
         break;
       }
@@ -1292,7 +1303,6 @@ final class Dfa {
       int pos,
       int limit,
       int stateOffset,
-      int posDepThreshold,
       int maxInputUnits,
       int startLimit,
       boolean longest,
@@ -1311,7 +1321,7 @@ final class Dfa {
         WorkCounter.record();
       }
       int ch = lowAt(stringText, text, pos - 1);
-      if (ch < 0 || reverseTransitionDependsOnPosition(text, ch, pos - 1, posDepThreshold)) {
+      if (ch < 0) {
         break;
       }
       int next = transitions[stateOffset + lowClassMap[ch]];
@@ -1319,6 +1329,9 @@ final class Dfa {
         break;
       }
       if (next < 0) {
+        if (next == DEAD_TAG) {
+          break;
+        }
         next = -next;
         State state = statesById[stateId(next)];
         if (state.isMatch()) {
@@ -1961,29 +1974,12 @@ final class Dfa {
       value = 35,
       reason =
           "C2 always inlines methods of at most MaxInlineSize (35) bytes. Called per character in"
-              + " four Dfa loops; keep it at or below 35 bytes.")
+              + " the three general Dfa loops; keep it at or below 35 bytes.")
   private boolean transitionDependsOnPosition(int cp, int position, int threshold) {
-    if (!hasPositionDependentTransitions || cp < 0) {
-      return false;
-    }
-    // In the default line-ending mode, BEGIN_LINE after a carriage return depends on whether the
-    // following character is a line feed. A transition cached for CRLF therefore cannot be reused
-    // for a standalone carriage return, or vice versa.
-    return position >= threshold || cp == crLookaheadUnit;
-  }
-
-  /**
-   * As {@link #transitionDependsOnPosition}, for a reverse scan. In reverse, the destination of a
-   * line feed also resolves the original END_LINE before it, which is false after a carriage
-   * return.
-   */
-  private boolean reverseTransitionDependsOnPosition(
-      InputScanner text, int cp, int position, int threshold) {
-    return transitionDependsOnPosition(cp, position, threshold)
-        || (cp == '\n'
-            && lineFeedFollowsContext
-            && position > 0
-            && text.asciiAt(position - 1) == '\r');
+    // Line assertions that depend on the unit after a CR (or, in reverse, before an LF) are
+    // deferred to the next transition (see deferredLineStartUnit), so only the end of the input
+    // makes a destination position dependent.
+    return hasPositionDependentTransitions && cp >= 0 && position >= threshold;
   }
 
   private boolean hasSurrogateWordContext(int cp) {
@@ -2048,7 +2044,7 @@ final class Dfa {
 
     int pos = cp >= 0 ? nextPos - Character.charCount(cp) : text.length();
     // Step 1: Re-evaluate unsatisfied EMPTY_WIDTH instructions that are now satisfiable.
-    // Two kinds of assertions fire BEFORE consuming cp and depend on context that can't
+    // Three kinds of assertions fire BEFORE consuming cp and depend on context that can't
     // be predicted when the state was built:
     //
     //   (a) Word boundary (\b, \B): depends on whether cp is a word character, combined
@@ -2058,8 +2054,10 @@ final class Dfa {
     //       a line terminator, but two positions with the same (state, char-class) may have
     //       different characters at P. So END_LINE is deferred and re-expanded here when
     //       the current character is a line terminator.
+    //   (c) BEGIN_LINE after a CR (forward) or, in reverse, before an LF: whether it holds
+    //       depends on whether cp completes a CRLF pair (see deferredLineStartUnit).
     //
-    // Both are re-expanded before consuming the character so that MATCH instructions
+    // All are re-expanded before consuming the character so that MATCH instructions
     // reached through these assertions are detected at the correct position.
     boolean isWord = false;
     boolean isUnicodeWord = false;
@@ -2095,10 +2093,11 @@ final class Dfa {
         isUnicodeWord = Nfa.isUnicodeWordChar(adjacent);
       }
     }
-    boolean endLineHere = Nfa.isLineTerminator(cp);
-    if ((s.flags & FLAG_CRLF_CONTEXT) != 0 && cp == (prog.reversed() ? '\r' : '\n')) {
-      endLineHere = false;
-    }
+    // FLAG_CRLF_CONTEXT: the previous scanned unit was CR (forward) or LF (reverse). Neither line
+    // assertion holds between the two halves of a CRLF pair.
+    boolean afterCrLfLead = (s.flags & FLAG_CRLF_CONTEXT) != 0;
+    boolean crLfPair = afterCrLfLead && cp == (prog.reversed() ? '\r' : '\n');
+    boolean endLineHere = Nfa.isLineTerminator(cp) && !crLfPair;
     // In reverse, END_LINE and UNIX_END_LINE represent the original line starts after cp, and a
     // final line terminator starts no line (see Nfa.emptyFlags). The transition that consumes it
     // starts at or after the position-dependent threshold, so it is not cached.
@@ -2116,6 +2115,11 @@ final class Dfa {
     }
     if (cp == '\n' && reverseLineStartAllowed) {
       reExpandEmptyFlags |= EmptyOp.UNIX_END_LINE;
+    }
+    if (afterCrLfLead && !crLfPair && deferredLineStartUnit >= 0) {
+      // The line start (forward) or original line end (reverse) left unresolved when the previous
+      // transition consumed the CR or LF holds here, because cp does not complete a CRLF pair.
+      reExpandEmptyFlags |= EmptyOp.BEGIN_LINE;
     }
     int[] instsWithoutMatch = stripMatch(s.insts);
 
@@ -2229,14 +2233,18 @@ final class Dfa {
     }
 
     // Compute empty flags at nextPos (after consuming cp). Omit deferred flags:
-    // word boundary (depends on the next character) and END_LINE (depends on what's at
-    // nextPos, not deterministic for cache). Unsatisfied EMPTY_WIDTH instructions will
-    // remain in the frontier for re-evaluation when the next character arrives.
+    // word boundary (depends on the next character), END_LINE (depends on what's at
+    // nextPos, not deterministic for cache), and BEGIN_LINE after deferredLineStartUnit
+    // (depends on the unit at nextPos in the scan direction). Unsatisfied EMPTY_WIDTH
+    // instructions remain in the frontier for re-evaluation when the next character arrives.
     int emptyFlags = emptyFlags(text, nextPos);
     // At an eligible end, resolve all assertions before pruning the ordered frontier.
     // These transitions bypass the cache because their destination is position dependent.
     if (matchEndAssertion == 0 || (emptyFlags & matchEndAssertion) == 0) {
       emptyFlags &= ~(EmptyOp.WORD_BOUNDARIES | EmptyOp.END_LINE | EmptyOp.UNIX_END_LINE);
+      if (cp == deferredLineStartUnit) {
+        emptyFlags &= ~EmptyOp.BEGIN_LINE;
+      }
     }
     if (prog.reversed()) {
       // In reverse, END_TEXT represents the original BEGIN_TEXT at position 0. Transitions are
@@ -2724,7 +2732,7 @@ final class Dfa {
       if (breakOnAcceleratedState) {
         while (pos < limit) {
           int ch = lowAt(stringText, text, pos);
-          if (ch < 0 || transitionDependsOnPosition(ch, pos + 1, posDepThreshold)) {
+          if (ch < 0) {
             break;
           }
           if (WorkCounterConfig.ENABLED) {
@@ -2736,6 +2744,10 @@ final class Dfa {
             break;
           }
           if (nsId < 0) {
+            if (nsId == DEAD_TAG) {
+              sId = 0;
+              break;
+            }
             nsId = -nsId;
             State ns = statesById[stateId(nsId)];
             if (ns.isMatch() && !needEndMatch) {
@@ -2771,7 +2783,7 @@ final class Dfa {
       } else {
         while (pos < limit) {
           int ch = lowAt(stringText, text, pos);
-          if (ch < 0 || transitionDependsOnPosition(ch, pos + 1, posDepThreshold)) {
+          if (ch < 0) {
             break;
           }
           if (WorkCounterConfig.ENABLED) {
@@ -2783,6 +2795,10 @@ final class Dfa {
             break;
           }
           if (nsId < 0) {
+            if (nsId == DEAD_TAG) {
+              sId = 0;
+              break;
+            }
             nsId = -nsId;
             State ns = statesById[stateId(nsId)];
             if (ns.isMatch() && !needEndMatch) {
@@ -2813,12 +2829,17 @@ final class Dfa {
       if (hitAcceleratedState) {
         continue;
       }
+      if (sId == 0) {
+        // A cached transition to the dead state (DEAD_TAG) ended the fast loop. The general loop
+        // below does not run on the dead state, so this leaves through the final return.
+        break;
+      }
       if (hasPositionDependentTransitions && pos + 1 >= posDepThreshold) {
         break; // fall back to general loop for position-dependent flags
       }
 
       int ch = lowAt(stringText, text, pos);
-      if (ch < 0 || transitionDependsOnPosition(ch, pos + 1, posDepThreshold)) {
+      if (ch < 0) {
         break; // fall back to general loop
       }
       int cls = lowClassMap[ch];
@@ -2857,7 +2878,7 @@ final class Dfa {
     // General loop handles other code points, position-dependent checks, and trailing end-of-text
     // sentinel
     generalLoop:
-    while (pos <= textLen) {
+    while (s != deadState && pos <= textLen) {
       updateInnerProbeState(pos);
       if (s.isStartState
           && ((pos >= accelerationResumePos && pos != preselectedPos && textLen - pos >= minSkip)
@@ -3125,7 +3146,6 @@ final class Dfa {
                   pos,
                   scanLimit,
                   s.id * numClasses,
-                  posDepThreshold,
                   maxInputUnits,
                   startLimit,
                   longest,
@@ -3142,13 +3162,7 @@ final class Dfa {
         } else {
           long cursor =
               scanCachedReverseLow(
-                  text,
-                  stringText,
-                  pos,
-                  scanLimit,
-                  s.id * numClasses,
-                  posDepThreshold,
-                  maxInputUnits);
+                  text, stringText, pos, scanLimit, s.id * numClasses, maxInputUnits);
           pos = (int) (cursor >>> 32);
           s = statesById[stateId((int) cursor)];
         }
@@ -3165,7 +3179,7 @@ final class Dfa {
         WorkCounter.record();
       }
       int ch = lowAt(stringText, text, pos - 1);
-      if (ch < 0 || reverseTransitionDependsOnPosition(text, ch, pos - 1, posDepThreshold)) {
+      if (ch < 0) {
         break; // fall back
       }
       int cls = lowClassMap[ch];
@@ -3268,7 +3282,7 @@ final class Dfa {
       State ns;
       if ((hasSurrogateWordContext(cp)
               && !(text.isCodePointBoundary(pos) && text.isCodePointBoundary(effectivePrevPos)))
-          || reverseTransitionDependsOnPosition(text, cp, effectivePrevPos, posDepThreshold)) {
+          || transitionDependsOnPosition(cp, effectivePrevPos, posDepThreshold)) {
         ns = computeNextOrReset(s, cp, text, effectivePrevPos, pos);
         if (ns == null) {
           return completeSearch(null, pos); // budget exceeded
@@ -3399,7 +3413,7 @@ final class Dfa {
           break; // fall back to general loop for position-dependent context
         }
         int ch = text.lowAt(pos);
-        if (ch < 0 || transitionDependsOnPosition(ch, pos + 1, posDepThreshold)) {
+        if (ch < 0) {
           break; // fall back
         }
         int cls = lowClassMap[ch];
@@ -3433,13 +3447,13 @@ final class Dfa {
             statesById = this.statesById;
             nsId = transitions[sId + cls];
           }
-          if (nsId == 0) { // deadState
-            sId = 0;
-            break;
-          }
         }
         int realNsId;
         if (nsId < 0) {
+          if (nsId == DEAD_TAG) {
+            sId = 0;
+            break;
+          }
           realNsId = -nsId;
           State ns = statesById[stateId(realNsId)];
           seen =

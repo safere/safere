@@ -32,6 +32,7 @@ final class DfaInvariants {
   private static final Field CONSECUTIVE_RELAXED_RESETS = field("consecutiveRelaxedResets");
   private static final Field UNPRODUCTIVE_RESETS = field("unproductiveResets");
   private static final Field CURRENT_GENERATION_PENALIZED = field("currentGenerationPenalized");
+  private static final int DEAD_TAG = (int) staticValue("DEAD_TAG");
 
   private DfaInvariants() {}
 
@@ -41,6 +42,14 @@ final class DfaInvariants {
       f.setAccessible(true);
       return f;
     } catch (NoSuchFieldException e) {
+      throw new AssertionError(e);
+    }
+  }
+
+  private static Object staticValue(String name) {
+    try {
+      return field(name).get(null);
+    } catch (IllegalAccessException e) {
       throw new AssertionError(e);
     }
   }
@@ -59,6 +68,16 @@ final class DfaInvariants {
 
   static int nextStateId(Dfa dfa) {
     return (int) get(NEXT_STATE_ID, dfa);
+  }
+
+  /** Returns whether the flat transition table holds a cached transition to the dead state. */
+  static boolean hasDeadTag(Dfa dfa) {
+    for (int cell : (int[]) get(TRANSITIONS, dfa)) {
+      if (cell == DEAD_TAG) {
+        return true;
+      }
+    }
+    return false;
   }
 
   static void check(Dfa dfa) {
@@ -114,8 +133,10 @@ final class DfaInvariants {
         int idx = r * numClasses + c;
         int cell = transitions[idx];
         Dfa.State to = from.next[c];
-        if (to == null || to == deadState) {
-          assertThat(cell).as("row %s class %s", r, c).isZero();
+        if (to == null) {
+          assertThat(cell).as("uncached row %s class %s", r, c).isZero();
+        } else if (to == deadState) {
+          assertThat(cell).as("dead row %s class %s", r, c).isEqualTo(DEAD_TAG);
         } else {
           assertThat(to.id).isBetween(1, nextStateId - 1);
           assertThat(statesById[to.id]).isSameAs(to);
