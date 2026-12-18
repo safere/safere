@@ -103,7 +103,10 @@ def prepare(root, manifest, generate=False):
             continue
         if op in ("workingMemory", "dfaCacheGrowth"):
             row.update(operation="find", resultConsumption="boolean")
-        if "expected" in row or op == "utf8CaptureBounds":
+        if "expected" in row:
+            validate_expected(row, row["expected"])
+            continue
+        if op == "utf8CaptureBounds":
             continue
         if key not in checks:
             missing.add(key)
