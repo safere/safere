@@ -2643,6 +2643,85 @@ public final class Matcher implements MatchResult {
   }
 
   /**
+   * Resolves {@code find()} for a {@code (?s).*R.*} pattern on an unanchored, independent input
+   * view by probing the tail with the bounded reverse DFA and otherwise checking existence with the
+   * forward existence DFA, reporting {@code [searchFrom, scanner.length())} on match. Returns
+   * {@code 1} on match, {@code -1} on definite miss, or {@code 0} to fall through to {@link
+   * #doFindCore}.
+   */
+  @MaxBytecodeSize(
+      value = 470,
+      reason = "Entry: find() dispatch for whole-input (?s).*R.* patterns, once per find().")
+  private int findWholeInput(
+      InputScanner scanner, RejectPrefilter rejectPrefilter, EnginePathOptions options) {
+    if (!options.dfa() || !scanner.isCodePointBoundary(searchFrom)) {
+      return 0;
+    }
+    int length = scanner.length();
+    DiagnosticAccumulator diagnostics = diagnosticsAccumulator();
+    if (parentPattern.probeWholeInputTail(
+        scanner, text, searchFrom, rejectPrefilter, diagnostics)) {
+      diagnosticBoundary(MatchStrategy.DFA);
+      applyDeferredMatchResult(searchFrom, length, parentPattern.prog().numCaptures(), true, false);
+      return 1;
+    }
+    boolean utf8 = scanner instanceof Utf8InputScanner;
+    boolean useUtf8Accel =
+        utf8 && options.startAcceleration() && parentPattern.existenceUtf8Accelerator() != null;
+    boolean useStringAccel =
+        !utf8
+            && options.startAcceleration()
+            && parentPattern.existenceStringAccelerator() != null
+            && (text != null || scanner instanceof StringRegionInputScanner);
+    RejectPrefilter activeReject =
+        useUtf8Accel || useStringAccel ? parentPattern.existenceReject(utf8) : rejectPrefilter;
+    if (activeReject != null && rejectFindFrom(activeReject, scanner, searchFrom, options)) {
+      applyFailedMatchResult();
+      return -1;
+    }
+    int start = searchFrom;
+    boolean preselected = false;
+    if (useUtf8Accel) {
+      start =
+          parentPattern.findExistenceUtf8Candidate(
+              (Utf8InputScanner) scanner, searchFrom, diagnostics);
+      if (start < 0) {
+        applyFailedMatchResult();
+        return -1;
+      }
+      preselected = true;
+    } else if (useStringAccel) {
+      CharSequence startText = text != null ? text : (StringRegionInputScanner) scanner;
+      start =
+          parentPattern.findExistenceStringCandidate(scanner, startText, searchFrom, diagnostics);
+      if (start < 0) {
+        applyFailedMatchResult();
+        return -1;
+      }
+      preselected = true;
+    }
+    if (diagnostics != null) {
+      diagnostics.participate(MatchStrategy.DFA, StrategyRole.REJECT_PREFILTER);
+      diagnostics.incrementForwardDfaSearchCount();
+    }
+    Dfa.SearchResult result =
+        parentPattern
+            .forwardExistenceDfa()
+            .searchExists(scanner, start, false, preselected, AdaptiveBackoff.NEUTRAL);
+    if (result == null) {
+      diagnosticDfaBudget(null);
+      return 0;
+    }
+    diagnosticBoundary(MatchStrategy.DFA);
+    if (!result.matched()) {
+      applyFailedMatchResult();
+      return -1;
+    }
+    applyDeferredMatchResult(searchFrom, length, parentPattern.prog().numCaptures(), true, false);
+    return 1;
+  }
+
+  /**
    * Core find logic. Independent region views retain their scanner for deferred capture extraction
    * so assertions are replayed against the same bounded input.
    */
@@ -2699,6 +2778,12 @@ public final class Matcher implements MatchResult {
 
     FindPlan findPlan = parentPattern.findPlan();
     RejectPrefilter rejectPrefilter = findPlan.reject(scanner instanceof Utf8InputScanner);
+    if (parentPattern.wholeInputOnMatch() && (!regionActive || independentRegion)) {
+      int wholeInput = findWholeInput(scanner, rejectPrefilter, options);
+      if (wholeInput != 0) {
+        return wholeInput > 0;
+      }
+    }
     int rejectMode =
         findPlan.rejectMode(
             rejectPrefilter, scanner.length() - searchFrom, startSearchRuns(scanner));
@@ -5419,9 +5504,58 @@ public final class Matcher implements MatchResult {
       }
     }
     if (result == null) {
-      boolean savedCaptureSearch = diagnosticCaptureSearch;
-      diagnosticCaptureSearch = true;
-      try {
+      if (parentPattern.wholeInputGreedyLeading()) {
+        result = searchWholeInputCaptures(prog, scanner);
+      } else {
+        boolean savedCaptureSearch = diagnosticCaptureSearch;
+        diagnosticCaptureSearch = true;
+        try {
+          result =
+              searchWithBitStateOrNfa(
+                  prog,
+                  scanner,
+                  deferredMatchStart,
+                  deferredMatchEnd,
+                  deferredMatchEnd,
+                  true,
+                  false,
+                  deferredEndMatch,
+                  prog.numCaptures(),
+                  true,
+                  groups);
+        } finally {
+          diagnosticCaptureSearch = savedCaptureSearch;
+        }
+      }
+    }
+    if (result != null && result != groups) {
+      groups = result;
+    }
+    capturesResolved = true;
+    groupZeroResolved = true;
+  }
+
+  private int[] searchWholeInputCaptures(Prog prog, InputScanner scanner) {
+    int captureStart = narrowWholeInputCaptureStart(scanner);
+    int[] result;
+    boolean savedCaptureSearch = diagnosticCaptureSearch;
+    diagnosticCaptureSearch = true;
+    try {
+      result =
+          searchWithBitStateOrNfa(
+              prog,
+              scanner,
+              captureStart,
+              deferredMatchEnd,
+              deferredMatchEnd,
+              true,
+              false,
+              deferredEndMatch,
+              prog.numCaptures(),
+              true,
+              groups);
+      if (result == null && captureStart != deferredMatchStart) {
+        captureStart = deferredMatchStart;
         result =
             searchWithBitStateOrNfa(
                 prog,
@@ -5435,15 +5569,44 @@ public final class Matcher implements MatchResult {
                 prog.numCaptures(),
                 true,
                 groups);
-      } finally {
-        diagnosticCaptureSearch = savedCaptureSearch;
       }
+    } finally {
+      diagnosticCaptureSearch = savedCaptureSearch;
     }
-    if (result != null && result != groups) {
-      groups = result;
+    if (result != null && captureStart != deferredMatchStart) {
+      result[0] = deferredMatchStart;
+      result[1] = deferredMatchEnd;
     }
-    capturesResolved = true;
-    groupZeroResolved = true;
+    return result;
+  }
+
+  private int narrowWholeInputCaptureStart(InputScanner scanner) {
+    if (deferredEndMatch
+        || deferredMatchEnd != scanner.length()
+        || deferredMatchEnd - deferredMatchStart < 64
+        || (deferredRegionScanner == null && (transparentBounds || !anchoringBounds))
+        || !enginePathOptions().reverseDfa()
+        || !canUseReverseDfa()) {
+      return deferredMatchStart;
+    }
+    Dfa revDfa = reverseDfa();
+    if (revDfa == null) {
+      return deferredMatchStart;
+    }
+    DiagnosticAccumulator diagnostics = diagnosticsAccumulator();
+    if (diagnostics != null) {
+      diagnostics.incrementReverseDfaSearchCount();
+    }
+    Dfa.SearchResult rev =
+        revDfa.doSearchReverse(scanner, deferredMatchEnd, deferredMatchStart, true, false);
+    if (rev != null
+        && rev.matched()
+        && !rev.ambiguous()
+        && rev.pos() > deferredMatchStart
+        && scanner.isCodePointBoundary(rev.pos())) {
+      return rev.pos();
+    }
+    return deferredMatchStart;
   }
 
   private void resolveCapturesBeforeRestoringRegion() {

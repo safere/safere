@@ -731,29 +731,45 @@ class SearchScalingRegressionTest {
   }
 
   @Test
-  void wholeInputKeywordAlternationFindRemainsLinearAcrossRepresentations() {
+  void wholeInputKeywordAlternationSuccessNearEndAndEarlyIsConstantWorkAcrossRepresentations() {
+    Pattern pattern = Pattern.compile("(?is).*\\b(you|your)\\b.*");
+    assertConstantWork(
+        size -> pattern.matcher("a".repeat(size) + " YOUR tail").find(),
+        "String whole-input near-end");
+    assertConstantWork(
+        size ->
+            pattern
+                .matcher(Utf8Input.trusted(("a".repeat(size) + " YOUR tail").getBytes(UTF_8)))
+                .find(),
+        "UTF-8 whole-input near-end");
+    assertConstantWork(
+        size -> pattern.find(Utf8Input.trusted(("a".repeat(size) + " YOUR tail").getBytes(UTF_8))),
+        "UTF-8 boolean whole-input near-end");
+    assertConstantWork(
+        size -> pattern.asPredicate().test("a".repeat(size) + " YOUR tail"),
+        "String predicate whole-input near-end");
+    assertConstantWork(
+        size -> pattern.matcher("YOUR " + "a".repeat(size)).find(), "String whole-input early");
+    assertConstantWork(
+        size ->
+            pattern.matcher(Utf8Input.trusted(("YOUR " + "a".repeat(size)).getBytes(UTF_8))).find(),
+        "UTF-8 whole-input early");
+    assertConstantWork(
+        size -> {
+          Matcher m = pattern.matcher("a".repeat(size) + " YOUR tail");
+          return m.find() && m.group(1).equals("YOUR");
+        },
+        "String whole-input near-end capture");
+  }
+
+  @Test
+  void wholeInputKeywordAlternationMissRemainsLinearAcrossRepresentations() {
     Pattern pattern = Pattern.compile("(?is).*\\b(you|your)\\b.*");
     assertFindAllWorkIsLinear(
-        size -> pattern.matcher("a ".repeat(size) + " YOUR tail")::find, "String whole-input");
+        size -> pattern.matcher("a ".repeat(size))::find, "String whole-input miss");
     assertFindAllWorkIsLinear(
-        size ->
-            pattern.matcher(Utf8Input.trusted(("a ".repeat(size) + " YOUR tail").getBytes(UTF_8)))
-                ::find,
-        "UTF-8 whole-input");
-    assertFindAllWorkIsLinear(
-        size -> {
-          Utf8Input input = Utf8Input.trusted(("a ".repeat(size) + " YOUR tail").getBytes(UTF_8));
-          boolean[] called = {false};
-          return () -> {
-            if (called[0]) {
-              return false;
-            }
-            called[0] = true;
-            assertThat(pattern.find(input)).isTrue();
-            return true;
-          };
-        },
-        "UTF-8 boolean whole-input");
+        size -> pattern.matcher(Utf8Input.trusted("a ".repeat(size).getBytes(UTF_8)))::find,
+        "UTF-8 whole-input miss");
   }
 
   @Test
@@ -1573,6 +1589,17 @@ class SearchScalingRegressionTest {
     assertThat(work10000)
         .as("Work scaling should be flat, not linear with input size increase")
         .isLessThanOrEqualTo(Math.max(10, work2000 * 2));
+  }
+
+  private static void assertConstantWork(IntPredicate find, String description) {
+    long work2000 = WorkCounter.countForTesting(() -> assertThat(find.test(2_000)).isTrue());
+    long work10000 = WorkCounter.countForTesting(() -> assertThat(find.test(10_000)).isTrue());
+
+    assertThat(work2000).as("%s on short input", description).isPositive().isLessThan(1_000);
+    assertThat(work10000).as("%s on long input", description).isPositive().isLessThan(1_000);
+    assertThat(work10000)
+        .as("%s should not scale with the prefix", description)
+        .isLessThanOrEqualTo(work2000 * 2);
   }
 
   @Test
