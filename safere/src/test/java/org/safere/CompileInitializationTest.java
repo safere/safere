@@ -28,11 +28,14 @@ class CompileInitializationTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"\\p{IsWhite_Space}", "\\p{IsWhiteSpace}", "(?i)\\p{IsLowercase}"})
-  void binaryPropertiesDoNotInitializeTheScriptAndCategoryIndex(String regex)
+  void binaryPropertiesSkipScriptAndCategoryLookup(String regex)
       throws IOException, InterruptedException, URISyntaxException {
     assertThat(runFreshProcess(regex))
+        .as("binary property initialization for %s", regex)
+        .contains("Initializing 'org/safere/CharClassExpander$BinaryProperties'")
         .doesNotContain(
-            "Initializing 'org/safere/UnicodeProperties$ScriptOrCategoryNormalizedHolder'");
+            "Initializing 'org/safere/UnicodeProperties$ScriptOrCategoryNormalizedHolder'",
+            "Initializing 'org/safere/UnicodeTables$UnicodeGroupsHolder'");
   }
 
   @ParameterizedTest
