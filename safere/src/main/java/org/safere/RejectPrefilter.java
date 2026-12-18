@@ -188,6 +188,7 @@ sealed interface RejectPrefilter
     return create(plan, false);
   }
 
+  @ColdPath("Compile time.")
   static RejectPrefilter create(
       MultiAnchorDescriptor.RejectPlan plan, boolean searchesEveryUtf16Unit) {
     if (plan == null || plan instanceof MultiAnchorDescriptor.RejectPlan.None) {

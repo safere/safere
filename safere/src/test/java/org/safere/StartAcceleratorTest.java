@@ -9,9 +9,12 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.safere.Pattern.FixedOffsetLiteral;
 
 @DisabledForCrosscheck("implementation test uses package-private SafeRE internals")
@@ -311,6 +314,63 @@ class StartAcceleratorTest {
     MultiAnchorDescriptor.StartPlan nonAscii = plan(null, false, null, nonAsciiScanInfo);
     assertThat(Utf8StartAccelerator.create(nonAscii, false)).isNotNull();
     assertThat(StringStartAccelerator.create(nonAscii, false)).isNotNull();
+  }
+
+  /**
+   * Covers each search that {@code Utf8StartAccelerator.CharClass} chooses: one non-ASCII member,
+   * an ASCII and a non-ASCII member, one to three ASCII members, and the general class scan.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"[é]", "[aé]", "[Z]", "[ab]", "[abc]", "[éè]", "[一-龥]", "[😀-😇]"})
+  void utf8CharClassCandidatesMatchScalarSearch(String charClass) {
+    CharClassScanInfo scanInfo = Pattern.compile(charClass).charClassPrefix();
+    if (scanInfo == null) {
+      // A one-member class compiles to a literal, so build its scan info directly.
+      int member = charClass.codePointAt(1);
+      scanInfo = CharClassScanInfo.fromCharClass(new CharClass(new int[] {member, member}, 1));
+    }
+    Utf8StartAccelerator accelerator =
+        Utf8StartAccelerator.create(plan(null, false, null, scanInfo), false);
+    assertThat(accelerator).isInstanceOf(Utf8StartAccelerator.CharClass.class);
+    List<String> texts =
+        List.of(
+            "",
+            "x",
+            "a",
+            "é",
+            "zzzzéaaaa",
+            "zzzzaéééé",
+            "zébaècé中一😃😀",
+            "—b—c—è—a—é",
+            "中文b龥😇",
+            "aZbZ");
+    for (String text : texts) {
+      byte[] utf8 = text.getBytes(UTF_8);
+      List<Integer> starts = new ArrayList<>();
+      for (int i = 0; i < text.length(); i = text.offsetByCodePoints(i, 1)) {
+        starts.add(text.substring(0, i).getBytes(UTF_8).length);
+      }
+      starts.add(utf8.length);
+      for (int from : starts) {
+        assertThat(Utf8StartAccelerator.findNextCandidate(accelerator, utf8Scanner(text), from))
+            .as("%s in \"%s\" from byte %d", charClass, text, from)
+            .isEqualTo(firstMemberStart(text, scanInfo, from));
+      }
+    }
+  }
+
+  /** Returns the byte offset of the first member of {@code scanInfo} at or after {@code from}. */
+  private static int firstMemberStart(String text, CharClassScanInfo scanInfo, int from) {
+    int offset = 0;
+    for (int i = 0; i < text.length(); ) {
+      int cp = text.codePointAt(i);
+      if (offset >= from && scanInfo.contains(cp)) {
+        return offset;
+      }
+      offset += new String(Character.toChars(cp)).getBytes(UTF_8).length;
+      i += Character.charCount(cp);
+    }
+    return -1;
   }
 
   private static MultiAnchorDescriptor.StartPlan plan(

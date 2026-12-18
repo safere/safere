@@ -253,6 +253,7 @@ final class StartRegisterSearch {
   private int nativeScanUnits;
   private int searchEvents;
 
+  @ColdPath("Setup.")
   private StartRegisterSearch(
       Prog prog,
       StringStartAccelerator stringAccelerator,
@@ -1123,6 +1124,7 @@ final class StartRegisterSearch {
   }
 
   /** Returns the interned state, or null (and marks the cache for reset) when over budget. */
+  @ColdPath("Runs when a new state is reached.")
   private St intern(int[][] threads, int storedFlags, boolean lastWord, boolean lastUnicodeWord) {
     St s = new St(threads[0], threads[1], storedFlags, lastWord, lastUnicodeWord);
     St existing = interned.get(s);
@@ -1250,6 +1252,7 @@ final class StartRegisterSearch {
     return true;
   }
 
+  @ColdPath("Runs on a transition cache miss.")
   private int computeTransitionUncached(St s, int cp, int column) {
     int[] src = new int[REGISTERS];
     int[] deferred = {NONE};
@@ -1303,6 +1306,7 @@ final class StartRegisterSearch {
    * register sources and the deferred match. With {@code probe}, returns an uninterned state for
    * comparison and reports any deferred match as rank 0.
    */
+  @ColdPath("Runs on a transition cache miss or while analyzing a new state.")
   private St next(St s, int cp, int[] src, int[] deferredRank, boolean probe) {
     if (cp < 0) {
       int flags = 0;
@@ -1468,6 +1472,7 @@ final class StartRegisterSearch {
     }
   }
 
+  @ColdPath("Runs on a transition cache miss or while analyzing a new state.")
   private void expand(int top, int flags, IntArrayList outPc, IntArrayList outG) {
     int g0 = ++generation;
     while (top > 0) {

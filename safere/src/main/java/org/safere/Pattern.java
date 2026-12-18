@@ -347,6 +347,7 @@ public final class Pattern implements Serializable {
     static final ShiftDfaAnalysis DISABLED = new ShiftDfaAnalysis(null);
   }
 
+  @ColdPath("Compile time.")
   private Pattern(
       String pattern,
       int flags,
@@ -1016,6 +1017,12 @@ public final class Pattern implements Serializable {
         >= 0;
   }
 
+  @MaxBytecodeSize(
+      value = 424,
+      reason =
+          "Entry: find(Utf8Input) without diagnostics, once per call. Its compiled code is"
+              + " sensitive to its bytecode size, so the cap is its current size. A/B UTF-8 find"
+              + " rows before raising this.")
   boolean findWithoutDiagnostics(Utf8InputScanner scanner) {
     int length = scanner.length();
     if (matchDescriptor.minMatchLength() > 0 && length < matchDescriptor.minMatchLength()) {
@@ -1106,6 +1113,7 @@ public final class Pattern implements Serializable {
         != null;
   }
 
+  @ColdPath("Runs only with diagnostics enabled.")
   private boolean findWithDiagnostics(Utf8InputScanner scanner, DiagnosticAccumulator diagnostics) {
     int length = scanner.length();
     if (matchDescriptor.minMatchLength() > 0 && length < matchDescriptor.minMatchLength()) {
@@ -1316,6 +1324,7 @@ public final class Pattern implements Serializable {
         speculative ? probeUnits : Integer.MAX_VALUE);
   }
 
+  @MaxBytecodeSize(value = 430, reason = "Entry: end-anchored start search, once per find().")
   private int searchEndAnchoredStart(
       Dfa reverse,
       InputScanner scanner,
@@ -1392,6 +1401,9 @@ public final class Pattern implements Serializable {
     return findAt(scanner, start, null);
   }
 
+  @MaxBytecodeSize(
+      value = 390,
+      reason = "Entry: find() dispatch from a start position, once per call.")
   private boolean findAt(InputScanner scanner, int start, DiagnosticAccumulator diagnostics) {
     int length = scanner.length();
     if (endAnchoredStartHasExactEnd(scanner)) {
@@ -1726,6 +1738,9 @@ public final class Pattern implements Serializable {
    * String literal, prefix and start-accelerator data. With diagnostics enabled, delegates to a
    * matcher so the reported operation is unchanged.
    */
+  @MaxBytecodeSize(
+      value = 580,
+      reason = "Entry: find() over a String without a Matcher, for asPredicate(), once per call.")
   private boolean findInString(String input) {
     if (!canFindWithoutMatcher() || SafeReMatchDiagnostics.isEnabled(diagnostics())) {
       return matcher(input).find();
@@ -2902,6 +2917,7 @@ public final class Pattern implements Serializable {
     return result;
   }
 
+  @ColdPath("Compile time.")
   private PatternAnalysis buildPatternAnalysis() {
     EnumSet<PatternFeature> features = EnumSet.noneOf(PatternFeature.class);
     EnumSet<PatternCapability> capabilities = EnumSet.noneOf(PatternCapability.class);
@@ -3272,6 +3288,7 @@ public final class Pattern implements Serializable {
     }
   }
 
+  @ColdPath("Compile time.")
   private static KeywordAlternation extractKeywordAlternation(Regexp re, int patternFlags) {
     if ((patternFlags & UNICODE_CASE) != 0) {
       return null;
@@ -3488,6 +3505,7 @@ public final class Pattern implements Serializable {
    * <p>Sees through the implicit group-0 CAPTURE wrapper. Returns {@code null} if the pattern has
    * any user capture groups (the fast path only produces group 0).
    */
+  @ColdPath("Compile time.")
   private static CharClassMatchInfo extractCharClassMatch(
       Regexp re, boolean hasUserCaptures, CharClassScanInfo leadingClass) {
     Regexp node = re;
@@ -3627,6 +3645,7 @@ public final class Pattern implements Serializable {
    * patterns, returns the normalized lowercase version with {@code foldCase=true}, and sets {@code
    * unicodeFold=true} when Unicode simple-fold matching is required.
    */
+  @ColdPath("Compile time.")
   private static LiteralResult extractLiteralMatch(Regexp re) {
     Regexp node = re;
 

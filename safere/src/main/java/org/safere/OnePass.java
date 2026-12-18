@@ -161,6 +161,7 @@ final class OnePass {
    * pattern is not one-pass, exceeds the capture group limit, or exceeds the transition-table
    * memory budget.
    */
+  @ColdPath("Compile time.")
   static OnePass build(Prog prog) {
     // Packed actions carry text predicates only; matcher-history assertions use exact engines.
     if (prog.start() == 0 || prog.hasPreviousMatchEnd()) {
@@ -586,6 +587,12 @@ final class OnePass {
         text, startPos, endPos, endMatch, nsubmatch, reuseGroups, scratchCap, graphemeContext);
   }
 
+  @MaxBytecodeSize(
+      value = 840,
+      reason =
+          "Loop root: the one-pass search loop, compiled on its own. Its compiled layout is tuned,"
+              + " so this cap leaves about 3% of headroom. A/B OnePass matches() and capture rows"
+              + " before raising this.")
   private int[] search(
       InputScanner text,
       int startPos,

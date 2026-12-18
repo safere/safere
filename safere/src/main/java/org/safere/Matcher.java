@@ -1437,6 +1437,7 @@ public final class Matcher implements MatchResult {
    * @throws IndexOutOfBoundsException if the replacement string refers to a numbered group that
    *     does not exist
    */
+  @ColdPath("Replacement templates are compiled once and cached.")
   static ReplacementSegment[] compileReplacementTemplate(
       String replacement, int maxGroup, Map<String, Integer> namedGroups) {
     // Errors are reported in left-to-right order, as the JDK and appendReplacement do: a reference
@@ -1611,6 +1612,11 @@ public final class Matcher implements MatchResult {
     return parentPattern.preparedMatchRunner(false).matches(this);
   }
 
+  @MaxBytecodeSize(
+      value = 420,
+      reason =
+          "Entry: matches() with a region, once per call. Kept out of matchesImpl so that stays"
+              + " small enough to inline.")
   private boolean matchesRegion() {
     String savedText = text;
     InputScanner savedTextScanner = textScanner;
@@ -1741,6 +1747,14 @@ public final class Matcher implements MatchResult {
   }
 
   /** Core matches fallback logic, operates on the (possibly substituted) {@code text} field. */
+  @MaxBytecodeSize(
+      value = 400,
+      min = 326,
+      reason =
+          "Must stay above FreqInlineSize so C2 keeps it out of line. At 325 bytes or less, C2"
+              + " inlines it through the prepared runners into matchesImpl, whose compiled code"
+              + " then exceeds InlineSmallCode, so matchesImpl no longer inlines into matches() and"
+              + " the Matcher escapes. A/B matches() with -prof gc before changing either bound.")
   private boolean matchesCore() {
     capturesResolved = true;
 
@@ -1853,6 +1867,11 @@ public final class Matcher implements MatchResult {
     return parentPattern.preparedMatchRunner(false).lookingAt(this);
   }
 
+  @MaxBytecodeSize(
+      value = 420,
+      reason =
+          "Entry: lookingAt() with a region, once per call. Kept out of lookingAtImpl so that stays"
+              + " small enough to inline.")
   private boolean lookingAtRegion() {
     String savedText = text;
     InputScanner savedTextScanner = textScanner;
@@ -2217,6 +2236,9 @@ public final class Matcher implements MatchResult {
     }
   }
 
+  @ColdPath(
+      "Runs only after a scan reached more than FIND_LOOKAHEAD_LIMIT units past the match end or"
+          + " BitState did work, so the call is amortized over that scan.")
   private void prepareFindTailMemoSlow(int end) {
     Prog prog = parentPattern.prog();
     if (prog.anchorStart()) {
@@ -2335,6 +2357,7 @@ public final class Matcher implements MatchResult {
     return parentPattern.preparedMatchRunner(false).find(this, false);
   }
 
+  @MaxBytecodeSize(value = 620, reason = "Entry: find() dispatch within a region, once per find().")
   private boolean doFindRegion(boolean regionActive) {
     if (cannotMatchLength(regionEnd - searchFrom)) {
       return applyFailedMatchResult();
@@ -2477,6 +2500,9 @@ public final class Matcher implements MatchResult {
     return applyFullMatchResult(result);
   }
 
+  @MaxBytecodeSize(
+      value = 450,
+      reason = "Entry: find() dispatch for a region over the full text, once per find().")
   private boolean doFindFullTextRegion() {
     if (searchFrom > regionEnd) {
       return applyFailedMatchResult();
@@ -2966,6 +2992,12 @@ public final class Matcher implements MatchResult {
    *
    * <p>Precondition: {@code accelerator == parentPattern.stringStartAccelerator()}.
    */
+  @MaxBytecodeSize(
+      value = 402,
+      reason =
+          "Known FreqInlineSize cliff (#1355): doFindCore, findNextDfaMatch and findNextMatchPacked"
+              + " call this out of line. Outlining the LeadingExpansion branch measured only a"
+              + " small gain so far. Lower this as the method shrinks; do not raise it.")
   private int findNextStringStartCandidate(StringStartAccelerator accelerator, int fromIndex) {
     Prog prog = parentPattern.prog();
     InputScanner scanner = activeScanner();
@@ -3233,6 +3265,10 @@ public final class Matcher implements MatchResult {
    * anchorOffset}, enabling vectorized {@link String#indexOf(int, int)} scanning with {@link
    * ClassHashChain} filtering and {@link Utf16#regionMatchesUnicodeIgnoreCase} verification.
    */
+  @MaxBytecodeSize(
+      value = 490,
+      reason =
+          "Loop root: Unicode case-insensitive literal scan over a String, compiled on its own.")
   static int indexOfUnicodeIgnoreCase(
       String text,
       String literal,
@@ -3365,6 +3401,9 @@ public final class Matcher implements MatchResult {
    * ASCII case-insensitive indexOf for Java's default CASE_INSENSITIVE semantics, with precomputed
    * anchor and optional 2-gram filter.
    */
+  @MaxBytecodeSize(
+      value = 520,
+      reason = "Loop root: case-insensitive literal scan over a String, compiled on its own.")
   static int indexOfIgnoreCase(
       String text,
       String prefix,
@@ -3567,6 +3606,7 @@ public final class Matcher implements MatchResult {
    *     position, and region bounds. Pass {@code -1} when there is no hint.
    */
   @SuppressWarnings("ReferenceEquality")
+  @MaxBytecodeSize(value = 890, reason = "Entry: capture-engine dispatch, once per search.")
   private int[] searchWithBitStateOrNfa(
       Prog prog,
       InputScanner text,
@@ -3794,6 +3834,7 @@ public final class Matcher implements MatchResult {
     return result;
   }
 
+  @MaxBytecodeSize(value = 530, reason = "Entry: NFA search setup, once per search.")
   private int[] searchNfa(
       Prog prog,
       InputScanner scanner,
@@ -4092,6 +4133,9 @@ public final class Matcher implements MatchResult {
     return replaceImpl(replacement, 1);
   }
 
+  @MaxBytecodeSize(
+      value = 430,
+      reason = "Entry: replaceAll() and replaceFirst() dispatch, once per call.")
   private String replaceImpl(String replacement, int limit) {
     Objects.requireNonNull(replacement, "replacement");
     reset();
@@ -4221,6 +4265,9 @@ public final class Matcher implements MatchResult {
   }
 
   /** Callers must first check {@link #isFullyAnchoredOnePassPattern()}. */
+  @MaxBytecodeSize(
+      value = 460,
+      reason = "Loop root: replacement over anchored one-pass matches, compiled on its own.")
   private String replaceAnchoredOnePass(String replacement, boolean replaceAll) {
     boolean regionActive = (regionStart != 0 || regionEnd != text.length());
     if (regionActive || searchFrom != 0) {
@@ -4284,6 +4331,9 @@ public final class Matcher implements MatchResult {
     return sb.toString();
   }
 
+  @MaxBytecodeSize(
+      value = 850,
+      reason = "Loop root: replaceAll() over DFA matches, compiled on its own.")
   private String replaceDfaOptimized(String replacement, int limit) {
     boolean regionActive = (regionStart != 0 || regionEnd != text.length());
     if (!canUseForwardDfa()
@@ -4629,6 +4679,9 @@ public final class Matcher implements MatchResult {
     return sb.toString();
   }
 
+  @MaxBytecodeSize(
+      value = 1310,
+      reason = "Loop root: replaceAll() of a literal pattern, compiled on its own.")
   private String literalReplaceFastPath(String replacement, int limit) {
     if (!enginePathOptions().literalFastPaths()) {
       return null;
@@ -4852,6 +4905,9 @@ public final class Matcher implements MatchResult {
     return sb.toString();
   }
 
+  @MaxBytecodeSize(
+      value = 800,
+      reason = "Loop root: replaceAll() of a single character class, compiled on its own.")
   private String charClassReplaceFastPath(String replacement, int limit) {
     Pattern.CharClassMatchInfo ccMatch = parentPattern.matchDescriptor().charClassMatch();
     // A pattern that is exactly one character class matches one code point at a time.
@@ -4975,6 +5031,9 @@ public final class Matcher implements MatchResult {
     return sb.toString();
   }
 
+  @MaxBytecodeSize(
+      value = 420,
+      reason = "Loop root: replaceAll() of a nullable character class, compiled on its own.")
   private String nullableCharClassReplaceFastPath(
       LazyTemplate template, int limit, Pattern.CharClassMatchInfo ccMatch) {
     int[] ranges = ccMatch.ranges();
@@ -5623,6 +5682,7 @@ public final class Matcher implements MatchResult {
    * Processes a replacement string and appends the result to {@code sb}. Handles {@code $0}, {@code
    * $1}, {@code ${name}}, {@code \\} (literal backslash), and {@code \$} (literal dollar).
    */
+  @MaxBytecodeSize(value = 410, reason = "Entry: appendReplacement(), once per call.")
   private void appendReplacementBody(StringBuilder sb, String replacement) {
     if (isSimpleReplacement(replacement)) {
       sb.append(replacement);
@@ -6113,6 +6173,12 @@ public final class Matcher implements MatchResult {
    * @param endAnchoredStart the result of {@link Pattern#endAnchoredSearchStart} from {@code
    *     fromIndex}, or {@link #END_ANCHORED_START_UNKNOWN} to probe here
    */
+  @MaxBytecodeSize(
+      value = 980,
+      reason =
+          "Loop root: split()'s search for the next delimiter, compiled on its own. Its compiled"
+              + " layout is tuned, so this cap leaves about 3% of headroom. A/B split rows before"
+              + " raising this.")
   private long findNextMatchPacked(int fromIndex, int endAnchoredStart) {
     InputScanner scanner = activeScanner();
     if (fromIndex > scanner.length()) {
@@ -6583,16 +6649,57 @@ public final class Matcher implements MatchResult {
     }
 
     @Override
+    @WatchBytecodeSize(
+        value = WatchBytecodeSize.Cliff.FREQ_INLINE,
+        reason =
+            "Every find() of a literal pattern dispatches here through PreparedMatchRunner, and C2"
+                + " can inline it into Matcher.doFind when that call site is monomorphic. Keep the"
+                + " anchored, folded, region and UTF-8 searches in their helpers.")
     public boolean find(Matcher matcher, boolean regionActive) {
-      if (isStartAnchored && matcher.searchFrom > 0) {
+      if (isStartAnchored) {
+        return findStartAnchored(matcher);
+      }
+      if (foldCase || unicodeFold || matcher.textScanner instanceof StringRegionInputScanner) {
+        return findFoldedOrInRegion(matcher, regionActive);
+      }
+      matcher.diagnosticBoundary(MatchStrategy.LITERAL);
+      if (matcher.activeScanner() instanceof Utf8InputScanner utf8Scanner) {
+        return findUtf8(matcher, utf8Scanner);
+      }
+      String text = matcher.text;
+      if (text == null) {
+        return matcher.doFindCore(regionActive);
+      }
+      int from = matcher.searchFrom;
+      int idx =
+          matcher.literalDenseHint
+              ? literalSearchPlan.indexOfAfterShortGap(text, from)
+              : literalSearchPlan.indexOf(text, from);
+      matcher.literalDenseHint = idx >= 0 && idx - from < StringLiteralSearch.DENSE_GAP_THRESHOLD;
+      return finishFind(matcher, idx, matchLengthChars);
+    }
+
+    private boolean findStartAnchored(Matcher matcher) {
+      if (matcher.searchFrom > 0) {
         return matcher.applyFailedMatchResult();
       }
-      if (isStartAnchored) {
-        // Preserves the clearing formerly done by applyFullMatchResult; deferred state is not
-        // expected here.
-        matcher.clearDeferredCaptureState();
-        return matchLiteral(matcher, false);
-      }
+      // Preserves the clearing formerly done by applyFullMatchResult; deferred state is not
+      // expected here.
+      matcher.clearDeferredCaptureState();
+      return matchLiteral(matcher, false);
+    }
+
+    private boolean findUtf8(Matcher matcher, Utf8InputScanner utf8Scanner) {
+      int idx =
+          rareByteOffset >= 0
+              ? utf8Scanner.indexOf(
+                  literalUtf8, failure, shifts, matcher.searchFrom, rareByteOffset)
+              : utf8Scanner.indexOf(literalUtf8, failure, shifts, matcher.searchFrom);
+      return finishFind(matcher, idx, matchLengthBytes);
+    }
+
+    /** Finds a case-insensitive literal, or any literal within a region. */
+    private boolean findFoldedOrInRegion(Matcher matcher, boolean regionActive) {
       if (foldCase
           && matcher.text == null
           && !(matcher.textScanner instanceof StringRegionInputScanner)) {
@@ -6600,7 +6707,6 @@ public final class Matcher implements MatchResult {
       }
       matcher.diagnosticBoundary(MatchStrategy.LITERAL);
       int idx;
-      int matchLength;
       if (matcher.textScanner instanceof StringRegionInputScanner regionScanner) {
         if (unicodeFold) {
           idx =
@@ -6612,7 +6718,6 @@ public final class Matcher implements MatchResult {
         } else {
           idx = regionScanner.indexOf(literal, matcher.searchFrom, regionScanner.length());
         }
-        matchLength = matchLengthChars;
       } else if (unicodeFold) {
         idx =
             indexOfUnicodeIgnoreCase(
@@ -6623,8 +6728,9 @@ public final class Matcher implements MatchResult {
                 anchorHigh,
                 classHashChain,
                 matcher.searchFrom);
-        matchLength = matchLengthChars;
-      } else if (foldCase) {
+      } else {
+        // Not in a region and not Unicode-folded, so this find() reached here for foldCase, and
+        // the fallback check above guarantees String input.
         idx =
             indexOfIgnoreCase(
                 matcher.text,
@@ -6634,25 +6740,11 @@ public final class Matcher implements MatchResult {
                 anchorHigh,
                 classHashChain,
                 matcher.searchFrom);
-        matchLength = matchLengthChars;
-      } else if (matcher.activeScanner() instanceof Utf8InputScanner utf8Scanner) {
-        idx =
-            rareByteOffset >= 0
-                ? utf8Scanner.indexOf(
-                    literalUtf8, failure, shifts, matcher.searchFrom, rareByteOffset)
-                : utf8Scanner.indexOf(literalUtf8, failure, shifts, matcher.searchFrom);
-        matchLength = matchLengthBytes;
-      } else if (matcher.text != null) {
-        int from = matcher.searchFrom;
-        idx =
-            matcher.literalDenseHint
-                ? literalSearchPlan.indexOfAfterShortGap(matcher.text, from)
-                : literalSearchPlan.indexOf(matcher.text, from);
-        matcher.literalDenseHint = idx >= 0 && idx - from < StringLiteralSearch.DENSE_GAP_THRESHOLD;
-        matchLength = matchLengthChars;
-      } else {
-        return matcher.doFindCore(regionActive);
       }
+      return finishFind(matcher, idx, matchLengthChars);
+    }
+
+    private static boolean finishFind(Matcher matcher, int idx, int matchLength) {
       if (idx < 0) {
         matcher.diagnosticBoundary(MatchStrategy.LITERAL);
         return matcher.applyFailedMatchResult();

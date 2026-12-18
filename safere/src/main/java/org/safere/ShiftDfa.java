@@ -73,6 +73,7 @@ final class ShiftDfa {
    * @return a compiled {@link ShiftDfa} if the DFA determinizes to &le; 10 states, or {@code null}
    *     if it exceeds 10 states or contains unsupported constructs.
    */
+  @ColdPath("Compiles the ShiftDfa once per pattern.")
   static ShiftDfa compile(Prog prog, boolean capturesDerivable) {
     if (prog == null || (prog.numCaptures() > 1 && !capturesDerivable)) {
       return null;
@@ -275,6 +276,7 @@ final class ShiftDfa {
   }
 
   /** Compilation-local scratch; only interned DFA frontiers receive an owned array. */
+  @ColdPath("Builds the ShiftDfa once per pattern.")
   private static final class Builder {
     private final Prog prog;
     private final int[] stack;

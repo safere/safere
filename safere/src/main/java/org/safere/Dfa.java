@@ -562,6 +562,7 @@ final class Dfa {
     return new Dfa(prog, maxStates, setup, true, null, null, null, false, true);
   }
 
+  @ColdPath("Setup.")
   private Dfa(
       Prog prog,
       int maxStates,
@@ -736,6 +737,7 @@ final class Dfa {
    * DFA caches transitions per (state, class) and the word-boundary computation depends on whether
    * the current character is a word character.
    */
+  @ColdPath("Runs once per program.")
   static int[] buildBoundaries(Prog prog) {
     IntArrayList bounds = new IntArrayList();
     bounds.add(0);
@@ -914,6 +916,7 @@ final class Dfa {
    * when context changes (e.g., at end-of-text, the EndText flag becomes true and {@code $} can
    * fire).
    */
+  @ColdPath("Runs only while computing a new state.")
   private int[] expand(int[] seeds, int seedCount, int emptyFlags) {
     int gen = nextExpandGeneration();
     int[] visitedGen = expandVisitedGen;
@@ -1161,6 +1164,7 @@ final class Dfa {
    * Gets or creates a cached state with optional word-boundary match IDs. Returns null if the state
    * budget is exceeded.
    */
+  @ColdPath("Runs on a state cache miss.")
   private State getOrCreate(int[] insts, int flags, int[] wordBoundaryMatchIds) {
     // Recreated states may carry derived metadata from a previous cache generation.
     flags &= ~FLAG_UNIVERSAL_PREFIX;
@@ -1638,6 +1642,7 @@ final class Dfa {
     return true;
   }
 
+  @ColdPath("Runs once per new state.")
   private StateAccelerator analyzeStateAcceleration(
       int[] insts, int flags, boolean isHighestPriorityMatch) {
     if (isHighestPriorityMatch || insts.length == 0 || (flags & FLAG_MATCH) != 0) {
@@ -1843,6 +1848,7 @@ final class Dfa {
     return index;
   }
 
+  @ColdPath("Start states are memoized per context.")
   private State computeStartState(
       InputScanner text, int pos, boolean anchored, boolean reverseContext) {
     int startInst = anchored ? prog.start() : prog.startUnanchored();
@@ -2010,6 +2016,7 @@ final class Dfa {
    * @param scanPos the position before consuming {@code cp}; in a reverse search, the end of {@code
    *     cp}, or the start limit when {@code cp} only supplies context before it
    */
+  @ColdPath("Runs on a transition cache miss.")
   private State computeNext(State s, int cp, InputScanner text, int nextPos, int scanPos) {
     // At end of text, re-expand the current instruction set with end-of-text empty flags.
     // This allows empty-width assertions like $ and \b to fire.
@@ -2544,6 +2551,12 @@ final class Dfa {
     return doSearchInternal(text, startPos, anchored, false, preselected, backoff);
   }
 
+  @MaxBytecodeSize(
+      value = 2700,
+      reason =
+          "Loop root: the forward DFA search loop, compiled on its own. Its compiled layout is"
+              + " tuned, so this cap leaves about 3% of headroom. A/B DFA find rows, with clean and"
+              + " polluted profiles, before raising this.")
   private SearchResult doSearchInternal(
       InputScanner text,
       int startPos,
@@ -3067,6 +3080,12 @@ final class Dfa {
    * cutoff never substitutes for {@code startLimit} in assertion context. Decoding may finish one
    * code point across the cutoff, and assertions retain their normal adjacent context.
    */
+  @MaxBytecodeSize(
+      value = 1710,
+      reason =
+          "Loop root: the reverse DFA search loop, compiled on its own. Its compiled layout is"
+              + " tuned, so this cap leaves about 3% of headroom. A/B reverse and end-anchored find"
+              + " rows, with clean and polluted profiles, before raising this.")
   SearchResult doSearchReverse(
       InputScanner text,
       int endPos,
@@ -3372,6 +3391,9 @@ final class Dfa {
     return doSearchMany(new StringInputScanner(text), anchored);
   }
 
+  @MaxBytecodeSize(
+      value = 950,
+      reason = "Loop root: the PatternSet DFA search loop, compiled on its own.")
   ManyMatchResult doSearchMany(InputScanner text, boolean anchored) {
     if (hasGraphemeSemantics) {
       graphemeContext = GraphemeSupport.Context.create(text, true);
