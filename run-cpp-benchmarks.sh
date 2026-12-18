@@ -5,6 +5,7 @@
 # Build and run native C++ RE2, PCRE2 JIT, and Hyperscan benchmarks.
 #
 # Usage:
+#   ./run-cpp-benchmarks.sh --validate     # validate ordinary trials without timing
 #   ./run-cpp-benchmarks.sh                    # run all benchmarks
 #   ./run-cpp-benchmarks.sh RegexBenchmark     # run matching benchmarks
 #   ./run-cpp-benchmarks.sh --engine pcre2-jit RegexBenchmark
@@ -71,6 +72,20 @@ case "$ENGINE" in
   hyperscan) target=(hyperscan_benchmark) ;;
 esac
 cmake --build "$BUILD_DIR" -j8 --target "${target[@]}" | tail -3
+
+if [[ " $* " == *" --validate "* ]]; then
+  status=0
+  for runner in re2 pcre2_jit hyperscan; do
+    if [ "$ENGINE" != all ] && [ "$ENGINE" != "${runner/_/-}" ]; then
+      continue
+    fi
+    if [ "$runner" = hyperscan ] && [ "$RUN_HYPERSCAN" != true ]; then
+      continue
+    fi
+    "$BUILD_DIR/${runner}_benchmark" --manifest "$MANIFEST_FILE" "$@" || status=1
+  done
+  exit "$status"
+fi
 
 if [ "$ENGINE" = "all" ] || [ "$ENGINE" = "re2" ]; then
   "$BUILD_DIR/re2_benchmark" --cold-self-test
