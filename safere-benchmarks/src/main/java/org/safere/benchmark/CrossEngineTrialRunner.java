@@ -33,6 +33,16 @@ final class CrossEngineTrialRunner implements AutoCloseable {
   }
 
   static void validate(CrossEngineBenchmarkPlan.Trial trial, Blackhole sink) {
+    if (BenchmarkExpectations.rotating(trial.workload())
+        && trial.workload().expected() instanceof BenchmarkExpectations.Digest) {
+      trial.validate(BenchmarkExpectations.rotation(trial));
+      return;
+    }
+    if (trial.workload().operation() == BenchmarkOperation.COMPILE
+        && !trial.workload().inputKeys().isEmpty()) {
+      trial.validate(BenchmarkExpectations.probe(trial));
+      return;
+    }
     try (var runner = prepare(BenchmarkData.get(), trial, trial.workload().timingGroup(), true)) {
       // Setup executes every operation except COMPILE, which only compiles in its bound task.
       if (trial.workload().operation() == BenchmarkOperation.COMPILE) {
@@ -68,6 +78,23 @@ final class CrossEngineTrialRunner implements AutoCloseable {
       CrossEngineBenchmarkPlan.Trial trial,
       CrossEngineWorkload.TimingGroup expectedTimingGroup,
       boolean validateBeforeMeasurement) {
+    return prepare(data, trial, expectedTimingGroup, validateBeforeMeasurement, trial::validate);
+  }
+
+  static Object observe(CrossEngineBenchmarkPlan.Trial trial) {
+    List<Object> results = new ArrayList<>();
+    try (var _ =
+        prepare(BenchmarkData.get(), trial, trial.workload().timingGroup(), true, results::add)) {
+      return results.getFirst();
+    }
+  }
+
+  private static CrossEngineTrialRunner prepare(
+      BenchmarkData data,
+      CrossEngineBenchmarkPlan.Trial trial,
+      CrossEngineWorkload.TimingGroup expectedTimingGroup,
+      boolean validateBeforeMeasurement,
+      java.util.function.Consumer<Object> result) {
     trial.variant().validateScanProvider();
     String trialId = trial.id();
     CrossEngineWorkload workload = trial.workload();
@@ -112,7 +139,7 @@ final class CrossEngineTrialRunner implements AutoCloseable {
                     workload.seed(),
                     workload.count(),
                     workload.mode());
-        trial.validate(actual);
+        result.accept(actual);
       }
       ColdResult coldResult =
           !validateBeforeMeasurement && workload.operation() != BenchmarkOperation.COMPILE

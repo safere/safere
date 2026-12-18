@@ -2106,6 +2106,9 @@ final class DeclarativeBenchmarkPlan {
     BOOLEAN("boolean"),
     INTEGER("integer"),
     STRING("string"),
+    ABSENT("absent"),
+    SHA256("sha256"),
+    MATCHING_IDS("matchingIds"),
     STRING_LIST("stringList");
 
     private final String jsonName;
@@ -2128,6 +2131,15 @@ final class DeclarativeBenchmarkPlan {
                     && value.getAsJsonPrimitive().isNumber()
                     && isInteger(value);
             case STRING -> value.isJsonPrimitive() && value.getAsJsonPrimitive().isString();
+            case ABSENT -> value.equals(new JsonPrimitive(false));
+            case SHA256 -> value.isJsonPrimitive() && value.getAsString().matches("[0-9a-f]{64}");
+            case MATCHING_IDS ->
+                value.isJsonArray()
+                    && value.getAsJsonArray().asList().stream()
+                        .allMatch(item ->
+                            item.isJsonPrimitive()
+                                && item.getAsJsonPrimitive().isNumber()
+                                && isInteger(item));
             case STRING_LIST ->
                 value.isJsonArray()
                     && value.getAsJsonArray().asList().stream()

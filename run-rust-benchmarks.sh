@@ -5,7 +5,7 @@
 # Build and run Rust regex benchmarks.
 #
 # Usage:
-#   ./run-rust-benchmarks.sh --validate     # validate ordinary trials without timing
+#   ./run-rust-benchmarks.sh --validate     # validate workloads without timing
 #   ./run-rust-benchmarks.sh                    # run all benchmarks
 #   ./run-rust-benchmarks.sh RegexBenchmark     # run matching benchmarks
 #
@@ -21,6 +21,9 @@ MANIFEST_FILE="$SCRIPT_DIR/safere-benchmarks/target/benchmark-corpus/manifest.js
 
 echo "=== Materializing shared benchmark inputs ==="
 "$SCRIPT_DIR/materialize-benchmark-inputs.sh"
+if [[ " $* " == *" --validate "* ]]; then
+  MANIFEST_FILE="${MANIFEST_FILE%/*}/validation.json"
+fi
 
 echo "=== Building Rust regex benchmarks ==="
 rustc --version

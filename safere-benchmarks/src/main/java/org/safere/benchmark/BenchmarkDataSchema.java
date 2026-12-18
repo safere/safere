@@ -13,7 +13,7 @@ import java.util.Set;
 /** Validates the complete checked-in {@code benchmark-data.json} document envelope. */
 final class BenchmarkDataSchema {
   private static final Set<String> ROOT_FIELDS =
-      Set.of("schemaVersion", "configuration", "inputs", "workloads");
+      Set.of("schemaVersion", "configuration", "inputs", "workloads", "verification");
   private static final Set<String> CONFIGURATION_FIELDS =
       Set.of("collection", "crosscheckOverhead", "vectorScan", "investigation");
   private static final Set<String> COLLECTION_FIELDS = Set.of("allocationWorkloadPrefixes");

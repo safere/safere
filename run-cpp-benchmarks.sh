@@ -5,7 +5,7 @@
 # Build and run native C++ RE2, PCRE2 JIT, and Hyperscan benchmarks.
 #
 # Usage:
-#   ./run-cpp-benchmarks.sh --validate     # validate ordinary trials without timing
+#   ./run-cpp-benchmarks.sh --validate     # validate workloads without timing
 #   ./run-cpp-benchmarks.sh                    # run all benchmarks
 #   ./run-cpp-benchmarks.sh RegexBenchmark     # run matching benchmarks
 #   ./run-cpp-benchmarks.sh --engine pcre2-jit RegexBenchmark
@@ -57,6 +57,9 @@ fi
 
 echo "=== Materializing shared benchmark inputs ==="
 "$SCRIPT_DIR/materialize-benchmark-inputs.sh"
+if [[ " $* " == *" --validate "* ]]; then
+  MANIFEST_FILE="${MANIFEST_FILE%/*}/validation.json"
+fi
 
 echo "=== Building native C++ regex benchmarks ==="
 mkdir -p "$BUILD_DIR"

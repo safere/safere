@@ -31,7 +31,9 @@ public final class BenchmarkData {
   // Delay singleton initialization until get() so tests can call load(Path) without setting the
   // system property or pinning a temporary directory across test classes.
   private static final class Holder {
-    private static final BenchmarkData INSTANCE = new BenchmarkData(configuredCorpusDirectory());
+    private static final BenchmarkData INSTANCE =
+        new BenchmarkData(
+            configuredCorpusDirectory(), System.getProperty("safere.benchmark.manifest", "manifest.json"));
   }
 
   private final Path corpusDirectory;
@@ -41,9 +43,9 @@ public final class BenchmarkData {
   private final Map<String, byte[]> inputBytes = new ConcurrentHashMap<>();
   private final Map<String, String> inputStrings = new ConcurrentHashMap<>();
 
-  private BenchmarkData(Path corpusDirectory) {
+  private BenchmarkData(Path corpusDirectory, String manifestName) {
     this.corpusDirectory = corpusDirectory;
-    Path manifestPath = corpusDirectory.resolve("manifest.json");
+    Path manifestPath = corpusDirectory.resolve(manifestName);
     try (Reader reader = Files.newBufferedReader(manifestPath, StandardCharsets.UTF_8)) {
       JsonObject manifest = new Gson().fromJson(reader, JsonObject.class);
       if (manifest.get("version").getAsInt() != 1) {
@@ -80,7 +82,7 @@ public final class BenchmarkData {
 
   /** Loads an independent corpus instance from {@code corpusDirectory}. */
   static BenchmarkData load(Path corpusDirectory) {
-    return new BenchmarkData(corpusDirectory);
+    return new BenchmarkData(corpusDirectory, "manifest.json");
   }
 
   // Specialized protocols validate their own settings without adding regular workload operations.

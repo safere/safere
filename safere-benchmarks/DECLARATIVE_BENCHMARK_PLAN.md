@@ -238,7 +238,9 @@ A workload describes behavior without naming engines:
   also rejected. Empty lists and lists containing every known representation
   are rejected.
 - `resultConsumption` controls how the result enters the blackhole.
-- `expected` is a typed optional correctness value.
+- `expected` is a typed inline correctness value. Every runnable reporting workload
+  needs an inline expectation, explicit UTF-8 capture bounds, or a checked-in
+  [verification entry](README.md#validate-benchmark-trials) keyed by expanded ID.
 
 Supported operations are grouped below. Names are exact JSON values.
 
