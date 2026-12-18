@@ -514,17 +514,7 @@ class Utf8EnginePathEquivalenceTest {
   }
 
   private static EnginePathOptions canonicalFallback() {
-    return EnginePathOptions.builder()
-        .literalFastPaths(false)
-        .charClassMatchFastPaths(false)
-        .keywordAlternationFastPath(false)
-        .startAcceleration(false)
-        .onePass(false)
-        .dfa(false)
-        .reverseDfa(false)
-        .bitState(false)
-        .lazyCaptureExtraction(false)
-        .build();
+    return EnginePathTestSupport.ALL_OFF;
   }
 
   private static List<MatchTrace> groupZeroTrace(Pattern pattern, String input) {

@@ -460,3 +460,22 @@ python3 safere-benchmarks/scripts/compare-benchmarks.py \
   --jmh jmh-output.txt \
   --declared-plan declared-report-plan.json
 ```
+
+### Plan-Routing Snapshot
+
+`PlanRoutingSnapshotTest` executes each runnable `safere-string` and `safere-utf8` cross-engine
+benchmark trial once against its full materialized input with `Pattern.setDiagnostics` installed
+and records coarse public strategy enums and pattern capabilities/limitations in
+`safere-benchmarks/src/test/resources/org/safere/benchmark/plan-routing.golden.tsv`.
+
+- By default the test runs in report-only mode and writes the captured snapshot to
+  `safere-benchmarks/target/plan-routing.actual.tsv`, any delta to
+  `safere-benchmarks/target/plan-routing.diff`, and bucketed DFA search counts to
+  `safere-benchmarks/target/plan-routing.report.tsv`.
+- Pass `-Dsafere.planSnapshot.strict=true` to fail on any difference from the golden file.
+- Pass `-Dsafere.planSnapshot.update=true` to regenerate the golden file after an intentional
+  routing change:
+
+```bash
+mvn -pl safere-benchmarks test -Dtest=PlanRoutingSnapshotTest -Dsafere.planSnapshot.update=true
+```

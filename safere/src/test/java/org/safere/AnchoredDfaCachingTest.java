@@ -24,7 +24,10 @@ class AnchoredDfaCachingTest {
 
   @Test
   void stringAnchorsKeepOrdinaryDfaTransitionsCached() {
-    Pattern pattern = Pattern.compile(FRUIT_MARKUP_PATTERN);
+    // Disable OnePass so replaceAll exercises the anchored DFA rather than replaceAnchoredOnePass.
+    Pattern pattern =
+        Pattern.compile(
+            FRUIT_MARKUP_PATTERN, 0, EnginePathOptions.builder().onePass(false).build());
     assertCachedTransitionWork(size -> {
       String input = nonMatchingInput(size);
       assertThat(pattern.matcher(input).replaceAll("$1")).isEqualTo(input);

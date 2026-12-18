@@ -27,7 +27,12 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class BenchmarkData {
 
   private static final String CORPUS_PROPERTY = "safere.benchmark.corpus";
-  private static final BenchmarkData INSTANCE = new BenchmarkData();
+
+  // Delay singleton initialization until get() so tests can call load(Path) without setting the
+  // system property or pinning a temporary directory across test classes.
+  private static final class Holder {
+    private static final BenchmarkData INSTANCE = new BenchmarkData(configuredCorpusDirectory());
+  }
 
   private final Path corpusDirectory;
   private final JsonObject root;
@@ -36,15 +41,8 @@ public final class BenchmarkData {
   private final Map<String, byte[]> inputBytes = new ConcurrentHashMap<>();
   private final Map<String, String> inputStrings = new ConcurrentHashMap<>();
 
-  private BenchmarkData() {
-    String configuredCorpus = System.getProperty(CORPUS_PROPERTY);
-    if (configuredCorpus == null || configuredCorpus.isBlank()) {
-      throw new IllegalArgumentException(
-          "Missing -D"
-              + CORPUS_PROPERTY
-              + "=<directory>; run benchmarks through the project scripts");
-    }
-    corpusDirectory = Path.of(configuredCorpus);
+  private BenchmarkData(Path corpusDirectory) {
+    this.corpusDirectory = corpusDirectory;
     Path manifestPath = corpusDirectory.resolve("manifest.json");
     try (Reader reader = Files.newBufferedReader(manifestPath, StandardCharsets.UTF_8)) {
       JsonObject manifest = new Gson().fromJson(reader, JsonObject.class);
@@ -64,9 +62,25 @@ public final class BenchmarkData {
     }
   }
 
-  /** Returns the singleton instance. */
+  private static Path configuredCorpusDirectory() {
+    String configuredCorpus = System.getProperty(CORPUS_PROPERTY);
+    if (configuredCorpus == null || configuredCorpus.isBlank()) {
+      throw new IllegalArgumentException(
+          "Missing -D"
+              + CORPUS_PROPERTY
+              + "=<directory>; run benchmarks through the project scripts");
+    }
+    return Path.of(configuredCorpus);
+  }
+
+  /** Returns the singleton instance loaded from {@code -Dsafere.benchmark.corpus}. */
   public static BenchmarkData get() {
-    return INSTANCE;
+    return Holder.INSTANCE;
+  }
+
+  /** Loads an independent corpus instance from {@code corpusDirectory}. */
+  static BenchmarkData load(Path corpusDirectory) {
+    return new BenchmarkData(corpusDirectory);
   }
 
   // Specialized protocols validate their own settings without adding regular workload operations.

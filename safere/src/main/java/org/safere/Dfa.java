@@ -1268,8 +1268,12 @@ final class Dfa {
       if (next <= 0) {
         break;
       }
-      if (WorkCounterConfig.ENABLED && maxInputUnits != Integer.MAX_VALUE) {
-        WorkCounter.record();
+      if (WorkCounterConfig.ENABLED) {
+        if (maxInputUnits != Integer.MAX_VALUE) {
+          WorkCounter.record();
+        } else {
+          WorkCounter.recordReverseDfaStep();
+        }
       }
       stateOffset = next;
       pos--;
@@ -1307,9 +1311,6 @@ final class Dfa {
     boolean prefixProofs =
         longest && hasUniversalPrefixStates && text.isCodePointBoundary(startLimit);
     while (pos > limit) {
-      if (WorkCounterConfig.ENABLED && maxInputUnits != Integer.MAX_VALUE) {
-        WorkCounter.record();
-      }
       int ch = lowAt(stringText, text, pos - 1);
       if (ch < 0 || reverseTransitionDependsOnPosition(text, ch, pos - 1, posDepThreshold)) {
         break;
@@ -1317,6 +1318,13 @@ final class Dfa {
       int next = transitions[stateOffset + lowClassMap[ch]];
       if (next == 0) {
         break;
+      }
+      if (WorkCounterConfig.ENABLED) {
+        if (maxInputUnits != Integer.MAX_VALUE) {
+          WorkCounter.record();
+        } else {
+          WorkCounter.recordReverseDfaStep();
+        }
       }
       if (next < 0) {
         next = -next;
@@ -2925,7 +2933,6 @@ final class Dfa {
           }
         }
         if (WorkCounterConfig.ENABLED) {
-          WorkCounter.record();
           WorkCounter.recordForwardDfaStep();
         }
         int cp;
@@ -3161,12 +3168,16 @@ final class Dfa {
         break; // fall back to general loop for position-dependent context
       }
 
-      if (WorkCounterConfig.ENABLED && maxInputUnits != Integer.MAX_VALUE) {
-        WorkCounter.record();
-      }
       int ch = lowAt(stringText, text, pos - 1);
       if (ch < 0 || reverseTransitionDependsOnPosition(text, ch, pos - 1, posDepThreshold)) {
         break; // fall back
+      }
+      if (WorkCounterConfig.ENABLED) {
+        if (maxInputUnits != Integer.MAX_VALUE) {
+          WorkCounter.record();
+        } else {
+          WorkCounter.recordReverseDfaStep();
+        }
       }
       int cls = lowClassMap[ch];
       State ns = s.next[cls];
@@ -3225,7 +3236,11 @@ final class Dfa {
         return completeSearch(new SearchResult(matched, matchStart, ambiguous, true), pos);
       }
       if (WorkCounterConfig.ENABLED) {
-        WorkCounter.record();
+        if (maxInputUnits != Integer.MAX_VALUE) {
+          WorkCounter.record();
+        } else {
+          WorkCounter.recordReverseDfaStep();
+        }
       }
       int cp;
       int prevPos;
@@ -3402,6 +3417,9 @@ final class Dfa {
         if (ch < 0 || transitionDependsOnPosition(ch, pos + 1, posDepThreshold)) {
           break; // fall back
         }
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.recordForwardDfaStep();
+        }
         int cls = lowClassMap[ch];
         int nsId = transitions[sId + cls];
         if (nsId == 0) {
@@ -3455,6 +3473,9 @@ final class Dfa {
 
       // General loop
       while (s != deadState && pos <= textLen) {
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.recordForwardDfaStep();
+        }
         int cp;
         int nextPos;
         int cls;
