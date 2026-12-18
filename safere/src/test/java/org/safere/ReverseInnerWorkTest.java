@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 import java.util.function.IntFunction;
+import java.util.function.IntToLongFunction;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
@@ -224,6 +225,24 @@ class ReverseInnerWorkTest {
     assertThat(largeWork.units()).isLessThan(25L * N);
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"==", "@foo"})
+  void firstSplitTokenDoesNotScanUnreadTailForAbsentClassMember(String pivot) {
+    Pattern pattern = Pattern.compile("\\w+\\s*" + pivot + "[\\x01\\x03]");
+    assertThat(pattern.reverseInnerSearch()).isNotNull();
+    // The delimiter uses the second member beyond the small-set prefilter's near window.
+    String token = ".".repeat(200);
+    String prefix = token + "abc" + pivot + "\003";
+    IntToLongFunction work =
+        size -> {
+          String input = prefix + ".".repeat(size);
+          return WorkCounter.countForTesting(
+              () -> assertThat(pattern.splitAsStream(input).findFirst()).contains(token));
+        };
+    long small = work.applyAsLong(4096);
+    assertThat(work.applyAsLong(131072)).isLessThanOrEqualTo(2 * small);
+  }
+
   @Test
   void runtimeGateSkipsTheSearch() {
     Pattern pattern = Pattern.compile("\\w+\\s*=");
@@ -247,10 +266,11 @@ class ReverseInnerWorkTest {
     } finally {
       Pattern.setDiagnostics(previous);
     }
-    // replaceAll(String) on a pattern the DFA replace loop handles doesn't call find(), so it
-    // doesn't run the search; existence searches keep the ordinary path too.
+    // replaceAll(String) on a pattern the DFA replace loop handles runs the search for each match
+    // as find() does; existence searches keep the ordinary path.
     assertThat(hits(() -> assertThat(pattern.matcher(input).replaceAll("")).doesNotContain("=")))
-        .isZero();
+        .isEqualTo(1);
+    assertThat(hits(() -> assertThat(pattern.split(input)).hasSize(2))).isEqualTo(1);
     assertThat(hits(() -> assertThat(pattern.asPredicate().test(input)).isTrue())).isZero();
     // replaceAll with a function, or on a pattern the DFA replace loop doesn't handle, goes
     // through find(), which runs the search.

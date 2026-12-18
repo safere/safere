@@ -477,6 +477,11 @@ final class ReverseInnerSearch {
     return result < NO_MATCH;
   }
 
+  /** Returns a {@link #find}-style result that hands the search over at {@code pos}. */
+  static long handOver(int pos) {
+    return RESUME | pos;
+  }
+
   private static boolean isStartTryBail(long result) {
     return (result & START_TRY_BAIL_BIT) != 0;
   }
