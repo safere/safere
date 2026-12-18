@@ -83,8 +83,13 @@ Ubuntu supplies the C++, Go, Rust, and .NET toolchains, plus Boost headers
 and Ragel for Hyperscan on Linux x86-64. See `/usr/share/doc/<package>/copyright`
 for license terms. Find Ubuntu source packages on Launchpad, for example
 [Git](https://launchpad.net/ubuntu/+source/git).
+
 The MIT license for [uv](https://github.com/astral-sh/uv) is at
-`/usr/local/share/doc/uv/LICENSE-MIT`.
+`/usr/local/share/doc/uv/LICENSE-MIT`. The image includes Ubuntu's `python3`
+package. Separately, uv installs the default Python 3.13 interpreter from
+[python-build-standalone](https://github.com/astral-sh/python-build-standalone).
+Its license is at
+`/home/ubuntu/.local/share/uv/python/cpython-3.13.*/lib/python3.13/LICENSE.txt`.
 
 To check the bundled benchmark suites and the repo-assist helpers inside
 the container, run
