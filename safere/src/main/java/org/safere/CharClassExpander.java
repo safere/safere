@@ -70,13 +70,14 @@ final class CharClassExpander {
       if (stripped.equalsIgnoreCase("Word")) {
         return new Group(UnicodeTables.unicodeWord(), CaseFoldPolicy.NONE);
       }
-      int[][] table = UnicodeProperties.lookupScriptOrCategory(stripped);
-      if (table != null) {
-        return new Group(table, scriptOrCategoryCaseFoldPolicy(stripped));
-      }
+      // Resolve binary names before building the much larger script and category index.
       Group binary = BinaryProperties.BY_UPPERCASE.get(stripped.toUpperCase(Locale.ROOT));
       if (binary != null) {
         return binary;
+      }
+      int[][] table = UnicodeProperties.lookupScriptOrCategory(stripped);
+      if (table != null) {
+        return new Group(table, scriptOrCategoryCaseFoldPolicy(stripped));
       }
       Group property = lookupProperty(stripped, true);
       if (property != null) {
@@ -273,14 +274,15 @@ final class CharClassExpander {
 
     private static Map<String, Group> buildIndex() {
       Map<String, Group> groups = new HashMap<>();
-      UnicodeGeneratedTables.BINARY_PROPERTIES.forEach((name, table) -> {
+      for (var entry : UnicodeGeneratedTables.BINARY_PROPERTIES.entrySet()) {
+        String name = entry.getKey();
         CaseFoldPolicy policy =
             switch (name) {
               case "Uppercase", "Lowercase", "Titlecase" -> CaseFoldPolicy.JAVA_CASED_PROPERTY;
               default -> CaseFoldPolicy.NONE;
             };
-        groups.put(name.toUpperCase(Locale.ROOT), new Group(table, policy));
-      });
+        groups.put(name.toUpperCase(Locale.ROOT), new Group(entry.getValue(), policy));
+      }
       // OpenJDK accepts these four compact aliases. All other separators are significant.
       groups.put("WHITESPACE", groups.get("WHITE_SPACE"));
       groups.put("HEXDIGIT", groups.get("HEX_DIGIT"));

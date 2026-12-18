@@ -27,6 +27,15 @@ class CompileInitializationTest {
   private static final String PROBE_CLASS_NAME = "org.safere.CompileInitializationProbe";
 
   @ParameterizedTest
+  @ValueSource(strings = {"\\p{IsWhite_Space}", "\\p{IsWhiteSpace}", "(?i)\\p{IsLowercase}"})
+  void binaryPropertiesDoNotInitializeTheScriptAndCategoryIndex(String regex)
+      throws IOException, InterruptedException, URISyntaxException {
+    assertThat(runFreshProcess(regex))
+        .doesNotContain(
+            "Initializing 'org/safere/UnicodeProperties$ScriptOrCategoryNormalizedHolder'");
+  }
+
+  @ParameterizedTest
   @ValueSource(strings = {"hello", "\\w+", "\\p{L}+", "(foo|bar)+"})
   void ordinaryCompilationDoesNotInitializeForcedEngineMetadata(String regex)
       throws IOException, InterruptedException, URISyntaxException {
@@ -114,7 +123,7 @@ class CompileInitializationTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"(\\w+)\\X", "(\\w+)\\b{g}", "(?iu)([A-Z]+)"})
+  @ValueSource(strings = {"(\\w+)\\X", "(\\w+)\\b{g}", "(?iu)([A-Z]+)", "(\\p{IsAlphabetic})"})
   void concurrentCompilationsAndFirstSearchesReturnExpectedCaptures(String regex)
       throws IOException, InterruptedException, URISyntaxException {
     runFreshProcess(regex, "", "concurrent");
