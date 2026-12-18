@@ -484,7 +484,7 @@ enum BenchmarkOperation {
     };
   }
 
-  private static String[] rotatingUtf16Inputs(int seed, int count) {
+  static String[] rotatingUtf16Inputs(int seed, int count) {
     Random random = new Random(seed);
     String[] inputs = new String[count];
     for (int i = 0; i < count; i++) {

@@ -60,6 +60,9 @@ class BenchmarkProviderRunnerTest(unittest.TestCase):
                 study = root / "safere-benchmarks" / "investigations" / investigation
                 (study / "src/main/java").mkdir(parents=True)
                 (study / "benchmark-data.json").write_text("{}")
+            scripts = root / "safere-benchmarks/scripts"
+            scripts.mkdir(parents=True)
+            (scripts / "verification.py").write_text("import sys; assert len(sys.argv) == 2")
             bin_dir = root / "bin"
             bin_dir.mkdir()
             for name, contents in {
@@ -96,6 +99,7 @@ class BenchmarkProviderRunnerTest(unittest.TestCase):
             args = call["args"]
             self.assertIn("-Dsafere.benchmark.scanProvider=" + provider, args)
             self.assertEqual(args[-1], "org.safere.benchmark.BenchmarkValidation")
+            self.assertIn("-Dsafere.benchmark.manifest=validation.json", args)
             self.assertNotIn("-jvmArgs", args)
             self.assertEqual("--add-modules=jdk.incubator.vector" in args, provider == "vector")
 
