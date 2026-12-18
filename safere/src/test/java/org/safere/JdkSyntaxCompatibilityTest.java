@@ -1297,8 +1297,10 @@ class JdkSyntaxCompatibilityTest {
 
     static Stream<Arguments> leadingHyphenCases() {
       return Stream.of(
+          Arguments.of("[a&&-]", ""),
           Arguments.of("[a&&-b]", ""),
           Arguments.of("[a&&-a]", "a"),
+          Arguments.of("[-a&&-]", "-"),
           Arguments.of("[-a&&-b]", "-"),
           Arguments.of("[[a-]&&-b]", "-"),
           Arguments.of("[\\-a&&-b]", "-"),
