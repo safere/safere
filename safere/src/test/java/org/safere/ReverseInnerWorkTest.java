@@ -271,6 +271,32 @@ class ReverseInnerWorkTest {
     return measure(task).hits();
   }
 
+  /**
+   * The search itself confirms matches that end at an end assertion or start at a line anchor, for
+   * every line terminator, instead of handing them to the ordinary path.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"\r\n", "\r", "\n", "\u0085", "\u2028", "\u2029"})
+  void endAssertionAndLineAnchorMatchesAreConfirmedBySearch(String terminator) {
+    String filler = PROSE.repeat(4);
+    for (String regex : List.of("(?m)\\w+\\s*@$", "\\w+\\s*@(?:x|$)", "(?m)^\\s*\\w+=>\\w*$")) {
+      Pattern pattern = planned(regex);
+      String line = regex.contains("=>") ? " k=>v" : "k @";
+      String input = filler + terminator + line + terminator + filler + terminator + line;
+      java.util.regex.Matcher expected = java.util.regex.Pattern.compile(regex).matcher(input);
+      ReverseInnerWork work =
+          measure(() -> {
+            Matcher matcher = pattern.matcher(input);
+            assertThat(matcher.find()).isTrue();
+            assertThat(expected.find()).isTrue();
+            assertThat(matcher.start()).isEqualTo(expected.start());
+            assertThat(matcher.end()).isEqualTo(expected.end());
+          });
+      assertThat(work.hits()).as(regex).isPositive();
+      assertThat(work.resumes()).as(regex).isZero();
+    }
+  }
+
   @Test
   void searchDoesNotRunBeforeItsPausePosition() {
     // One long line: the first find() hands over and pauses the search to the end of the line.

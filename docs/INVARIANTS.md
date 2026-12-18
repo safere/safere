@@ -225,6 +225,13 @@ over after a refuted hit at `h`, the ordinary path resumes at `h + firstUnits`
 (the UTF-16 width of `L`'s first code point), so an astral literal never resumes
 at an interior low surrogate.
 
+The proof only needs every assertion in `P · L · S` to depend on the text and
+the position alone, so line, text-end and word-boundary assertions may appear in
+the suffix `S`, which the anchored forward confirmation evaluates in context.
+`\G` and grapheme assertions don't qualify and stay excluded, and end assertions
+stay out of `P`, which the reverse prefix search would have to evaluate at the
+hit.
+
 Without this condition, reverse-inner can return a non-leftmost match. For
 example, `(?:xaab|a)ab` on `"xaabab"` finds the first occurrence of `"ab"` at
 index 2, walks backward to index 1 via `a`, and returns `"aab"` (`[1, 4)`),
