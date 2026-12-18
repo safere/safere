@@ -268,7 +268,8 @@ class LexicalCompatibilityTest {
   void onlyAnInitialRawCaretNegatesAClass() {
     List<String> inputs = List.of(" ", "a", "b", "^");
     assertSame("[ ^a]", 0, inputs);
-    for (String regex : List.of("[\\Q\\E^a]", "[\\ ^a]", "[ \\^a]", "[ \\Q^\\Ea]", "[a ^]")) {
+    for (String regex :
+        List.of("[\\Q\\E^a]", "[\\ ^a]", "[\\Q \\E^a]", "[ \\^a]", "[ \\Q^\\Ea]", "[a ^]")) {
       assertSame(regex, Pattern.COMMENTS, inputs);
     }
   }

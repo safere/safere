@@ -423,7 +423,8 @@ effect. SafeRE rejects `(?x)[ ^]` because the first closing bracket after
 negation is literal and the class has no closing delimiter. The JDK accepts it.
 
 To match a literal caret in that position, use `\^` or `\Q^\E`. An escaped
-space also counts as a class item, so a caret after it remains literal.
+space or a quoted space (`\Q \E`) counts as a class item, so a caret after
+it remains literal.
 
 ## Bracket Roles after Ignored Range Trivia
 
