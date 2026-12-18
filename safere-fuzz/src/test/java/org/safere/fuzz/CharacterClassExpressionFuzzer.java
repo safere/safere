@@ -235,8 +235,9 @@ public final class CharacterClassExpressionFuzzer {
   private static void assertIntersectionMembership(FuzzedDataProvider data) {
     String left = data.pickValue(List.of("a", "ab", "[-&]", "[^b]", "Ā", "&-&"));
     String right = data.pickValue(List.of("&", "&b", "&-b", "-a", "--b", "-Ā"));
-    String gap = pickSeparator(data, true);
-    String regex = "(?x)[" + left + "&" + gap + "&" + gap + right + "]";
+    String betweenAmpersands = pickSeparator(data, true);
+    String beforeRight = pickSeparator(data, true);
+    String regex = "(?x)[" + left + "&" + betweenAmpersands + "&" + beforeRight + right + "]";
     var pattern = org.safere.Pattern.compile(regex);
     var lhs = java.util.regex.Pattern.compile("[" + left + "]");
     var rhs = java.util.regex.Pattern.compile("[" + right + "]");
