@@ -3,25 +3,37 @@ name: Development image
 on:
   pull_request:
     branches: [ main ]
-    paths:
+    paths: &image-paths
       - Dockerfile.dev
       - .github/workflows/development-image.yml
+  push:
+    branches: [ main ]
+    paths: *image-paths
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   check:
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'workflow_dispatch' &&
+       (github.repository != 'safere/safere' || github.ref != 'refs/heads/main'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7.0.1
+      - &checkout
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Build and check the development image
+      - &build
+        name: Build and check the development image
         run: |
-          docker build --pull -t safere-dev:check - < Dockerfile.dev
+          docker build --pull -t safere-dev:check \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" - < Dockerfile.dev
           docker run --rm --workdir / --entrypoint /bin/sh safere-dev:check -ec '
             test "$(id -u):$(id -g)" = 1000:1000
             test -w "$HOME"
@@ -38,7 +50,8 @@ jobs:
             dotnet --version
           '
 
-      - name: Test the library, repo-assist, and benchmark runners inside the image
+      - &test
+        name: Test the library, repo-assist, and benchmark runners inside the image
         shell: bash
         run: |
           git archive HEAD .mvn pom.xml safere 'safere-*' tools '*.sh' \
@@ -57,3 +70,41 @@ jobs:
               ./run-vector-benchmarks.sh --fastbuild --smoke --end-to-end \
                 --trials pair/first/absent/1024/0,range/first/absent/1024/0
             '
+
+  publish:
+    if: >-
+      github.repository == 'safere/safere' &&
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    concurrency: publish-development-image
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - *checkout
+      - *build
+      - *test
+      - name: Push the tested image to GHCR
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}-dev"
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker tag safere-dev:check "$image:sha-$GITHUB_SHA"
+          docker push "$image:sha-$GITHUB_SHA"
+
+          # Reruns keep their original commit. Ignore unrelated changes on main.
+          repo="repos/$GITHUB_REPOSITORY"
+          main=$(gh api "$repo/commits/main" --jq .sha)
+          for path in Dockerfile.dev .github/workflows/development-image.yml; do
+            current=$(gh api "$repo/contents/$path?ref=$main" --jq .sha)
+            built=$(git rev-parse "HEAD:$path")
+            if [[ "$built" != "$current" ]]; then
+              echo "Skipping latest because $path has changed on main."
+              exit 0
+            fi
+          done
+          docker tag safere-dev:check "$image:latest"
+          docker push "$image:latest"
