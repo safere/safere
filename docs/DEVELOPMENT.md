@@ -76,9 +76,18 @@ checkout. Start with a clean checkout if a host build left CMake caches with
 absolute paths.
 The first build needs network access to fetch project dependencies.
 
-The image includes the Java, C++, Go, Rust, and .NET toolchains, plus Boost
-headers and Ragel for Hyperscan on Linux x86-64. To check the bundled
-benchmark suites and the repo-assist helpers inside the container, run
+The base image includes [Maven](https://github.com/apache/maven) and Eclipse
+Temurin. See `/usr/share/maven/{LICENSE,NOTICE}` and `$JAVA_HOME/legal/` for
+license terms. `$JAVA_HOME/release` identifies the JDK source revisions.
+Ubuntu supplies the C++, Go, Rust, and .NET toolchains, plus Boost headers
+and Ragel for Hyperscan on Linux x86-64. See `/usr/share/doc/<package>/copyright`
+for license terms. Find Ubuntu source packages on Launchpad, for example
+[Git](https://launchpad.net/ubuntu/+source/git).
+The MIT license for [uv](https://github.com/astral-sh/uv) is at
+`/usr/local/share/doc/uv/LICENSE-MIT`.
+
+To check the bundled benchmark suites and the repo-assist helpers inside
+the container, run
 
 ```bash
 ./collect-benchmark-results.sh --smoke --cross-language --skip-openjdk-regex
