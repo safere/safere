@@ -780,7 +780,7 @@ jobs:
       - name: Set up .NET
         uses: actions/setup-dotnet@v6.1.0
         with:
-          dotnet-version: '11.0.101'
+          dotnet-version: '11.0.x'
 
       - name: Smoke test .NET non-backtracking benchmarks
         shell: bash

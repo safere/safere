@@ -1,4 +1,4 @@
-FROM eclipse-temurin:26.0.2_10-jdk-noble
+FROM maven:3.9.16-eclipse-temurin-26
 
 # The native benchmarks use Boost and OpenSSL headers and Ragel to build Hyperscan.
 # Rust 2024 needs 1.85 or newer. Ubuntu 24.04 defaults to 1.75.
@@ -11,13 +11,12 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && install -d -o ubuntu -g ubuntu /workspace
 
-COPY --from=maven:3.9.16-eclipse-temurin-26 /usr/share/maven /usr/share/maven
-COPY --from=mcr.microsoft.com/dotnet/sdk:11.0.101@sha256:2a660309f71c98a08ed4f643fa97af262918c1ceb692121c05b08ad9b5e36e01 /usr/share/dotnet /usr/share/dotnet
+COPY --from=mcr.microsoft.com/dotnet/sdk:11.0 /usr/share/dotnet /usr/share/dotnet
 COPY --from=ghcr.io/astral-sh/uv:0.10.0@sha256:78a7ff97cd27b7124a5f3c2aefe146170793c56a1e03321dd31a289f6d82a04f /uv /usr/local/bin/uv
 
 ENV MAVEN_CONFIG=/home/ubuntu/.m2 \
     DOTNET_ROOT=/usr/share/dotnet \
-    PATH="/usr/share/maven/bin:/usr/share/dotnet:/usr/lib/rust-1.85/bin:/home/ubuntu/.local/bin:${PATH}"
+    PATH="/usr/share/dotnet:/usr/lib/rust-1.85/bin:/home/ubuntu/.local/bin:${PATH}"
 USER ubuntu
 WORKDIR /workspace
 

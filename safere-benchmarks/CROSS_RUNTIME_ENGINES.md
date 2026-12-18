@@ -10,9 +10,8 @@ from the same versioned materialized execution plan.
 
 The [Rebar report](../BENCHMARKS.md#environment-and-timing) used OpenJDK
 26.0.2, RE2/J 1.9, Rust `regex` 1.13.2, native RE2 2026-12-08, Hyperscan
-5.4.2.1, and .NET 11.0.1. The development image uses Temurin 26.0.2+10.
-Java benchmark CI follows [`.sdkmanrc`](../.sdkmanrc) and can use a newer
-Temurin 26 patch. Check the JMH VM header and the .NET runtime
+5.4.2.1, and .NET 11.0.1. CI and the development image track Temurin 26
+and .NET 11.0. Check the JMH VM header and the .NET runtime
 output for the patch versions used by each run. Go and PCRE2 were outside
 the report's scope.
 
