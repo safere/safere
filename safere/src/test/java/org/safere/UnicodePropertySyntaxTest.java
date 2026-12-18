@@ -559,15 +559,19 @@ class UnicodePropertySyntaxTest {
               || (cp >= 0xFF21 && cp <= 0xFF26)
               || (cp >= 0xFF41 && cp <= 0xFF46);
       String input = Character.toString(cp);
-      for (String regex : new String[] {"\\p{IsHex_Digit}", "[\\p{IsHex_Digit}]"}) {
-        assertThat(Pattern.compile(regex).matcher(input).matches())
-            .as("%s at U+%04X", regex, cp)
-            .isEqualTo(expected);
-      }
-      for (String regex : new String[] {"\\P{IsHex_Digit}", "[^\\p{IsHex_Digit}]"}) {
-        assertThat(Pattern.compile(regex).matcher(input).matches())
-            .as("%s at U+%04X", regex, cp)
-            .isEqualTo(!expected);
+      for (String name : List.of("IsHex_Digit", "IsHexDigit")) {
+        for (String form : List.of("\\p{%s}", "[\\p{%s}]")) {
+          String regex = form.formatted(name);
+          assertThat(Pattern.compile(regex).matcher(input).matches())
+              .as("%s at U+%04X", regex, cp)
+              .isEqualTo(expected);
+        }
+        for (String form : List.of("\\P{%s}", "[^\\p{%s}]", "[\\P{%s}]")) {
+          String regex = form.formatted(name);
+          assertThat(Pattern.compile(regex).matcher(input).matches())
+              .as("%s at U+%04X", regex, cp)
+              .isEqualTo(!expected);
+        }
       }
       // Unicode XDigit is deliberately broader: [gc=Nd IsHex_Digit].
       assertThat(Pattern.compile("(?U)\\p{XDigit}").matcher(input).matches())
