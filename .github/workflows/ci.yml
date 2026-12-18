@@ -598,14 +598,12 @@ jobs:
           retention-days: 7
 
   benchmark-smoke-test-cpp:
+    name: benchmark-smoke-test-cpp (ubuntu-latest)
     needs: [changes, prepare-maven-cache]
     if: needs.changes.outputs.code == 'true'
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
 
-    steps:
+    steps: &cpp-smoke-steps
       - uses: actions/checkout@v7.0.1
 
       - name: Set up production JDK
@@ -677,6 +675,13 @@ jobs:
       - name: Check Hyperscan platform exclusion
         if: runner.os != 'Linux' || runner.arch != 'X64'
         run: test ! -e safere-benchmarks/cpp/build/hyperscan_benchmark
+
+  benchmark-smoke-test-cpp-macos:
+    name: benchmark-smoke-test-cpp (macos-latest)
+    needs: [changes, prepare-maven-cache]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: macos-latest
+    steps: *cpp-smoke-steps
 
   benchmark-smoke-test-go:
     needs: [changes, prepare-maven-cache]
@@ -782,6 +787,9 @@ jobs:
 
   ci-gate:
     if: ${{ always() }}
+    permissions:
+      actions: read
+      checks: read
     needs:
       - verify-actions-lock
       - repo-assist-tests
@@ -797,6 +805,7 @@ jobs:
       - benchmark-smoke-test-java
       - vector-benchmark-smoke
       - benchmark-smoke-test-cpp
+      - benchmark-smoke-test-cpp-macos
       - benchmark-smoke-test-go
       - benchmark-smoke-test-rust
       - benchmark-smoke-test-dotnet
@@ -804,9 +813,36 @@ jobs:
     timeout-minutes: 5
 
     steps:
+      # A cancellation alone can also mean a user stopped a running test.
+      - name: Verify that GitHub could not assign a macOS runner
+        id: macos-capacity
+        # Let alls-green report every job. Only a successful outcome allows the cancellation.
+        continue-on-error: true
+        if: "!cancelled() && needs.benchmark-smoke-test-cpp-macos.result == 'cancelled'"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          # Partial reruns can copy the macOS job without its runner details or annotations.
+          # If this attempt lacks that evidence, rerun the macOS job or all jobs.
+          attempt="$repo/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+          check_url=$(gh api --paginate "$attempt/jobs?per_page=100" | jq -ers '
+            [.[].jobs[] | select(.name == "benchmark-smoke-test-cpp (macos-latest)")]
+            | select(length == 1) | .[0]
+            | select(.conclusion == "cancelled" and .runner_id == 0
+                     and .runner_name == "" and .steps == [])
+            | .check_run_url')
+          gh api "$check_url/annotations" | jq -e '
+            [.[] | select(.annotation_level == "failure") | .message] ==
+              ["The job was not acquired by Runner of type hosted even after multiple attempts"]'
+          echo "::warning::GitHub could not assign a macOS runner. The C++ smoke test did not run on macOS."
+
       - name: Require successful CI jobs
         uses: re-actors/alls-green@v1.3.0
         with:
+          allowed-failures: >-
+            ${{ steps.macos-capacity.outcome == 'success' && 'benchmark-smoke-test-cpp-macos' || '' }}
           allowed-skips: >-
             ${{ needs.changes.outputs.code == 'false' && toJSON(needs) || '' }}
           jobs: ${{ toJSON(needs) }}
