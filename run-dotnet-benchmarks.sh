@@ -10,7 +10,7 @@
 #   ./run-dotnet-benchmarks.sh --list-exclusions  # explain unsupported workloads
 #   ./run-dotnet-benchmarks.sh RegexBenchmark     # run matching benchmarks
 #
-# Prerequisites: .NET SDK 8 or newer.
+# Prerequisites: .NET 11 SDK and runtime.
 
 set -euo pipefail
 
@@ -24,6 +24,7 @@ echo "=== Materializing shared benchmark inputs ==="
 "$SCRIPT_DIR/materialize-benchmark-inputs.sh"
 
 echo "=== Building .NET non-backtracking regex benchmarks ==="
+echo ".NET SDK: $(dotnet --version)"
 dotnet build "$DOTNET_DIR/SafeRE.Benchmarks.csproj" \
   --configuration Release \
   --nologo \

@@ -37,7 +37,7 @@ jobs:
           docker run --rm --workdir / --entrypoint /bin/sh safere-dev:check -ec '
             test "$(id -u):$(id -g)" = 1000:1000
             test -w "$HOME"
-            java -version
+            java -version 2>&1 | grep -F "26.0.2+10"
             mvn --version
             python3 --version
             cmake --version
@@ -48,6 +48,7 @@ jobs:
             cargo --version
             rustc --version
             dotnet --version
+            dotnet --list-runtimes | grep -F "Microsoft.NETCore.App 11.0.1 "
           '
 
       - &test
@@ -67,6 +68,7 @@ jobs:
                 ./tools/machine-run -- python -m unittest discover -s "$dir"
               done
               ./collect-benchmark-results.sh --smoke --cross-language --skip-openjdk-regex
+              grep -Fx ".NET runtime: 11.0.1" benchmark-results/latest/dotnet-runtime.txt
               ./run-vector-benchmarks.sh --fastbuild --smoke --end-to-end \
                 --trials pair/first/absent/1024/0,range/first/absent/1024/0
             '

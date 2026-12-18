@@ -129,6 +129,8 @@ internal static class ResolvedPlanProgram
             return 0;
         }
 
+        // Keep stdout reserved for result rows and the cold child's numeric response.
+        Console.Error.WriteLine($".NET runtime: {Environment.Version}");
         foreach (Prepared workload in prepared)
         {
             if (workload.MeasurementMode == "retainedMemory")

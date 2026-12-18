@@ -6,6 +6,21 @@ engine-selected patterns and replacement templates, and stable workload
 identities derived from Java-canonical declarations in `benchmark-data.json`. Every runner consumes its rows
 from the same versioned materialized execution plan.
 
+## Versions for comparison with SafeRE 1.2.0
+
+The [Rebar report](../BENCHMARKS.md#environment-and-timing) used OpenJDK
+26.0.2, RE2/J 1.9, Rust `regex` 1.13.2, native RE2 2026-12-08, Hyperscan
+5.4.2.1, and .NET 11.0.1. The development image and Java benchmark CI job
+use Temurin 26.0.2+10. Check the JMH VM header and the .NET runtime
+output for the patch versions used by each run. Go and PCRE2 were outside
+the report's scope.
+
+Record compiler versions separately. The report used GCC 13.3.0 and
+rustc 1.97.1. CI and the development image use Rust 1.85 to test the
+minimum supported toolchain. The Rust runner prints the compiler version
+and builds the crate versions in `Cargo.lock`. The C++ runner prints the
+C and C++ compiler versions that CMake detected.
+
 ## Workload coverage
 
 RE2, PCRE2 JIT, and Hyperscan compile the same C++ harness. Unless filters are
@@ -60,15 +75,17 @@ pinned source or module dependencies. No runner installs system packages.
 
 ## C++ RE2
 
-The RE2 executable uses the repository's pinned
-[RE2](https://github.com/google/re2) and Abseil revisions. CMake fetches and
+The C++ executables and Java FFM shim use
+[RE2 2026-12-08](https://github.com/google/re2/tree/2026-12-08) and Abseil 20250814.2. CMake fetches and
 builds both, so a separate RE2 installation is neither required nor used.
+For an existing C++ build, set `SAFERE_CPP_UPDATES_DISCONNECTED=OFF` on
+the first run after a pin changes.
 
 Additional requirements:
 
 | Tool | Requirement | Installation |
 |---|---|---|
-| CMake | 3.15 or newer | [CMake installation guide](https://cmake.org/install/) |
+| CMake | 3.22 or newer | [CMake installation guide](https://cmake.org/install/) |
 | C++ compiler | C++17 support | [GCC binary installation options](https://gcc.gnu.org/install/binaries.html) or [Apple Xcode and command-line tools](https://developer.apple.com/xcode/resources/) |
 
 Run every native workload supported by the RE2 harness:
@@ -119,16 +136,16 @@ Linux x86-64. The CPU must support SSSE3. On other platforms, the runner
 reports the exclusion and an explicit `--engine hyperscan` request fails.
 Focused RE2 and PCRE2 runs skip the Hyperscan build on every platform.
 
-CMake fetches [Intel Hyperscan 5.4.2](https://github.com/intel/hyperscan/releases/tag/v5.4.2)
+CMake fetches [Intel Hyperscan 5.4.2.1](https://github.com/intel/hyperscan/tree/809f09b611e8da52b377481c14db575bf2625fad)
 and builds a static release library in an isolated project. You don't need
 to install `libhyperscan-dev`.
 
-If you already run the C++ benchmarks on Ubuntu, add the Boost headers and
+If you already run the C++ benchmarks on Ubuntu, add the Boost and OpenSSL headers and
 the Ragel state machine compiler.
 
 ```bash
 sudo apt update
-sudo apt install libboost-dev ragel
+sudo apt install libboost-dev libssl-dev ragel
 ```
 
 For a fresh Ubuntu 24.04 setup, first install the [shared prerequisites](#shared-prerequisites).
@@ -138,7 +155,7 @@ The fat runtime build uses `nm` and `objcopy` from Binutils and `rev` from
 
 ```bash
 sudo apt update
-sudo apt install build-essential cmake git binutils util-linux libboost-dev ragel
+sudo apt install build-essential cmake git binutils util-linux libboost-dev libssl-dev ragel
 ```
 
 Run the smoke test from the repository root to verify the build. The first
@@ -153,6 +170,8 @@ includes AVX2 and enables AVX-512 and AVX-512 VBMI when the compiler supports
 them. The CPU selects a compatible implementation at runtime. The runner logs
 the linked version, source revision, and compiled variants. Cross-language
 collections save this information in `hyperscan-build.json` alongside the results.
+Both 5.4.2 and 5.4.2.1 report `5.4.2`. Use the source revision
+`809f09b611e8da52b377481c14db575bf2625fad` to identify 5.4.2.1.
 
 List exclusions or run all supported workloads with these commands.
 
@@ -216,7 +235,7 @@ Additional requirement:
 
 | Tool | Requirement | Installation |
 |---|---|---|
-| Rust | Rust 1.85 with Cargo | [Rust installation guide](https://www.rust-lang.org/tools/install) |
+| Rust | Rust 1.85 or newer with Cargo | [Rust installation guide](https://www.rust-lang.org/tools/install) |
 
 Run every workload supported by the Rust harness:
 
@@ -234,10 +253,11 @@ Additional requirement:
 
 | Tool | Requirement | Installation |
 |---|---|---|
-| .NET SDK | .NET SDK 8 or newer | [.NET installation guide](https://learn.microsoft.com/dotnet/core/install/) |
+| .NET SDK | .NET 11 SDK and runtime | [.NET installation guide](https://learn.microsoft.com/dotnet/core/install/) |
 
-The runtime-only package is insufficient because the wrapper builds the
-benchmark harness.
+The wrapper builds the harness for `net11.0` and prints the SDK version.
+The benchmark process reports its actual runtime version, including the patch.
+Cross-language collections save this line in `dotnet-runtime.txt`.
 
 Run every workload supported by the .NET adapter, or inspect its exclusions:
 

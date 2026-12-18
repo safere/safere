@@ -30,7 +30,7 @@ On a shared development machine, prefix Maven commands with
 
 See the [native benchmark prerequisites](../safere-benchmarks/CROSS_RUNTIME_ENGINES.md#shared-prerequisites)
 before running cross-language benchmarks. On Linux x86-64, the full C++ suite
-also needs [Boost headers and Ragel to build Hyperscan](../safere-benchmarks/CROSS_RUNTIME_ENGINES.md#hyperscan).
+also needs [Hyperscan build dependencies](../safere-benchmarks/CROSS_RUNTIME_ENGINES.md#hyperscan).
 Java-only benchmarks and focused RE2 or PCRE2 runs can skip those packages.
 
 ## Docker development environment
@@ -76,7 +76,7 @@ checkout. Start with a clean checkout if a host build left CMake caches with
 absolute paths.
 The first build needs network access to fetch project dependencies.
 
-The image includes the Java, C++, Go, Rust, and .NET toolchains, plus Boost
+The image includes the Java, C++, Go, Rust, and .NET 11 toolchains, plus Boost and OpenSSL
 headers and Ragel for Hyperscan on Linux x86-64. To check the bundled
 benchmark suites and the repo-assist helpers inside the container, run
 

@@ -1,8 +1,12 @@
 # Copyright (c) 2025 Eddie Aftandilian. Licensed under the MIT License.
 # See LICENSE file in the project root for details.
 
-cmake_minimum_required(VERSION 3.15)
+cmake_minimum_required(VERSION 3.22)
 project(native_regex_benchmarks C CXX)
+
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/compilers.txt"
+  "C compiler: ${CMAKE_C_COMPILER_ID} ${CMAKE_C_COMPILER_VERSION}\n"
+  "C++ compiler: ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}\n")
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -27,7 +31,7 @@ set(PCRE2_SUPPORT_JIT ON CACHE BOOL "" FORCE)
 FetchContent_Declare(
   re2
   GIT_REPOSITORY https://github.com/google/re2.git
-  GIT_TAG        2025-11-05
+  GIT_TAG        2026-12-08
 )
 
 # RE2 requires Abseil.
@@ -93,6 +97,7 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR
   message(STATUS "Skipping Hyperscan: requires Linux x86-64")
 elseif(SAFERE_BUILD_HYPERSCAN)
   include(ExternalProject)
+  find_package(OpenSSL REQUIRED COMPONENTS Crypto)
   include(CheckCCompilerFlag)
   check_c_compiler_flag("-march=skylake-avx512" HS_AVX512)
   check_c_compiler_flag("-march=icelake-server" HS_VBMI)
@@ -102,10 +107,12 @@ elseif(SAFERE_BUILD_HYPERSCAN)
     message(FATAL_ERROR "Hyperscan requires Ragel and Boost headers (Ubuntu: libboost-dev ragel)")
   endif()
 
-  set(hs_revision bc3b191ab56055e8560c7cdc161c289c4d76e3d2) # v5.4.2
-  set(hs_root "${CMAKE_CURRENT_BINARY_DIR}/_deps/hyperscan")
+  set(hs_revision 809f09b611e8da52b377481c14db575bf2625fad) # v5.4.2.1
+  # A disconnected build must not reuse a library from a different source revision.
+  set(hs_root "${CMAKE_CURRENT_BINARY_DIR}/_deps/hyperscan-${hs_revision}")
   set(hs_library "${hs_root}/build/lib/libhs.a")
   ExternalProject_Add(hyperscan_project
+    PREFIX "${hs_root}"
     GIT_REPOSITORY https://github.com/intel/hyperscan.git
     GIT_TAG ${hs_revision}
     UPDATE_DISCONNECTED ${FETCHCONTENT_UPDATES_DISCONNECTED}
@@ -134,7 +141,8 @@ elseif(SAFERE_BUILD_HYPERSCAN)
     SAFERE_HYPERSCAN SAFERE_HS_REVISION="${hs_revision}")
   target_include_directories(hyperscan_benchmark PRIVATE
     "${hs_root}/source/src" "${hs_root}/build")
-  target_link_libraries(hyperscan_benchmark "${hs_library}" nlohmann_json::nlohmann_json)
+  target_link_libraries(hyperscan_benchmark
+    "${hs_library}" OpenSSL::Crypto nlohmann_json::nlohmann_json)
   if(BUILD_TESTING)
     add_test(NAME hyperscan_benchmark_self_test
              COMMAND hyperscan_benchmark --engine-self-test)

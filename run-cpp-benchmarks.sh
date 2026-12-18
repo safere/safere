@@ -9,8 +9,8 @@
 #   ./run-cpp-benchmarks.sh RegexBenchmark     # run matching benchmarks
 #   ./run-cpp-benchmarks.sh --engine pcre2-jit RegexBenchmark
 #
-# Prerequisites: CMake >= 3.15 and a C++17 compiler. Hyperscan also requires
-# Boost headers, Python 3, and Ragel on Linux x86-64.
+# Prerequisites: CMake >= 3.22 and a C++17 compiler. Hyperscan also requires
+# Boost and OpenSSL headers, Python 3, and Ragel on Linux x86-64.
 # Set SAFERE_CPP_UPDATES_DISCONNECTED=OFF once after changing a dependency tag
 # to fetch revisions that are not yet available in the existing build directory.
 
@@ -64,6 +64,7 @@ mkdir -p "$BUILD_DIR"
 cmake -S "$CPP_DIR" -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE=Release \
   -DSAFERE_BUILD_HYPERSCAN="$RUN_HYPERSCAN" \
   -DFETCHCONTENT_UPDATES_DISCONNECTED="${SAFERE_CPP_UPDATES_DISCONNECTED:-ON}" -Wno-dev | tail -3
+cat "$BUILD_DIR/compilers.txt"
 case "$ENGINE" in
   all) target=(all) ;;
   re2) target=(re2_benchmark re2_memory_benchmark) ;;
