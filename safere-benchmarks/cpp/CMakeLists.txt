@@ -97,14 +97,15 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR
   message(STATUS "Skipping Hyperscan: requires Linux x86-64")
 elseif(SAFERE_BUILD_HYPERSCAN)
   include(ExternalProject)
-  find_package(OpenSSL REQUIRED COMPONENTS Crypto)
   include(CheckCCompilerFlag)
   check_c_compiler_flag("-march=skylake-avx512" HS_AVX512)
   check_c_compiler_flag("-march=icelake-server" HS_VBMI)
   find_program(RAGEL_EXECUTABLE ragel)
   find_path(BOOST_HEADERS boost/version.hpp)
-  if(NOT RAGEL_EXECUTABLE OR NOT BOOST_HEADERS)
-    message(FATAL_ERROR "Hyperscan requires Ragel and Boost headers (Ubuntu: libboost-dev ragel)")
+  find_package(OpenSSL QUIET COMPONENTS Crypto)
+  if(NOT RAGEL_EXECUTABLE OR NOT BOOST_HEADERS OR NOT OpenSSL_FOUND)
+    message(FATAL_ERROR "Hyperscan requires Boost and OpenSSL headers and Ragel "
+      "(Ubuntu: sudo apt install libboost-dev libssl-dev ragel)")
   endif()
 
   set(hs_revision 809f09b611e8da52b377481c14db575bf2625fad) # v5.4.2.1
