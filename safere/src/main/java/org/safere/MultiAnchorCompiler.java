@@ -352,7 +352,7 @@ final class MultiAnchorCompiler {
     if (drivingLiteral != null) {
       excludeStartLiterals.add(drivingLiteral);
       if (hasFixedOffset(startPlan)) {
-        excludeStartLiterals.addAll(extractFixedPrefixLiterals(metadataAst, analysis.children()));
+        collectFixedPrefixLiterals(metadataAst, analysis.children(), excludeStartLiterals);
       }
     }
     CharClassScanInfo ccPrefix = drivingCharClass(startPlan);
@@ -2792,12 +2792,12 @@ final class MultiAnchorCompiler {
     return null;
   }
 
-  private static Set<String> extractFixedPrefixLiterals(Regexp re, List<NodeAnalysis> children) {
+  private static void collectFixedPrefixLiterals(
+      Regexp re, List<NodeAnalysis> children, Set<String> literals) {
     Regexp node = unwrapCaptures(re);
     if (node == null || node.op != RegexpOp.CONCAT || node.subs == null) {
-      return Set.of();
+      return;
     }
-    Set<String> literals = new LinkedHashSet<>();
     AsciiWidthRange prefixWidth = AsciiWidthRange.ZERO;
     for (int index = 0; index < node.subs.size(); index++) {
       Regexp sub = node.subs.get(index);
@@ -2807,7 +2807,6 @@ final class MultiAnchorCompiler {
       }
       collectAsciiLiterals(sub, literals);
     }
-    return literals;
   }
 
   private static void collectAsciiLiterals(Regexp re, Set<String> literals) {

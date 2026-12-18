@@ -736,33 +736,39 @@ final class Dfa {
     boolean hasLineBoundary = false;
     for (int i = 0; i < prog.size(); i++) {
       Inst inst = prog.inst(i);
-      if (inst.opCode == InstOp.OP_CHAR_RANGE) {
-        addRangeBoundaries(bounds, inst.lo, inst.hi);
-        if (inst.foldCase) {
-          addCaseFoldBoundaries(bounds, inst.lo, inst.hi);
-        }
-      } else if (inst.opCode == InstOp.OP_CHAR_CLASS) {
-        for (int j = 0; j < inst.ranges.length; j += 2) {
-          bounds.add(inst.ranges[j]);
-          if (inst.ranges[j + 1] < Utils.MAX_RUNE) {
-            bounds.add(inst.ranges[j + 1] + 1);
+      switch (inst.opCode) {
+        case InstOp.OP_CHAR_RANGE -> {
+          addRangeBoundaries(bounds, inst.lo, inst.hi);
+          if (inst.foldCase) {
+            addCaseFoldBoundaries(bounds, inst.lo, inst.hi);
           }
         }
-      } else if (inst.opCode == InstOp.OP_EMPTY_WIDTH) {
-        if ((inst.arg & (EmptyOp.WORD_BOUNDARY | EmptyOp.NON_WORD_BOUNDARY)) != 0) {
-          hasWordBoundary = true;
+        case InstOp.OP_CHAR_CLASS -> {
+          for (int j = 0; j < inst.ranges.length; j += 2) {
+            bounds.add(inst.ranges[j]);
+            if (inst.ranges[j + 1] < Utils.MAX_RUNE) {
+              bounds.add(inst.ranges[j + 1] + 1);
+            }
+          }
         }
-        if ((inst.arg & (EmptyOp.UNICODE_WORD_BOUNDARY | EmptyOp.UNICODE_NON_WORD_BOUNDARY)) != 0) {
-          hasWordBoundary = true;
+        case InstOp.OP_EMPTY_WIDTH -> {
+          if ((inst.arg & (EmptyOp.WORD_BOUNDARY | EmptyOp.NON_WORD_BOUNDARY)) != 0) {
+            hasWordBoundary = true;
+          }
+          if ((inst.arg & (EmptyOp.UNICODE_WORD_BOUNDARY | EmptyOp.UNICODE_NON_WORD_BOUNDARY))
+              != 0) {
+            hasWordBoundary = true;
+          }
+          if ((inst.arg
+                  & (EmptyOp.BEGIN_LINE
+                      | EmptyOp.END_LINE
+                      | EmptyOp.UNIX_BEGIN_LINE
+                      | EmptyOp.UNIX_END_LINE))
+              != 0) {
+            hasLineBoundary = true;
+          }
         }
-        if ((inst.arg
-                & (EmptyOp.BEGIN_LINE
-                    | EmptyOp.END_LINE
-                    | EmptyOp.UNIX_BEGIN_LINE
-                    | EmptyOp.UNIX_END_LINE))
-            != 0) {
-          hasLineBoundary = true;
-        }
+        default -> {}
       }
     }
     if (hasLineBoundary) {

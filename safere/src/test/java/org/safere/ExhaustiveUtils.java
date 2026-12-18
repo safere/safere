@@ -480,17 +480,19 @@ final class ExhaustiveUtils {
   private static void runPostfix(List<String> post, String wrapper, Consumer<String> handler) {
     Deque<String> regexps = new ArrayDeque<>();
     for (String cmd : post) {
-      int nargs = countArgs(cmd);
-      if (nargs == 0) {
-        regexps.push(cmd);
-      } else if (nargs == 1) {
-        String a = regexps.pop();
-        regexps.push("(?:" + substituteFirst(cmd, a) + ")");
-      } else if (nargs == 2) {
-        String b = regexps.pop();
-        String a = regexps.pop();
-        String result = substituteFirst(substituteFirst(cmd, a), b);
-        regexps.push("(?:" + result + ")");
+      switch (countArgs(cmd)) {
+        case 0 -> regexps.push(cmd);
+        case 1 -> {
+          String a = regexps.pop();
+          regexps.push("(?:" + substituteFirst(cmd, a) + ")");
+        }
+        case 2 -> {
+          String b = regexps.pop();
+          String a = regexps.pop();
+          String result = substituteFirst(substituteFirst(cmd, a), b);
+          regexps.push("(?:" + result + ")");
+        }
+        default -> {}
       }
     }
     if (regexps.size() != 1) {

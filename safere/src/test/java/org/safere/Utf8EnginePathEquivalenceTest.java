@@ -187,7 +187,7 @@ class Utf8EnginePathEquivalenceTest {
       }
     }
     if (all.size() <= 24) {
-      return all;
+      return List.copyOf(all);
     }
     int n = all.size();
     return List.of(

@@ -918,7 +918,8 @@ final class ReverseInnerSearch {
     List<Regexp> out = new ArrayList<>();
     Regexp node = unwrap(re);
     if (node.op != RegexpOp.CONCAT) {
-      return List.of(re);
+      out.add(re);
+      return out;
     }
     ArrayDeque<Regexp> pending = new ArrayDeque<>();
     pushChildren(node, pending);

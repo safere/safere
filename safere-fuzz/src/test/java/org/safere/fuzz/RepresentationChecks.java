@@ -210,7 +210,7 @@ final class RepresentationChecks {
       bounds.add(matcher.start(group));
       bounds.add(matcher.end(group));
     }
-    return bounds;
+    return List.copyOf(bounds);
   }
 
   static void assertLiteralSearchMatchesString(String regex, String input) {

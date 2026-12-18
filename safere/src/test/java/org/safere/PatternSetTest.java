@@ -1547,7 +1547,7 @@ class PatternSetTest {
     for (int id : result.matchIds()) {
       ids.add(id);
     }
-    return ids;
+    return List.copyOf(ids);
   }
 
   private static long ownerThreadId(PatternSet set) throws ReflectiveOperationException {
