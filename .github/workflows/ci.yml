@@ -665,8 +665,10 @@ jobs:
           manifest=safere-benchmarks/target/benchmark-corpus/manifest.json
           info=$("$engine" --build-info)
           echo "$info"
-          revision=$(git -C safere-benchmarks/cpp/build/_deps/hyperscan-*/source rev-parse HEAD)
-          jq -e --arg revision "$revision" '.revision == $revision' <<< "$info"
+          revision=$(jq -er '.revision' <<< "$info")
+          source_dir="safere-benchmarks/cpp/build/_deps/hyperscan-$revision/source"
+          actual=$(git -C "$source_dir" rev-parse HEAD)
+          test "$actual" = "$revision"
           for workload in RegexBenchmark.emailFind CompileBenchmark.compileSimple PatternSetBenchmark.anchoredMatch.16 MemoryBenchmark.compileSimple MemoryBenchmark.working.simple.8; do
             result=$("$engine" --manifest "$manifest" --smoke "$workload")
             echo "$result"
