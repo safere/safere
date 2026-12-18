@@ -647,6 +647,12 @@ void measure_trial(const json& entry, RunMode mode, Execute execute) {
   json expected = entry.value("expected", json());
   if (!expected.is_null()) {
     json actual = execute();
+    if (expected.value("type", "") == "sha256") {
+      actual = sha256_hex(actual.get_ref<const std::string&>());
+    }
+    if (expected.value("type", "") == "matchingIds") {
+      std::sort(actual.begin(), actual.end());
+    }
     if (actual != expected.at("value")) {
       throw std::runtime_error("result mismatch: expected " + expected.at("value").dump() +
                                ", got " + actual.dump());

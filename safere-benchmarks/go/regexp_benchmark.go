@@ -339,6 +339,9 @@ func validate(entry planEntry, actual any) {
 	if entry.Expected == nil {
 		return
 	}
+	if entry.Expected.Type == "sha256" {
+		actual = fmt.Sprintf("%x", sha256.Sum256([]byte(actual.(string))))
+	}
 	expected := entry.Expected.Value
 	if number, ok := expected.(float64); ok {
 		expected = int(number)

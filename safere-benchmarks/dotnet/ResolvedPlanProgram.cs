@@ -395,14 +395,30 @@ internal static class ResolvedPlanProgram
             return;
         }
 
-        prepared.Action();
         JsonNode value = expected["value"]!;
         string type = expected["type"]!.GetValue<string>();
+        if (type == "sha256" && prepared.Operation.EndsWith("RotatingUtf16", StringComparison.Ordinal))
+        {
+            int count = Int(prepared.Workload, "arguments.count");
+            var sequence = new StringBuilder(count);
+            for (int i = 0; i < count; i++)
+            {
+                prepared.Action();
+                sequence.Append(boolSink ? '1' : '0');
+            }
+            stringSink = sequence.ToString();
+        }
+        else
+        {
+            prepared.Action();
+        }
         bool matches = type switch
         {
             "boolean" => boolSink == value.GetValue<bool>(),
             "integer" => intSink == value.GetValue<long>(),
             "string" => stringSink == value.GetValue<string>(),
+            "sha256" => Equals(ActualResult(type), value.GetValue<string>()),
+            "absent" => stringSink is null,
             _ => throw new InvalidDataException(
                 $"Unsupported expected result type for {prepared.Id}: {type}")
         };
@@ -419,7 +435,10 @@ internal static class ResolvedPlanProgram
         {
             "boolean" => boolSink,
             "integer" => intSink,
-            "string" => stringSink,
+            "string" or "absent" => stringSink,
+            "sha256" when stringSink is not null =>
+                Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(stringSink)))
+                    .ToLowerInvariant(),
             _ => null
         };
 

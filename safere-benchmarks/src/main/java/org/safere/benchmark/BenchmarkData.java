@@ -45,7 +45,8 @@ public final class BenchmarkData {
               + "=<directory>; run benchmarks through the project scripts");
     }
     corpusDirectory = Path.of(configuredCorpus);
-    Path manifestPath = corpusDirectory.resolve("manifest.json");
+    Path manifestPath =
+        corpusDirectory.resolve(System.getProperty("safere.benchmark.manifest", "manifest.json"));
     try (Reader reader = Files.newBufferedReader(manifestPath, StandardCharsets.UTF_8)) {
       JsonObject manifest = new Gson().fromJson(reader, JsonObject.class);
       if (manifest.get("version").getAsInt() != 1) {

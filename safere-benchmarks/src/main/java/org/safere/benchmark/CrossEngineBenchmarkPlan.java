@@ -296,6 +296,10 @@ final class CrossEngineBenchmarkPlan {
     return switch (expected.type()) {
       case BOOLEAN -> value.getAsBoolean();
       case INTEGER -> value.getAsInt();
+      case ABSENT -> java.util.Optional.empty();
+      case SHA256 -> new BenchmarkExpectations.Digest(value.getAsString());
+      case MATCHING_IDS ->
+          value.getAsJsonArray().asList().stream().map(JsonElement::getAsInt).toList();
       case STRING -> value.getAsString();
       case STRING_LIST -> {
         List<String> values = new ArrayList<>();
@@ -316,6 +320,12 @@ final class CrossEngineBenchmarkPlan {
     }
 
     void validate(Object actual) {
+      if (workload.expected() instanceof java.util.Optional<?>) {
+        actual = java.util.Optional.ofNullable(actual);
+      }
+      if (workload.expected() instanceof BenchmarkExpectations.Digest) {
+        actual = BenchmarkExpectations.digest((String) actual);
+      }
       if (workload.expected() != null && !Objects.equals(workload.expected(), actual)) {
         throw new IllegalArgumentException(
             workload.id()

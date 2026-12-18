@@ -407,6 +407,16 @@ fn execute(prepared: &Prepared) -> Value {
 
 fn validate(entry: &Value, actual: &Value) {
     if let Some(expected) = entry.get("expected") {
+        let digest;
+        let actual = if expected["type"] == "sha256" {
+            digest = json!(format!(
+                "{:x}",
+                Sha256::digest(actual.as_str().unwrap().as_bytes())
+            ));
+            &digest
+        } else {
+            actual
+        };
         assert_eq!(
             actual,
             &expected["value"],
