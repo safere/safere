@@ -509,6 +509,9 @@ jobs:
           mvn test -pl safere-benchmarks
           --batch-mode --no-transfer-progress
 
+      - name: Validate ordinary Java trials on both scan providers
+        run: ./run-java-benchmarks.sh --fastbuild --validate
+
       - name: Smoke test Java memory benchmarks (GC profiler)
         run: |
           ./run-java-memory-benchmarks.sh \
@@ -672,6 +675,19 @@ jobs:
           "$engine" --manifest "$manifest" --list-exclusions RepeatedClassFindBenchmark.lines.1024 |
             grep -F 'findAllCount'
 
+      - name: Validate ordinary native C++ trials
+        run: |
+          status=0
+          for engine in re2_cpp pcre2_jit hyperscan; do
+            runner="safere-benchmarks/cpp/build/${engine%_cpp}_benchmark"
+            if [[ "$engine" == hyperscan && ! -x "$runner" ]]; then
+              continue
+            fi
+            python3 safere-benchmarks/scripts/check-validation.py "$engine" "$runner"
+            "$runner" --manifest safere-benchmarks/target/benchmark-corpus/manifest.json --validate || status=1
+          done
+          exit "$status"
+
       - name: Check Hyperscan platform exclusion
         if: runner.os != 'Linux' || runner.arch != 'X64'
         run: test ! -e safere-benchmarks/cpp/build/hyperscan_benchmark
@@ -719,6 +735,12 @@ jobs:
             --manifest safere-benchmarks/target/benchmark-corpus/manifest.json \
             --smoke RegexBenchmark.literalMatch
 
+      - name: Validate ordinary Go trials
+        run: |
+          runner=safere-benchmarks/go/regexp_benchmark
+          python3 safere-benchmarks/scripts/check-validation.py go_regexp "$runner"
+          "$runner" --manifest safere-benchmarks/target/benchmark-corpus/manifest.json --validate
+
       - name: Check Go planned exclusions
         run: |
           safere-benchmarks/go/regexp_benchmark \
@@ -756,6 +778,12 @@ jobs:
           cargo clippy --locked --all-targets --all-features \
             --manifest-path safere-benchmarks/rust/Cargo.toml -- -D warnings
 
+      - name: Validate ordinary Rust trials
+        run: |
+          ./run-rust-benchmarks.sh --validate
+          python3 safere-benchmarks/scripts/check-validation.py rust_regex \
+            safere-benchmarks/rust/target/release/safere-regex-benchmark
+
       - name: Smoke test Rust regex benchmarks
         run: ./run-rust-benchmarks.sh --smoke RegexBenchmark.literalMatch MemoryBenchmark.
 
@@ -781,6 +809,12 @@ jobs:
 
       - name: Smoke test .NET non-backtracking benchmarks
         run: ./run-dotnet-benchmarks.sh --smoke RegexBenchmark.literalMatch MemoryBenchmark.
+
+      - name: Validate ordinary .NET trials
+        run: |
+          runner=safere-benchmarks/dotnet/bin/Release/net8.0/SafeRE.Benchmarks.dll
+          python3 safere-benchmarks/scripts/check-validation.py dotnet_nonbacktracking dotnet "$runner"
+          dotnet "$runner" --manifest safere-benchmarks/target/benchmark-corpus/manifest.json --validate
 
       - name: Check .NET planned exclusions
         run: ./run-dotnet-benchmarks.sh --list-exclusions UnicodeCompileBenchmark

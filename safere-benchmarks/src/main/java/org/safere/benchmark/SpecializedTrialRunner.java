@@ -9,6 +9,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.function.BooleanSupplier;
+import java.util.function.IntSupplier;
 import org.openjdk.jmh.infra.Blackhole;
 import org.safere.OperationDiagnostics;
 import org.safere.Pattern;
@@ -31,11 +33,15 @@ final class SpecializedTrialRunner implements AutoCloseable {
   }
 
   static SpecializedTrialRunner prepare(String trialId) {
-    SpecializedBenchmarkPlan.Trial trial = SpecializedBenchmarkPlan.load().resolve(trialId);
+    return prepare(SpecializedBenchmarkPlan.load().resolve(trialId));
+  }
+
+  static SpecializedTrialRunner prepare(SpecializedBenchmarkPlan.Trial trial) {
     if (trial.variant() != RegexEngineVariant.SAFERE_STRING
         && trial.variant() != RegexEngineVariant.SAFERE_UTF8
         && trial.variant() != RegexEngineVariant.SAFERE_UTF8_VECTOR) {
-      throw new IllegalArgumentException("Specialized SafeRE trial has wrong variant: " + trialId);
+      throw new IllegalArgumentException(
+          "Specialized SafeRE trial has wrong variant: " + trial.id());
     }
     trial.variant().validateScanProvider();
     DeclarativeBenchmarkPlan.ExpandedWorkload workload = trial.workload();
@@ -49,8 +55,15 @@ final class SpecializedTrialRunner implements AutoCloseable {
       case ANALYZE_PATTERN -> new SpecializedTrialRunner(analyze(workload), false);
       case CACHED_ANALYSIS -> new SpecializedTrialRunner(cachedAnalysis(workload), false);
       case COMPILE_AND_ANALYZE -> new SpecializedTrialRunner(compileAndAnalyze(workload), false);
-      case DIAGNOSTICS_FIND ->
-          new SpecializedTrialRunner(diagnostics(workload, trial.variant()), true);
+      case DIAGNOSTICS_FIND -> {
+        var previous = Pattern.diagnostics();
+        try {
+          yield new SpecializedTrialRunner(diagnostics(workload, trial.variant()), true);
+        } catch (RuntimeException | Error failure) {
+          Pattern.setDiagnostics(previous);
+          throw failure;
+        }
+      }
       default ->
           throw new IllegalArgumentException(
               "Unsupported specialized operation: " + workload.operation());
@@ -69,19 +82,37 @@ final class SpecializedTrialRunner implements AutoCloseable {
     }
     PatternSet patternSet = builder.compile();
     if (workload.resultConsumption() == DeclarativeBenchmarkPlan.ResultConsumption.BOOLEAN) {
-      if (workload.expected() != null) {
-        boolean expected = workload.expected().value().getAsBoolean();
-        boolean actual = patternSet.matches(input);
-        if (actual != expected) {
-          throw new IllegalStateException(
-              workload.id() + " expected " + expected + " but got " + actual);
-        }
-      }
       return new SpecializedTrialRunner(
-          blackhole -> blackhole.consume(patternSet.matches(input)), false);
+          booleanTask(workload, () -> patternSet.matches(input)), false);
     }
     return new SpecializedTrialRunner(
         blackhole -> blackhole.consume(patternSet.match(input)), false);
+  }
+
+  // Validate the same operation the timed task uses. Keep checks and boxing out of the timed path.
+  private static Task booleanTask(
+      DeclarativeBenchmarkPlan.ExpandedWorkload workload, BooleanSupplier operation) {
+    if (workload.expected() != null) {
+      checkResult(workload, operation.getAsBoolean());
+    }
+    return blackhole -> blackhole.consume(operation.getAsBoolean());
+  }
+
+  private static void checkResult(
+      DeclarativeBenchmarkPlan.ExpandedWorkload workload, Object actual) {
+    var value = workload.expected().value();
+    Object expected =
+        switch (workload.expected().type()) {
+          case BOOLEAN -> value.getAsBoolean();
+          case INTEGER -> value.getAsInt();
+          default ->
+              throw new IllegalArgumentException(
+                  "Unsupported expected result for " + workload.id());
+        };
+    if (!expected.equals(actual)) {
+      throw new IllegalStateException(
+          workload.id() + " expected " + expected + " but got " + actual);
+    }
   }
 
   private static Task captureBounds(DeclarativeBenchmarkPlan.ExpandedWorkload workload) {
@@ -96,11 +127,18 @@ final class SpecializedTrialRunner implements AutoCloseable {
             .values();
     List<Integer> observed = new ArrayList<>();
     Utf8Matcher verification = pattern.matcher(input);
+    int actual = 0;
     while (verification.find()) {
       for (int group : groups) {
-        observed.add(verification.start(group));
-        observed.add(verification.end(group));
+        int start = verification.start(group);
+        int end = verification.end(group);
+        observed.add(start);
+        observed.add(end);
+        actual += start + (includeEnd ? end : 0);
       }
+    }
+    if (workload.expected() != null) {
+      checkResult(workload, actual);
     }
     if (!observed.equals(expectedBounds)) {
       throw new IllegalStateException(workload.id() + " capture bounds mismatch: " + observed);
@@ -123,8 +161,8 @@ final class SpecializedTrialRunner implements AutoCloseable {
   private static Task decodeFind(DeclarativeBenchmarkPlan.ExpandedWorkload workload) {
     Pattern pattern = Pattern.compile(workload.patterns().getFirst());
     byte[] bytes = BenchmarkData.get().getInputBytes(workload.inputIds().getFirst());
-    return blackhole ->
-        blackhole.consume(pattern.matcher(new String(bytes, StandardCharsets.UTF_8)).find());
+    return booleanTask(
+        workload, () -> pattern.matcher(new String(bytes, StandardCharsets.UTF_8)).find());
   }
 
   private static Task utf8Replacement(DeclarativeBenchmarkPlan.ExpandedWorkload workload) {
@@ -134,12 +172,17 @@ final class SpecializedTrialRunner implements AutoCloseable {
         Utf8Input.validated(
             stringArgument(workload, "replacement", "").getBytes(StandardCharsets.UTF_8));
     CountingSink sink = new CountingSink();
-    return blackhole -> {
-      sink.reset();
-      Utf8Matcher matcher = pattern.matcher(input);
-      matcher.replaceAll(sink, replacement);
-      blackhole.consume(sink.length());
-    };
+    IntSupplier operation =
+        () -> {
+          sink.reset();
+          Utf8Matcher matcher = pattern.matcher(input);
+          matcher.replaceAll(sink, replacement);
+          return sink.length();
+        };
+    if (workload.expected() != null) {
+      checkResult(workload, operation.getAsInt());
+    }
+    return blackhole -> blackhole.consume(operation.getAsInt());
   }
 
   private static Task findInWindow(DeclarativeBenchmarkPlan.ExpandedWorkload workload) {
@@ -151,7 +194,7 @@ final class SpecializedTrialRunner implements AutoCloseable {
             .orElseThrow();
     Utf8Input input = Utf8Input.trusted(storage, region.start(), region.end() - region.start());
     Pattern pattern = Pattern.compile(workload.patterns().getFirst());
-    return blackhole -> blackhole.consume(pattern.find(input));
+    return booleanTask(workload, () -> pattern.find(input));
   }
 
   private static Task constructUtf8(DeclarativeBenchmarkPlan.ExpandedWorkload workload) {
@@ -193,9 +236,9 @@ final class SpecializedTrialRunner implements AutoCloseable {
     if (variant != RegexEngineVariant.SAFERE_STRING) {
       Utf8Input input = utf8Input(workload);
       return switch (action) {
-        case "find" -> blackhole -> blackhole.consume(pattern.matcher(input).find());
-        case "booleanFind" -> blackhole -> blackhole.consume(pattern.find(input));
-        case "matches" -> blackhole -> blackhole.consume(pattern.matcher(input).matches());
+        case "find" -> booleanTask(workload, () -> pattern.matcher(input).find());
+        case "booleanFind" -> booleanTask(workload, () -> pattern.find(input));
+        case "matches" -> booleanTask(workload, () -> pattern.matcher(input).matches());
         default ->
             throw new IllegalArgumentException("Unknown UTF-8 diagnostics action: " + action);
       };
@@ -203,10 +246,15 @@ final class SpecializedTrialRunner implements AutoCloseable {
     String input = inputString(workload);
     String replacement = stringArgument(workload, "replacement", "");
     return switch (action) {
-      case "find" -> blackhole -> blackhole.consume(pattern.matcher(input).find());
-      case "matches" -> blackhole -> blackhole.consume(pattern.matcher(input).matches());
-      case "replaceAll" ->
-          blackhole -> blackhole.consume(pattern.matcher(input).replaceAll(replacement));
+      case "find" -> booleanTask(workload, () -> pattern.matcher(input).find());
+      case "matches" -> booleanTask(workload, () -> pattern.matcher(input).matches());
+      case "replaceAll" -> {
+        if (workload.expected() != null) {
+          throw new IllegalArgumentException(
+              "Diagnostics replaceAll requires blackholeObject consumption");
+        }
+        yield blackhole -> blackhole.consume(pattern.matcher(input).replaceAll(replacement));
+      }
       default -> throw new IllegalArgumentException("Unknown diagnostics action: " + action);
     };
   }
