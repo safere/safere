@@ -288,9 +288,9 @@ if [ "$CROSS_LANGUAGE" = true ]; then
 
   log "Extracting .NET JSONL"
   extract_jsonl "$OUTPUT_DIR/dotnet-raw.txt" "$OUTPUT_DIR/dotnet-results.jsonl"
-  grep -E '^\.NET runtime: 11\.[0-9]+\.[0-9]+$' "$OUTPUT_DIR/dotnet-raw.txt" \
+  grep -E '^\.NET runtime: 11\.0\.[0-9]+$' "$OUTPUT_DIR/dotnet-raw.txt" \
     > "$OUTPUT_DIR/dotnet-runtime.txt" || {
-    echo "ERROR: Missing .NET 11 runtime version in benchmark output" >&2
+    echo "ERROR: Missing .NET 11.0.x runtime version in benchmark output" >&2
     exit 1
   }
 
