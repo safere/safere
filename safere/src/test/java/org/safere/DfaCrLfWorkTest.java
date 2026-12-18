@@ -12,7 +12,7 @@ import java.util.List;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
-/** WorkCounter proofs that CR/LF lookahead exits fire only when an instruction reads them. */
+/** WorkCounter proofs that CR/LF line contexts keep every interior DFA transition cached. */
 @DisabledForCrosscheck("WorkCounter is an internal SafeRE API")
 @Tag("work-counter")
 class DfaCrLfWorkTest {
@@ -103,8 +103,8 @@ class DfaCrLfWorkTest {
         WorkCounter.countDfaWorkForTesting(() ->
             assertThat(anchoredFooDfa.doSearch(anchoredInput, 0, true, false).matched()).isFalse());
     assertThat(anchoredFoo.dfaUncachedSteps()).isZero();
-    // Exiting via deadState steps the general loop once before returning.
-    assertThat(anchoredFoo.units()).isLessThanOrEqualTo(1);
+    // A cached transition to the dead state leaves without a general-loop step.
+    assertThat(anchoredFoo.units()).isZero();
     DfaInvariants.check(anchoredFooDfa);
 
     String midInput =
@@ -125,8 +125,8 @@ class DfaCrLfWorkTest {
                 () -> assertThat(dfa.doSearch(s, 0, false, false).matched()).isTrue());
         assertThat(work.forwardDfaSteps()).as("/%s/ utf8=%s", regex, utf8).isGreaterThan(35_000);
         assertThat(work.dfaUncachedSteps()).as("/%s/ utf8=%s", regex, utf8).isZero();
-        // Exiting via deadState on a deferred match steps the general loop at most once on String.
-        assertThat(work.units()).as("/%s/ utf8=%s", regex, utf8).isLessThanOrEqualTo(utf8 ? 16 : 1);
+        // A cached transition to the dead state leaves the search without a general-loop step.
+        assertThat(work.units()).as("/%s/ utf8=%s", regex, utf8).isLessThanOrEqualTo(utf8 ? 16 : 0);
       }
       DfaInvariants.check(dfa);
     }
@@ -145,19 +145,88 @@ class DfaCrLfWorkTest {
   }
 
   @Test
-  void beginLinePatternsStillExitOnCr() {
-    String text = ("a".repeat(78) + "\r\n").repeat(200) + "z";
-    Prog prog = Compiler.compile(Parser.parse("(?m)^y", FLAGS));
-    Dfa dfa = new Dfa(prog, 10_000, Dfa.buildSetup(prog), false);
-    WorkCounter.DfaWork work =
-        WorkCounter.countDfaWorkForTesting(
-            () -> assertThat(dfa.doSearch(text, 0, false, false).matched()).isFalse());
-    DfaInvariants.check(dfa);
-    assertThat(work.dfaUncachedSteps()).isGreaterThanOrEqualTo(200);
+  void beginLinePatternsStayCachedAcrossCr() {
+    // (?m)^ after a CR depends on the unit after it. The DFA resolves it while consuming that
+    // unit, so the transition consuming the CR stays cached for CRLF and standalone CR alike.
+    String crlf = ("a".repeat(78) + "\r\n").repeat(200) + "z";
+    String loneCr = ("a".repeat(78) + "\r").repeat(200) + "z";
+    String lf = ("a".repeat(78) + "\n").repeat(200) + "z";
+    for (String regex : List.of("(?m)^y", "(?m)^(?:y|\\r)", "(?m)\\r^b|[a-z]\\d", "(?m)(?:^|b)y")) {
+      Prog prog = Compiler.compile(Parser.parse(regex, FLAGS));
+      Dfa.Setup setup = Dfa.buildSetup(prog);
+      for (boolean utf8 : new boolean[] {false, true}) {
+        Dfa dfaLf = new Dfa(prog, 10_000, setup, false);
+        WorkCounter.DfaWork lfWork =
+            WorkCounter.countDfaWorkForTesting(
+                () -> dfaLf.doSearch(scanner(lf, utf8), 0, false, false));
+        for (String text : List.of(crlf, loneCr)) {
+          Dfa dfa = new Dfa(prog, 10_000, setup, false);
+          InputScanner s = scanner(text, utf8);
+          Dfa.SearchResult[] result = new Dfa.SearchResult[1];
+          WorkCounter.DfaWork work =
+              WorkCounter.countDfaWorkForTesting(
+                  () -> result[0] = dfa.doSearch(s, 0, false, false));
+          DfaInvariants.check(dfa);
+          String where = String.format("/%s/ utf8=%s cr=%s", regex, utf8, text.equals(loneCr));
+          assertThat(result[0]).as(where).isNotNull();
+          assertThat(result[0].matched()).as(where).isFalse();
+          assertThat(work.forwardDfaSteps()).as(where).isGreaterThan(15_000);
+          assertThat(work.dfaUncachedSteps())
+              .as(where)
+              .isLessThanOrEqualTo(4)
+              .isLessThanOrEqualTo(lfWork.dfaUncachedSteps() + 2);
+          assertThat(work.units()).as(where).isLessThanOrEqualTo(utf8 ? 32 : 8);
+        }
+      }
+    }
   }
 
   @Test
-  void reverseCrNeverUncachedAndLfUncachedOnlyForOriginalMultilineDollar() {
+  void crLfMultilineFindAllStaysCachedAndLinear() {
+    Prog prog = Compiler.compile(Parser.parse("(?m)^\\w+$", FLAGS));
+    Dfa.Setup setup = Dfa.buildSetup(prog);
+    long[] uncached = new long[2];
+    long[] total = new long[2];
+    int[] sizes = {32 * 1024, 64 * 1024};
+    for (int i = 0; i < sizes.length; i++) {
+      StringBuilder sb = new StringBuilder();
+      for (int line = 0; sb.length() < sizes[i]; line++) {
+        sb.append(line % 7 == 0 ? "two words" : "word" + line).append("\r\n");
+      }
+      String text = sb.toString();
+      Dfa dfa = new Dfa(prog, 10_000, setup, false);
+      int[] matches = new int[1];
+      WorkCounter.DfaWork work =
+          WorkCounter.countDfaWorkForTesting(() -> {
+            int from = 0;
+            while (from <= text.length()) {
+              Dfa.SearchResult r = dfa.doSearch(text, from, false, false);
+              assertThat(r).isNotNull();
+              if (!r.matched()) {
+                break;
+              }
+              matches[0]++;
+              from = r.pos() + 1;
+            }
+          });
+      DfaInvariants.check(dfa);
+      java.util.regex.Matcher jdk = java.util.regex.Pattern.compile("(?m)^\\w+$").matcher(text);
+      int expected = 0;
+      while (jdk.find()) {
+        expected++;
+      }
+      assertThat(matches[0]).isEqualTo(expected);
+      uncached[i] = work.dfaUncachedSteps();
+      total[i] = work.totalWork();
+      assertThat(work.dfaUncachedSteps()).as("n=%s", sizes[i]).isLessThanOrEqualTo(4);
+      assertThat(work.units()).as("n=%s", sizes[i]).isLessThanOrEqualTo(8);
+    }
+    assertThat(uncached[1]).isEqualTo(uncached[0]);
+    assertThat((double) total[1] / total[0]).isLessThanOrEqualTo(2.1);
+  }
+
+  @Test
+  void reverseCrLfTransitionsStayCached() {
     String text = ("a".repeat(40) + "\r\n").repeat(200) + "abc";
     // Reverse DFAs without reversed BEGIN_LINE never take uncached steps on interior CR or LF.
     for (String regex : List.of("(?m)^(?s:.+)abc", "(?s:.+)abc\\z", "(?s:.+)foo\\d+$")) {
@@ -179,19 +248,23 @@ class DfaCrLfWorkTest {
       }
     }
 
-    // Original (?m)$ compiles to reversed BEGIN_LINE, so LF preceded by CR remains uncached.
+    // Original (?m)$ compiles to reversed BEGIN_LINE, which is resolved one transition later, so
+    // an LF preceded by CR stays cached too.
     String liveText = ("a".repeat(20) + "\r\n").repeat(200) + "abc";
     Dfa reverseLive = Pattern.compile("(?m)(?s:.+)abc$").reverseDfa();
     assertThat(reverseLive).isNotNull();
-    WorkCounter.DfaWork liveWork =
-        WorkCounter.countDfaWorkForTesting(() -> {
-          Dfa.SearchResult result =
-              reverseLive.doSearchReverse(
-                  new StringInputScanner(liveText), liveText.length(), 0, true, true, 10_000);
-          assertThat(result).isNotNull();
-        });
-    DfaInvariants.check(reverseLive);
-    assertThat(liveWork.dfaUncachedSteps()).isGreaterThanOrEqualTo(200);
+    for (boolean utf8 : new boolean[] {false, true}) {
+      InputScanner s = scanner(liveText, utf8);
+      WorkCounter.DfaWork liveWork =
+          WorkCounter.countDfaWorkForTesting(() -> {
+            Dfa.SearchResult result = reverseLive.doSearchReverse(s, s.length(), 0, true, true);
+            assertThat(result).isNotNull();
+            assertThat(result.matched()).isTrue();
+            assertThat(result.pos()).isZero();
+          });
+      DfaInvariants.check(reverseLive);
+      assertThat(liveWork.dfaUncachedSteps()).as("utf8=%s", utf8).isLessThanOrEqualTo(4);
+    }
   }
 
   private static InputScanner scanner(String text, boolean utf8) {
