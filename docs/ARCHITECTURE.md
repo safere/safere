@@ -141,7 +141,7 @@ choices in the code, not API guarantees.
 
 | Strategy | Purpose |
 |---|---|
-| Literal, character-class, and keyword paths | Execute recognized pattern shapes directly |
+| Literal and character-class paths | Execute recognized pattern shapes directly |
 | Prefix/start acceleration | Skip positions that cannot start a match |
 | Reverse-inner search | Scan for a required inner literal, locate the prefix start backward, and confirm with the forward DFA |
 | OnePass | Match an unambiguous program with captures in one pass |

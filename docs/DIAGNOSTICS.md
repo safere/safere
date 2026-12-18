@@ -265,6 +265,11 @@ arithmetically from exact group-zero bounds without running a capture engine (co
 `MatchStrategy` should handle `FIXED_OFFSET` or include a `default` branch; it is reported only
 as a capture strategy, never as a boundary strategy, auxiliary participation, or strategy decision.
 
+`MatchStrategy.KEYWORD` and `PatternCapability.KEYWORD_MATCH` are deprecated and no longer
+reported: SafeRE has no dedicated keyword-alternation engine, so keyword alternations run on the
+general engines and report their boundary strategy (typically `DFA` or `CHARACTER_CLASS`). Both
+enum constants remain in place for source and binary compatibility.
+
 ### Golden strategy tests
 
 The immutable event fields can also serve as golden expectations for benchmark patterns and

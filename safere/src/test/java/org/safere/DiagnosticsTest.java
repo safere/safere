@@ -441,7 +441,6 @@ class DiagnosticsTest {
         EnginePathOptions.builder()
             .literalFastPaths(false)
             .charClassMatchFastPaths(false)
-            .keywordAlternationFastPath(false)
             .shiftDfa(false)
             .onePass(false)
             .dfa(false)
@@ -456,7 +455,6 @@ class DiagnosticsTest {
         EnginePathOptions.builder()
             .literalFastPaths(false)
             .charClassMatchFastPaths(false)
-            .keywordAlternationFastPath(false)
             .shiftDfa(false)
             .onePass(false)
             .dfa(false)
@@ -771,7 +769,6 @@ class DiagnosticsTest {
             .literalFastPaths(false)
             .charClassMatchFastPaths(false)
             .charClassReplacementFastPath(false)
-            .keywordAlternationFastPath(false)
             .shiftDfa(false)
             .onePass(false)
             .dfa(false)
@@ -1262,7 +1259,6 @@ class DiagnosticsTest {
         EnginePathOptions.builder()
             .literalFastPaths(false)
             .charClassMatchFastPaths(false)
-            .keywordAlternationFastPath(false)
             .startAcceleration(false)
             .onePass(false)
             .bitState(false)
@@ -1458,24 +1454,12 @@ class DiagnosticsTest {
   }
 
   @Test
-  void keywordAlternationReportsKeywordStrategy() {
-    Pattern.setDiagnostics(diagnostics);
-    Pattern pattern = Pattern.compile("(?i)\\b(error|warning|timeout|failed)\\b");
-
-    assertThat(pattern.matcher("Info: Warning").find()).isTrue();
-
-    assertThat(operationsFor(pattern).getFirst().boundaryStrategy())
-        .isEqualTo(MatchStrategy.KEYWORD);
-  }
-
-  @Test
   void largeInputBypassesBitStateAndReportsNfaFallback() {
     Pattern.setDiagnostics(diagnostics);
     EnginePathOptions exactOnly =
         EnginePathOptions.builder()
             .literalFastPaths(false)
             .charClassMatchFastPaths(false)
-            .keywordAlternationFastPath(false)
             .shiftDfa(false)
             .onePass(false)
             .dfa(false)
@@ -1554,7 +1538,6 @@ class DiagnosticsTest {
         EnginePathOptions.builder()
             .literalFastPaths(false)
             .charClassMatchFastPaths(false)
-            .keywordAlternationFastPath(false)
             .onePass(false)
             .dfa(false)
             .build();
@@ -1850,17 +1833,22 @@ class DiagnosticsTest {
           assertThat(event.captureMode()).isEqualTo(CaptureMode.NONE);
         });
 
-    Pattern anchoredKeywordPattern = Pattern.compile("(?is).*\\b(you|your)\\b.*");
-    assertThat(anchoredKeywordPattern.matcher("nothing matching here").find()).isFalse();
+    Pattern wholeInputKeywordPattern = Pattern.compile("(?is).*\\b(you|your)\\b.*");
+    assertThat(wholeInputKeywordPattern.matcher("nothing matching here").find()).isFalse();
     Pattern unanchoredKeywordPattern = Pattern.compile("(?i)\\b(you|your)\\b");
     assertThat(unanchoredKeywordPattern.matcher("nothing matching here").find()).isFalse();
 
-    for (Pattern pattern : List.of(anchoredKeywordPattern, unanchoredKeywordPattern)) {
+    // The whole-input form rejects on its required class; the other form runs the forward DFA.
+    for (Pattern pattern : List.of(wholeInputKeywordPattern, unanchoredKeywordPattern)) {
       assertThat(operationsFor(pattern))
           .singleElement()
           .satisfies(event -> {
             assertThat(event.outcome()).isEqualTo(MatchOutcome.NO_MATCH);
-            assertThat(event.boundaryStrategy()).isEqualTo(MatchStrategy.KEYWORD);
+            assertThat(event.boundaryStrategy())
+                .isEqualTo(
+                    pattern == wholeInputKeywordPattern
+                        ? MatchStrategy.CHARACTER_CLASS
+                        : MatchStrategy.DFA);
             assertThat(event.captureStrategy()).isEqualTo(MatchStrategy.NONE);
             assertThat(event.captureMode()).isEqualTo(CaptureMode.NONE);
           });

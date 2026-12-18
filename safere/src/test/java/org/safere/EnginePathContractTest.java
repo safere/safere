@@ -306,6 +306,7 @@ class EnginePathContractTest {
         || utf8.contains("L" + ENGINE_PATH_OPTIONS_INTERNAL + "$");
   }
 
+  @SuppressWarnings("deprecation") // KEYWORD is retained for compatibility and never reported.
   private static void assertEventMatchesContract(
       String regex,
       PatternAnalysis analysis,
@@ -357,10 +358,7 @@ class EnginePathContractTest {
               .contains(PatternCapability.CHARACTER_CLASS_MATCH);
         }
       }
-      case KEYWORD ->
-          assertThat(analysis.capabilities())
-              .as("/%s/ %s", regex, event)
-              .contains(PatternCapability.KEYWORD_MATCH);
+      case KEYWORD -> throw new AssertionError("Deprecated KEYWORD strategy is no longer reported");
       case ONE_PASS ->
           assertThat(analysis.capabilities())
               .as("/%s/ %s", regex, event)
@@ -504,20 +502,6 @@ class EnginePathContractTest {
                               MatchStrategy.CHARACTER_CLASS, StrategyRole.CANDIDATE_VERIFICATION));
                   assertThat(event.boundaryStrategy()).isNotEqualTo(MatchStrategy.NONE);
                 })));
-
-    map.put(
-        EnginePath.KEYWORD_ALTERNATION_FAST_PATH,
-        List.of(
-            new ConformanceCase(
-                "word-bounded keyword alternation",
-                "(?i)\\b(you|your)\\b",
-                p -> runFindAllGroups(p, "say your name"),
-                obs ->
-                    assertThat(obs.singleEvent().boundaryStrategy())
-                        .isEqualTo(MatchStrategy.KEYWORD),
-                obs ->
-                    assertThat(obs.singleEvent().boundaryStrategy())
-                        .isNotEqualTo(MatchStrategy.KEYWORD))));
 
     map.put(
         EnginePath.START_ACCELERATION,
@@ -711,17 +695,6 @@ class EnginePathContractTest {
                 obs ->
                     assertThat(obs.singleEvent().boundaryStrategy())
                         .isNotEqualTo(MatchStrategy.NONE))));
-
-    map.put(
-        EnginePath.KEYWORD_ALTERNATION_FAST_PATH,
-        List.of(
-            new UnsupportedCase(
-                "non-literal branch declines keyword runner",
-                "\\b(you|\\d+)\\b",
-                p -> runFindAllGroups(p, "say 42"),
-                obs ->
-                    assertThat(obs.singleEvent().boundaryStrategy())
-                        .isNotEqualTo(MatchStrategy.KEYWORD))));
 
     map.put(
         EnginePath.START_ACCELERATION,

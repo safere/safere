@@ -48,16 +48,6 @@ record EnginePathContract(
               EnumSet.of(ResultAuthority.REPLACEMENT_RESULT),
               EnumSet.of(SemanticGuard.SIMPLE_REPLACEMENT, SemanticGuard.WHOLE_PATTERN_SHAPE)),
           new EnginePathContract(
-              EnginePath.KEYWORD_ALTERNATION_FAST_PATH,
-              EnginePathRole.GUARDED_OPTIMIZATION,
-              EnumSet.of(
-                  ResultAuthority.NO_MATCH,
-                  ResultAuthority.GROUP_ZERO,
-                  ResultAuthority.CAPTURES,
-                  ResultAuthority.SEARCH_CURSOR),
-              EnumSet.of(
-                  SemanticGuard.WHOLE_PATTERN_SHAPE, SemanticGuard.LEFTMOST_FIRST_EQUIVALENT)),
-          new EnginePathContract(
               EnginePath.START_ACCELERATION,
               EnginePathRole.FILTER,
               EnumSet.of(ResultAuthority.CANDIDATE_START),

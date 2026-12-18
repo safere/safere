@@ -21,7 +21,6 @@ final class EnginePathTestSupport {
           .literalFastPaths(false)
           .charClassMatchFastPaths(false)
           .charClassReplacementFastPath(false)
-          .keywordAlternationFastPath(false)
           .startAcceleration(false)
           .shiftDfa(false)
           .onePass(false)
@@ -67,7 +66,6 @@ final class EnginePathTestSupport {
         path != EnginePath.LITERAL_FAST_PATHS && base.literalFastPaths(),
         path != EnginePath.CHAR_CLASS_MATCH_FAST_PATHS && base.charClassMatchFastPaths(),
         path != EnginePath.CHAR_CLASS_REPLACEMENT_FAST_PATH && base.charClassReplacementFastPath(),
-        path != EnginePath.KEYWORD_ALTERNATION_FAST_PATH && base.keywordAlternationFastPath(),
         path != EnginePath.START_ACCELERATION && base.startAcceleration(),
         path != EnginePath.SHIFT_DFA && base.shiftDfa(),
         path != EnginePath.ONE_PASS && base.onePass(),
@@ -122,7 +120,6 @@ final class EnginePathTestSupport {
                 .literalFastPaths(false)
                 .charClassMatchFastPaths(false)
                 .charClassReplacementFastPath(false)
-                .keywordAlternationFastPath(false)
                 .shiftDfa(false)
                 .onePass(false)
                 .bitState(false)
@@ -135,7 +132,6 @@ final class EnginePathTestSupport {
                 .literalFastPaths(false)
                 .charClassMatchFastPaths(false)
                 .charClassReplacementFastPath(false)
-                .keywordAlternationFastPath(false)
                 .startAcceleration(false)
                 .shiftDfa(false)
                 .onePass(false)

@@ -9,6 +9,12 @@ package org.safere;
 public enum PatternCapability {
   LITERAL_MATCH,
   CHARACTER_CLASS_MATCH,
+  /**
+   * No longer reported: SafeRE has no dedicated keyword-alternation engine.
+   *
+   * @deprecated retained for source and binary compatibility; no pattern reports it
+   */
+  @Deprecated
   KEYWORD_MATCH,
   ONE_PASS_PRIMARY,
   ONE_PASS_CAPTURE_EXTRACTION,
