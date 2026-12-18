@@ -76,9 +76,15 @@ checkout. Start with a clean checkout if a host build left CMake caches with
 absolute paths.
 The first build needs network access to fetch project dependencies.
 
-The image includes the Java, C++, Go, Rust, and .NET 11 toolchains, plus Boost and OpenSSL
-headers and Ragel for Hyperscan on Linux x86-64. To check the bundled
-benchmark suites and the repo-assist helpers inside the container, run
+The image includes the Java, C++, Go, Rust, and .NET 11 toolchains, plus
+Boost and OpenSSL headers and Ragel for Hyperscan on Linux x86-64.
+Docker copies the .NET 11 SDK and runtime from Microsoft's
+`mcr.microsoft.com/dotnet/sdk:11.0` image into `/usr/share/dotnet`. Look there
+for .NET license notices. Ubuntu package notices are under
+`/usr/share/doc/<package>/copyright`.
+
+To check the bundled benchmark suites and the repo-assist helpers inside
+the container, run
 
 ```bash
 ./collect-benchmark-results.sh --smoke --cross-language --skip-openjdk-regex
