@@ -252,6 +252,10 @@ matches Rust's behavior, with these intended differences:
 - Java's `\Q...\E` quoting is supported. Rust rejects that escape syntax.
 - A hyphen before a nested class can be literal. `[a-[b]]` matches `a`, `-`,
   and `b`. This agrees with observed JDK 26.0.2 behavior. Rust rejects it.
+- Rust recognizes `--` as set difference and `~~` as symmetric difference.
+  In `[a&&--b]`, Rust intersects `{a}` with the empty set before subtracting
+  `{b}`, so the class matches nothing. Our grammar treats `--b` as the range
+  from `-` through `b`, so the intersection matches `a`.
 
 This describes the compared intersection cases, not equivalence between the
 two engines' complete character-class dialects. The rules above define the
