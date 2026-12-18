@@ -115,6 +115,7 @@ public final class Pattern implements Serializable {
 
   private final String pattern;
   private final int flags;
+  private final transient int parseFlags;
   private final transient Prog prog;
 
   /**
@@ -349,6 +350,7 @@ public final class Pattern implements Serializable {
   private Pattern(
       String pattern,
       int flags,
+      int parseFlags,
       Prog prog,
       Compiler.Prepared prepared,
       Regexp ast,
@@ -361,6 +363,7 @@ public final class Pattern implements Serializable {
     this.patternId = nextPatternId();
     this.pattern = pattern;
     this.flags = flags;
+    this.parseFlags = parseFlags;
     this.prog = prog;
     if (enginePathOptions.dfa() && !prog.hasPreviousMatchEnd() && prog.numLoopRegs() > 0) {
       int emptyStopBudget =
@@ -542,7 +545,10 @@ public final class Pattern implements Serializable {
               reverseInnerTailReject(reverseInnerSearch, reject),
               prog.numCaptures());
     }
+  }
 
+  /** Called after construction, and after cache publication for a PatternSet member. */
+  void notifyCompiled() {
     SafeReMatchDiagnostics listener = diagnostics();
     if (SafeReMatchDiagnostics.isEnabled(listener)) {
       listener.onPatternCompiled(new PatternCompiledEvent(descriptor()));
@@ -734,16 +740,59 @@ public final class Pattern implements Serializable {
     return compile(regex, flags, EnginePathOptions.allEnabled(), minInputUnits);
   }
 
+  /**
+   * Compiles an already-validated {@link PatternSet} member using {@link ParseFlags#NEVER_CAPTURE},
+   * suppressing duplicate parse-time diagnostics and honoring {@code maxInst}.
+   */
+  static Pattern compileForPatternSet(String regex, int effectiveFlags, int maxInst) {
+    int parseFlags = toParseFlags(effectiveFlags) | ParseFlags.NEVER_CAPTURE;
+    return compileInternal(
+        regex,
+        effectiveFlags,
+        effectiveFlags,
+        parseFlags,
+        maxInst,
+        false,
+        EnginePathOptions.allEnabled(),
+        ReverseInnerSearch.RI_MIN_INPUT);
+  }
+
   private static Pattern compile(
       String regex, int flags, EnginePathOptions enginePathOptions, int reverseInnerMinInputUnits) {
     validateFlags(flags);
     Objects.requireNonNull(enginePathOptions, "enginePathOptions");
     int effectiveFlags = effectiveFlags(flags);
     int parseFlags = toParseFlags(effectiveFlags);
-    Parser.ParseResult parsed = Parser.parsePattern(regex, parseFlags);
+    Pattern result =
+        compileInternal(
+            regex,
+            flags,
+            effectiveFlags,
+            parseFlags,
+            Compiler.DEFAULT_MAX_INST,
+            true,
+            enginePathOptions,
+            reverseInnerMinInputUnits);
+    result.notifyCompiled();
+    return result;
+  }
+
+  private static Pattern compileInternal(
+      String regex,
+      int flags,
+      int effectiveFlags,
+      int parseFlags,
+      int maxInst,
+      boolean emitParseDiagnostics,
+      EnginePathOptions enginePathOptions,
+      int reverseInnerMinInputUnits) {
+    Parser.ParseResult parsed =
+        emitParseDiagnostics
+            ? Parser.parsePattern(regex, parseFlags)
+            : Parser.parsePatternWithoutDiagnostics(regex, parseFlags);
     Regexp re = parsed.regexp();
     Compiler.Prepared prepared = Compiler.prepare(re);
-    Prog compiled = Compiler.compile(prepared, false);
+    Prog compiled = Compiler.compile(prepared, false, false, maxInst);
     if (compiled == null) {
       throw new PatternSyntaxException("compiled program too large", regex, -1);
     }
@@ -774,6 +823,7 @@ public final class Pattern implements Serializable {
     return new Pattern(
         regex,
         effectiveFlags,
+        parseFlags,
         compiled,
         prepared,
         re,
@@ -2776,7 +2826,7 @@ public final class Pattern implements Serializable {
   }
 
   private Regexp reparseAst() {
-    return Parser.parseWithoutDiagnostics(pattern, toParseFlags(flags));
+    return Parser.parseWithoutDiagnostics(pattern, parseFlags);
   }
 
   /** Reparses and returns the source AST (not retained after construction), for tests. */

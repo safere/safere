@@ -180,7 +180,17 @@ final class Parser {
    * Pattern} rebuilds a transient AST lazily after dropping the original.
    */
   static Regexp parseWithoutDiagnostics(String pattern, int flags) {
-    return new Parser(pattern, flags).doParse();
+    return parsePatternWithoutDiagnostics(pattern, flags).regexp();
+  }
+
+  /**
+   * Reparses an already-validated pattern and retains source-pattern search-policy metadata without
+   * emitting parse-time diagnostics. Used when {@link PatternSet} lazily compiles a validated
+   * member pattern for fallback matching.
+   */
+  static ParseResult parsePatternWithoutDiagnostics(String pattern, int flags) {
+    Parser p = new Parser(pattern, flags);
+    return new ParseResult(p.doParse(), p.hasSupplementary);
   }
 
   /**

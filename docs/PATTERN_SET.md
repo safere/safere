@@ -47,6 +47,11 @@ Choose an anchor mode when creating the builder:
 | `ANCHOR_START` | A pattern must match from the beginning. |
 | `ANCHOR_BOTH` | A pattern must match the entire input. |
 
-The shared DFA normally checks the patterns in one pass. If its state budget
-is exhausted, SafeRE falls back to checking individual patterns with the NFA.
-Matching remains linear in input length for a fixed set of patterns.
+The shared DFA normally checks DFA-compatible patterns in one pass. Patterns
+that require exact matching after simplification (such as consuming grapheme
+clusters `\X` or the previous-match boundary `\G`) run individually alongside
+the shared DFA, and matching indices are merged in ascending order. If the DFA
+state budget is exhausted, SafeRE falls back to checking individual patterns.
+Fallback `Pattern` instances are compiled lazily on first use with
+`PatternSet`'s non-capturing parse flags and cached across calls. Matching
+remains linear in input length for a fixed set of patterns.

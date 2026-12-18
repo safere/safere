@@ -12,6 +12,7 @@ import java.lang.ref.SoftReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -130,6 +131,152 @@ class PatternSetTest {
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessage("compiled pattern set too large");
       }
+    }
+
+    @Test
+    void compileRejectsExactAndMixedProgramsExceedingInstructionLimit() {
+      for (PatternSet.Anchor anchor : PatternSet.Anchor.values()) {
+        PatternSet.Builder exactOnlyTiny = new PatternSet.Builder(anchor);
+        exactOnlyTiny.add("\\X");
+        exactOnlyTiny.add("\\Ga");
+        assertThatThrownBy(() -> exactOnlyTiny.compile(PatternSet.DEFAULT_MAX_DFA_STATES, 3))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("compiled pattern set too large");
+
+        PatternSet.Builder mixedTiny = new PatternSet.Builder(anchor);
+        mixedTiny.add("abcd");
+        mixedTiny.add("\\X");
+        assertThatThrownBy(() -> mixedTiny.compile(PatternSet.DEFAULT_MAX_DFA_STATES, 3))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("compiled pattern set too large");
+
+        // Exact boundary: DFA part consumes the whole budget, leaving zero for the exact member;
+        // dfaSize + exactSize passes while dfaSize + exactSize - 1 fails.
+        PatternSet.Builder dfaOnly = new PatternSet.Builder(anchor);
+        dfaOnly.add("abcd");
+        int dfaSize = dfaOnly.compile().prog().size();
+        int exactSize = Pattern.compile("\\X").prog().size();
+        PatternSet.Builder exactFit = new PatternSet.Builder(anchor);
+        exactFit.add("abcd");
+        exactFit.add("\\X");
+        List<Integer> expectedFit =
+            anchor == PatternSet.Anchor.ANCHOR_BOTH ? List.of(0) : List.of(0, 1);
+        assertThat(
+                exactFit
+                    .compile(PatternSet.DEFAULT_MAX_DFA_STATES, dfaSize + exactSize)
+                    .match("abcd"))
+            .isEqualTo(expectedFit);
+
+        PatternSet.Builder oneShort = new PatternSet.Builder(anchor);
+        oneShort.add("abcd");
+        oneShort.add("\\X");
+        assertThatThrownBy(
+                () -> oneShort.compile(PatternSet.DEFAULT_MAX_DFA_STATES, dfaSize + exactSize - 1))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("compiled pattern set too large");
+
+        PatternSet.Builder exactZeroRemaining = new PatternSet.Builder(anchor);
+        exactZeroRemaining.add("abcd");
+        exactZeroRemaining.add("\\X");
+        assertThatThrownBy(
+                () -> exactZeroRemaining.compile(PatternSet.DEFAULT_MAX_DFA_STATES, dfaSize))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("compiled pattern set too large");
+
+        // Second exact member hitting remainingInst == 0 after the first consumes the budget.
+        PatternSet.Builder secondExactZero = new PatternSet.Builder(anchor);
+        secondExactZero.add("\\X");
+        secondExactZero.add("\\Ga");
+        assertThatThrownBy(
+                () -> secondExactZero.compile(PatternSet.DEFAULT_MAX_DFA_STATES, exactSize))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("compiled pattern set too large");
+
+        // Negative and zero budgets fail closed for exact-only sets.
+        for (int badBudget : new int[] {0, -1}) {
+          PatternSet.Builder invalidBudget = new PatternSet.Builder(anchor);
+          invalidBudget.add("\\X");
+          assertThatThrownBy(
+                  () -> invalidBudget.compile(PatternSet.DEFAULT_MAX_DFA_STATES, badBudget))
+              .isInstanceOf(IllegalArgumentException.class)
+              .hasMessage("compiled pattern set too large");
+        }
+      }
+
+      String exactLarge = "\\X[ab]" + "c".repeat(550_000);
+      String dfaLarge = "[de]" + "f".repeat(550_000);
+      String prevMatchLarge = "\\G[de]" + "f".repeat(550_000);
+      PatternSet.Builder mixedOverDefault = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      mixedOverDefault.add(exactLarge);
+      mixedOverDefault.add(dfaLarge);
+      assertThatThrownBy(mixedOverDefault::compile)
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessage("compiled pattern set too large");
+
+      PatternSet.Builder exactOverDefault = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      exactOverDefault.add(exactLarge);
+      exactOverDefault.add(prevMatchLarge);
+      assertThatThrownBy(exactOverDefault::compile)
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessage("compiled pattern set too large");
+    }
+
+    @Test
+    void largeMaxInstDoesNotOverflowFallbackWalkBudget() {
+      for (int maxInst : new int[] {536_870_908, 600_000_000}) {
+        PatternSet.Builder b = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+        b.add("\\X");
+        b.add("a");
+        PatternSet set = b.compile(1, maxInst);
+        assertThat(set.match("a")).containsExactly(0, 1);
+      }
+    }
+
+    @Test
+    void eliminatedExactOperatorDoesNotDoubleSimplify() {
+      // Single-pass Simplifier expands (?:a*){1000} after stripping NON_CAPTURE without coalescing
+      // the 1,000 copies, exceeding DEFAULT_MAX_INST. Double-simplifying would collapse it during
+      // compile() and then fail during lazy fallback compilation on match().
+      for (String eliminated : List.of("\\X{0}", "\\G{0}")) {
+        String regex = "(?:a*){1000}".repeat(1_100) + eliminated;
+        PatternSet.Builder b = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+        b.add(regex);
+        b.add("b");
+        assertThatThrownBy(() -> b.compile(1))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("compiled pattern set too large");
+      }
+
+      // Conversely, a valid repeat-of-unsatisfiable pattern with \X{0} must not hit Walker's
+      // 1,000,000-visit cap via a second Simplifier pass on the expanded QUEST/CONCAT DAG.
+      String validDag = "(?:" + "[a&&b]".repeat(1_200) + "){0,1000}\\X{0}";
+      assertThat(Pattern.compile(validDag).matcher("abc").find()).isTrue();
+      PatternSet.Builder validBuilder = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      validBuilder.add(validDag);
+      validBuilder.add("b");
+      PatternSet validSet = validBuilder.compile();
+      assertThat(validSet.match("abc")).containsExactly(0, 1);
+      assertThat(validSet.cachedFallbackPattern(0)).isNull();
+    }
+
+    @Test
+    void compilePartitionIsStackSafeForDeeplyNestedPatterns() {
+      String deep = "(".repeat(2_000) + "abc" + ")".repeat(2_000);
+      String deepEliminated = "(".repeat(2_000) + "\\X{0}" + ")".repeat(2_000);
+      PatternSet.Builder b = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      b.add(deep);
+      b.add(deepEliminated);
+      b.add("\\Xz");
+      PatternSet set = b.compile();
+
+      assertThat(set.prog()).isNotNull();
+      assertThat(set.cachedFallbackPattern(0)).isNull();
+      assertThat(set.cachedFallbackPattern(1)).isNull();
+      assertThat(set.cachedFallbackPattern(2)).isNull();
+      assertThat(set.match("abc")).containsExactly(0, 1);
+      assertThat(set.cachedFallbackPattern(0)).isNull();
+      assertThat(set.cachedFallbackPattern(1)).isNull();
+      assertThat(set.cachedFallbackPattern(2)).isNotNull();
     }
   }
 
@@ -949,11 +1096,550 @@ class PatternSetTest {
     void fallbackOnlyPatternSetDoesNotCreateDfaCache() {
       PatternSet.Builder b = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
       b.add("\\X");
-      b.add("foo");
+      b.add("\\Ga");
       PatternSet set = b.compile();
 
-      assertThat(set.match("foo")).containsExactly(0, 1);
+      assertThat(set.prog()).isNull();
+      assertThat(set.dfaSetup()).isNull();
       assertThat(set.cachedDfa()).isNull();
+      assertThat(set.cachedFallbackPattern(0)).isNull();
+      assertThat(set.cachedFallbackPattern(1)).isNull();
+
+      assertThat(set.match("ab")).containsExactly(0, 1);
+      assertThat(set.cachedDfa()).isNull();
+      assertThat(set.cachedFallbackPattern(0)).isNotNull();
+      assertThat(set.cachedFallbackPattern(1)).isNotNull();
+      assertThat(set.match("ba")).containsExactly(0);
+      assertThat(set.match("")).isEmpty();
+    }
+
+    @Test
+    void nullTextThrowsWithoutInitializingFallbackCache() {
+      PatternSet.Builder b = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      b.add("\\X");
+      b.add("\\Ga");
+      PatternSet set = b.compile();
+
+      assertThatThrownBy(() -> set.match(null)).isInstanceOf(NullPointerException.class);
+      assertThatThrownBy(() -> set.matches(null)).isInstanceOf(NullPointerException.class);
+      assertThat(set.cachedFallbackPattern(0)).isNull();
+      assertThat(set.cachedFallbackPattern(1)).isNull();
+    }
+
+    @Test
+    void mixedExactAndOrdinaryMembersKeepOrdinaryMembersOnDfa() {
+      PatternSet.Builder b = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      b.add("\\X"); // 0: exact
+      b.add("foo"); // 1: DFA
+      b.add("\\Ga"); // 2: exact
+      b.add("bar\\d+"); // 3: DFA
+      b.add("\\b{g}z"); // 4: DFA (boundary-only grapheme assertion)
+      PatternSet set = b.compile();
+
+      assertThat(set.prog()).isNotNull();
+      assertThat(set.prog().hasGraphemeClusterInstruction()).isFalse();
+      assertThat(set.prog().hasPreviousMatchEnd()).isFalse();
+      assertThat(set.prog().hasGraphemeSemantics()).isTrue();
+      for (int i = 0; i < set.size(); i++) {
+        assertThat(set.cachedFallbackPattern(i)).isNull();
+      }
+
+      // matches() returns early when the DFA matches, without compiling exact members.
+      assertThat(set.matches("foo")).isTrue();
+      assertThat(set.cachedDfa()).isNotNull();
+      for (int i = 0; i < set.size(); i++) {
+        assertThat(set.cachedFallbackPattern(i)).isNull();
+      }
+
+      // match() runs exact members alongside the DFA and leaves ordinary members uncompiled.
+      List<Integer> merged = set.match("a foo bar7 z");
+      assertThat(merged).containsExactly(0, 1, 2, 3, 4);
+      assertThatThrownBy(() -> merged.add(99)).isInstanceOf(UnsupportedOperationException.class);
+      Pattern firstGrapheme = set.cachedFallbackPattern(0);
+      Pattern firstPrevMatch = set.cachedFallbackPattern(2);
+      assertThat(firstGrapheme).isNotNull();
+      assertThat(firstPrevMatch).isNotNull();
+      assertThat(set.cachedFallbackPattern(1)).isNull();
+      assertThat(set.cachedFallbackPattern(3)).isNull();
+      assertThat(set.cachedFallbackPattern(4)).isNull();
+
+      // Repeated calls reuse the cached exact fallback patterns.
+      assertThat(set.match("e\u0301")).containsExactly(0);
+      assertThat(set.match("")).isEmpty();
+      assertThat(set.cachedFallbackPattern(0)).isSameAs(firstGrapheme);
+      assertThat(set.cachedFallbackPattern(2)).isSameAs(firstPrevMatch);
+      assertThat(set.cachedFallbackPattern(1)).isNull();
+    }
+
+    @Test
+    void matchesShortCircuitsFallbackCompilationOnFirstHit() {
+      PatternSet.Builder exactBuilder = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      exactBuilder.add("\\X");
+      exactBuilder.add("\\Ga");
+      PatternSet exactSet = exactBuilder.compile();
+
+      assertThat(exactSet.matches("abc")).isTrue();
+      assertThat(exactSet.cachedFallbackPattern(0)).isNotNull();
+      assertThat(exactSet.cachedFallbackPattern(1)).isNull();
+
+      PatternSet.Builder bailoutBuilder = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      bailoutBuilder.add("alpha");
+      bailoutBuilder.add("beta");
+      PatternSet bailoutSet = bailoutBuilder.compile(1);
+
+      assertThat(bailoutSet.matches("alpha beta")).isTrue();
+      assertThat(bailoutSet.cachedFallbackPattern(0)).isNotNull();
+      assertThat(bailoutSet.cachedFallbackPattern(1)).isNull();
+
+      // When the DFA succeeds with no match on a mixed set, matches() stops at the first matching
+      // exact member without compiling later exact members.
+      PatternSet.Builder mixedMissBuilder = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      mixedMissBuilder.add("foo");
+      mixedMissBuilder.add("\\X");
+      mixedMissBuilder.add("\\Ga");
+      PatternSet mixedMissSet = mixedMissBuilder.compile();
+
+      assertThat(mixedMissSet.matches("z")).isTrue();
+      assertThat(mixedMissSet.cachedFallbackPattern(0)).isNull();
+      assertThat(mixedMissSet.cachedFallbackPattern(1)).isNotNull();
+      assertThat(mixedMissSet.cachedFallbackPattern(2)).isNull();
+    }
+
+    @Test
+    void eliminatedAndLiteralExactOperatorsStayOnDfa() {
+      List<String> regexes =
+          List.of(
+              "\\X{0}",
+              "\\G{0}",
+              "(?:a\\X){0}",
+              "(?:a\\G){0}",
+              "\\X",
+              "\\G",
+              "\\Q\\X\\E",
+              "\\Q\\G\\E",
+              "\\b{g}z");
+      int[] memberFlags = {0, 0, 0, 0, Pattern.LITERAL, Pattern.LITERAL, 0, 0, 0};
+      List<String> inputs = List.of("", "a", "\\X", "\\G", "\\X\\G", "z", "e\u0301z");
+
+      for (PatternSet.Anchor anchor : PatternSet.Anchor.values()) {
+        PatternSet.Builder b = new PatternSet.Builder(anchor);
+        List<Pattern> standalone = new ArrayList<>(regexes.size());
+        for (int i = 0; i < regexes.size(); i++) {
+          b.add(regexes.get(i), memberFlags[i]);
+          standalone.add(Pattern.compile(regexes.get(i), memberFlags[i]));
+        }
+        PatternSet set = b.compile();
+        assertThat(set.prog()).isNotNull();
+        assertThat(set.prog().hasGraphemeClusterInstruction()).isFalse();
+        assertThat(set.prog().hasPreviousMatchEnd()).isFalse();
+        for (String input : inputs) {
+          assertThat(set.match(input))
+              .as("anchor=%s input=%s", anchor, input)
+              .isEqualTo(expectedMatches(standalone, anchor, input));
+        }
+        for (int i = 0; i < set.size(); i++) {
+          assertThat(set.cachedFallbackPattern(i)).as("member %s", i).isNull();
+        }
+      }
+
+      // Unsatisfiable concatenations that Simplifier keeps with \X or \G stay off the DFA and
+      // still agree with standalone Pattern.compile().
+      for (PatternSet.Anchor anchor : PatternSet.Anchor.values()) {
+        PatternSet.Builder b = new PatternSet.Builder(anchor);
+        b.add("[a&&b]\\X");
+        b.add("[a&&b]\\G");
+        b.add("z");
+        PatternSet set = b.compile();
+        assertThat(set.match("z")).containsExactly(2);
+        assertThat(set.match("")).isEmpty();
+        assertThat(set.cachedFallbackPattern(2)).isNull();
+      }
+    }
+
+    @Test
+    void fallbackCompilationDefersUntilBailoutAndPreservesNeverCapture() {
+      PatternSet.Builder b = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      b.add("(foo)(bar)");
+      b.add("((a|b)+)");
+      b.add("(){0,2}+");
+      b.add("(\\b){0,2}+");
+      b.add("(\\X)(z)");
+      PatternSet set = b.compile(1);
+
+      for (int i = 0; i < set.size(); i++) {
+        assertThat(set.cachedFallbackPattern(i)).isNull();
+      }
+
+      assertThat(set.match("foobar")).containsExactly(0, 1, 2, 3);
+      for (int i = 0; i < set.size(); i++) {
+        Pattern cached = set.cachedFallbackPattern(i);
+        assertThat(cached).isNotNull();
+        assertThat(cached.numGroups()).as("member %s", i).isZero();
+        assertThat(cached.prog().numCaptures()).as("member %s", i).isEqualTo(1);
+        assertThat(containsCaptureNode(cached.ast())).as("reparsed AST for member %s", i).isFalse();
+      }
+
+      // Trigger lazy reverse-DFA AST reparse and confirm the cached pattern keeps matching.
+      assertThat(set.cachedFallbackPattern(0).flatReverseDfaProg()).isNotNull();
+      assertThat(set.match("az")).containsExactly(1, 2, 3, 4);
+
+      // Numeric backreferences are rejected unconditionally at add(), matching Pattern.compile().
+      PatternSet.Builder backrefBuilder = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      assertThatThrownBy(() -> backrefBuilder.add("(a)\\1"))
+          .isInstanceOf(PatternSyntaxException.class)
+          .hasMessageContaining("backreferences are not supported");
+      assertThatThrownBy(() -> Pattern.compile("(a)\\1"))
+          .isInstanceOf(PatternSyntaxException.class)
+          .hasMessageContaining("backreferences are not supported");
+
+      // Duplicate named groups remain rejected within one member, while distinct members may reuse
+      // the same group name.
+      PatternSet.Builder duplicateName = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      assertThatThrownBy(() -> duplicateName.add("(?<g>a)(?<g>b)"))
+          .isInstanceOf(PatternSyntaxException.class)
+          .hasMessageContaining("already defined");
+      PatternSet.Builder separateNames = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      separateNames.add("(?<g>a)");
+      separateNames.add("(?<g>\\X)");
+      PatternSet separateSet = separateNames.compile();
+      assertThat(separateSet.match("a")).containsExactly(0, 1);
+
+      // Mixing unnamed and named groups strips the unnamed capture in both compiled and reparsed
+      // ASTs while preserving Parser's existing handling of named groups under NEVER_CAPTURE.
+      PatternSet.Builder mixedGroups = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      mixedGroups.add("(a)(?<g>b)");
+      PatternSet mixedGroupSet = mixedGroups.compile(1);
+      assertThat(mixedGroupSet.match("ab")).containsExactly(0);
+      Pattern mixedCached = mixedGroupSet.cachedFallbackPattern(0);
+      assertThat(mixedCached.numGroups()).isEqualTo(1);
+      assertThat(mixedCached.namedGroups()).containsEntry("g", 1);
+      assertThat(countCaptureNodes(mixedCached.ast())).isEqualTo(1);
+    }
+
+    @Test
+    void neverCaptureAndGuardedNfaHeadroomAllowLargeFallbackMembers() {
+      // With captures enabled, 350 * 1000 copies of (a) emit > 1,000,000 instructions (char + 2
+      // CAPTURE each) and fail public Pattern.compile(); under NEVER_CAPTURE they emit ~350,000
+      // instructions and succeed in both PatternSet compile and lazy fallback.
+      String manyCapturedCopies = "(a){1000}".repeat(350);
+      assertThatThrownBy(() -> Pattern.compile(manyCapturedCopies))
+          .isInstanceOf(PatternSyntaxException.class)
+          .hasMessageContaining("compiled program too large");
+
+      PatternSet.Builder groupBuilder = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      groupBuilder.add(manyCapturedCopies);
+      groupBuilder.add("needle");
+      PatternSet groupSet = groupBuilder.compile(1);
+      assertThat(groupSet.cachedFallbackPattern(0)).isNull();
+      assertThat(groupSet.match("needle")).containsExactly(1);
+      assertThat(groupSet.cachedFallbackPattern(0).numGroups()).isZero();
+
+      // Nullable repetitions compile smaller with compileForDfa (ALT) than with guarded NFA
+      // compilation (LOOP_ENTER + PROGRESS_CHECK). Lazy fallback must still succeed without
+      // throwing during match() when the combined DFA program fit in DEFAULT_MAX_INST.
+      String manyNullableRepeats = "(?:\\z+b){1000}".repeat(280);
+      assertThatThrownBy(() -> Pattern.compile(manyNullableRepeats))
+          .isInstanceOf(PatternSyntaxException.class)
+          .hasMessageContaining("compiled program too large");
+
+      PatternSet.Builder repeatBuilder = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      repeatBuilder.add(manyNullableRepeats);
+      repeatBuilder.add("a");
+      PatternSet repeatSet = repeatBuilder.compile(1);
+      assertThat(repeatSet.match("a")).containsExactly(1);
+      assertThat(repeatSet.cachedFallbackPattern(0)).isNotNull();
+    }
+
+    @Test
+    void mixedSetHandlesDfaBailoutAndPreservesSupplementarySearchPolicy() {
+      List<String> patterns = List.of("\\X", "foo", "\\Ga", "bar", "\\p{Cs}", "\\p{Cs}|\\Xz");
+      List<Pattern> standalone = patterns.stream().map(Pattern::compile).toList();
+      List<String> inputs =
+          List.of(
+              "",
+              "a",
+              "ab",
+              "ba",
+              "foo",
+              "bar",
+              "foobar",
+              "a foo bar",
+              "e\u0301",
+              "\uD83D\uDE00",
+              "\uD83D\uDE00z",
+              "\uD83D");
+
+      for (PatternSet.Anchor anchor : PatternSet.Anchor.values()) {
+        PatternSet.Builder normalBuilder = new PatternSet.Builder(anchor);
+        PatternSet.Builder bailoutBuilder = new PatternSet.Builder(anchor);
+        for (String p : patterns) {
+          normalBuilder.add(p);
+          bailoutBuilder.add(p);
+        }
+        PatternSet normal = normalBuilder.compile();
+        PatternSet bailout = bailoutBuilder.compile(1);
+        for (String input : inputs) {
+          List<Integer> expected = expectedMatches(standalone, anchor, input);
+          assertThat(normal.match(input))
+              .as("normal anchor=%s input=%s", anchor, input)
+              .isEqualTo(expected);
+          assertThat(normal.matches(input))
+              .as("normal matches anchor=%s input=%s", anchor, input)
+              .isEqualTo(!expected.isEmpty());
+          assertThat(bailout.match(input))
+              .as("bailout anchor=%s input=%s", anchor, input)
+              .isEqualTo(expected);
+          assertThat(bailout.matches(input))
+              .as("bailout matches anchor=%s input=%s", anchor, input)
+              .isEqualTo(!expected.isEmpty());
+        }
+        assertThat(normal.cachedFallbackPattern(1)).isNull();
+        assertThat(normal.cachedFallbackPattern(3)).isNull();
+        assertThat(normal.cachedFallbackPattern(4)).isNull();
+      }
+
+      // Single DFA member placed after an exact member exercises sparse matchId (1) without ALT.
+      PatternSet.Builder sparse = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      sparse.add("\\Ga");
+      sparse.add("^foo$");
+      PatternSet sparseSet = sparse.compile();
+      assertThat(sparseSet.match("foo\n")).containsExactly(1);
+      assertThat(sparseSet.match("a")).containsExactly(0);
+      assertThat(sparseSet.cachedFallbackPattern(1)).isNull();
+    }
+
+    @Test
+    void mixedAndExactSetsMatchStandaloneAcrossAnchorsAndFlags() {
+      String[] patterns = {
+        "abc",
+        "(foo|bar)+",
+        "^b",
+        "c$",
+        "a.c",
+        "(?-i)Abc",
+        "\\b{g}z",
+        "a\\b{g}",
+        "\\X",
+        "\\X+",
+        "\\Xz",
+        "\\X$",
+        "(\\X)(a)",
+        "\\X|\uD83D\uDE00",
+        "\\X{0}",
+        "[a&&b]\\X",
+        "\\G",
+        "\\Ga",
+        "\\Ga|b",
+        "a*\\G",
+        "a+\\G",
+        "(?:\\G|a)+",
+        "\\G{0}",
+        "(){0,2}+",
+        "a b # x"
+      };
+      int[] flagChoices = {
+        0,
+        Pattern.CASE_INSENSITIVE,
+        Pattern.MULTILINE,
+        Pattern.DOTALL,
+        Pattern.COMMENTS,
+        Pattern.LITERAL,
+        Pattern.UNIX_LINES | Pattern.MULTILINE,
+        Pattern.UNICODE_CHARACTER_CLASS | Pattern.CASE_INSENSITIVE
+      };
+      String[] inputs = {
+        "",
+        "a",
+        "ab",
+        "ba",
+        "abc",
+        "ABC",
+        "a\nc",
+        "x\nb\r\nc\r\n",
+        "e\u0301",
+        "e\u0301z",
+        "e\u0301a",
+        "\uD83C\uDDE6\uD83C\uDDE6z",
+        "\uD83D\uDC69\u200D\uD83D\uDE80",
+        "\u0915\u094D\u0937z",
+        "\uD83D\uDE00",
+        "foobar",
+        "a b # x"
+      };
+      Random random = new Random(20261217L);
+      for (PatternSet.Anchor anchor : PatternSet.Anchor.values()) {
+        for (int trial = 0; trial < 80; trial++) {
+          PatternSet.Builder normalBuilder = new PatternSet.Builder(anchor);
+          PatternSet.Builder bailoutBuilder = new PatternSet.Builder(anchor);
+          List<Pattern> standalone = new ArrayList<>();
+          List<java.util.regex.Pattern> jdk = new ArrayList<>();
+          int count = 1 + random.nextInt(5);
+          for (int i = 0; i < count; i++) {
+            String pattern = patterns[random.nextInt(patterns.length)];
+            int flags = flagChoices[random.nextInt(flagChoices.length)];
+            normalBuilder.add(pattern, flags);
+            bailoutBuilder.add(pattern, flags);
+            standalone.add(Pattern.compile(pattern, flags));
+            jdk.add(java.util.regex.Pattern.compile(pattern, flags));
+          }
+          PatternSet normal = normalBuilder.compile();
+          PatternSet bailout = bailoutBuilder.compile(1);
+          // Scan forward and backward to cover both cold and warm caches.
+          for (int step = 0; step < inputs.length * 2; step++) {
+            String input = inputs[step < inputs.length ? step : inputs.length * 2 - 1 - step];
+            List<Integer> want = expectedMatches(standalone, anchor, input);
+            String desc = anchor + " " + standalone + " on " + input;
+            assertThat(normal.match(input)).as("normal " + desc).isEqualTo(want);
+            assertThat(normal.matches(input))
+                .as("normal matches " + desc)
+                .isEqualTo(!want.isEmpty());
+            assertThat(bailout.match(input)).as("bailout " + desc).isEqualTo(want);
+            assertThat(bailout.matches(input))
+                .as("bailout matches " + desc)
+                .isEqualTo(!want.isEmpty());
+            // Skip JDK comparison on Indic conjunct \u0915\u094D\u0937, whose grapheme rules differ
+            // on older JDK Unicode versions (e.g. JDK 21's Unicode 15.0).
+            if (!input.contains("\u0915")) {
+              assertThat(normal.match(input))
+                  .as("jdk " + desc)
+                  .isEqualTo(expectedJdkMatches(jdk, anchor, input));
+            }
+          }
+        }
+      }
+    }
+
+    @Test
+    @Timeout(10)
+    void concurrentFallbackInitializationSharesSinglePatternPerMember() throws Exception {
+      int threads = 8;
+      for (boolean forceBailout : List.of(false, true)) {
+        for (int round = 0; round < 10; round++) {
+          PatternSet.Builder b = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+          b.add("(alpha)");
+          b.add("\\X");
+          b.add("\\Ga");
+          b.add("(beta)");
+          PatternSet set = forceBailout ? b.compile(1) : b.compile();
+
+          CyclicBarrier barrier = new CyclicBarrier(threads);
+          var executor = Executors.newFixedThreadPool(threads);
+          try {
+            List<Future<List<Pattern>>> futures = new ArrayList<>();
+            for (int t = 0; t < threads; t++) {
+              futures.add(
+                  executor.submit(() -> {
+                    barrier.await();
+                    for (int iter = 0; iter < 40; iter++) {
+                      assertThat(set.match("alpha beta")).containsExactly(0, 1, 2, 3);
+                      assertThat(set.match("beta")).containsExactly(1, 3);
+                    }
+                    List<Pattern> snapshot = new ArrayList<>(set.size());
+                    for (int i = 0; i < set.size(); i++) {
+                      snapshot.add(set.cachedFallbackPattern(i));
+                    }
+                    return snapshot;
+                  }));
+            }
+            List<Pattern> first = futures.getFirst().get();
+            for (Future<List<Pattern>> future : futures) {
+              List<Pattern> current = future.get();
+              for (int i = 0; i < set.size(); i++) {
+                assertThat(current.get(i)).isSameAs(first.get(i));
+              }
+            }
+            assertThat(first.get(1)).isNotNull();
+            assertThat(first.get(2)).isNotNull();
+            if (forceBailout) {
+              assertThat(first.get(0)).isNotNull();
+              assertThat(first.get(3)).isNotNull();
+              assertThat(first.get(0).numGroups()).isZero();
+              assertThat(first.get(3).numGroups()).isZero();
+            } else {
+              assertThat(first.get(0)).isNull();
+              assertThat(first.get(3)).isNull();
+            }
+          } finally {
+            executor.shutdownNow();
+          }
+        }
+      }
+    }
+
+    @Test
+    @Tag("work-counter")
+    void mixedExactAndFallbackMissesStayNearLinear() {
+      PatternSet.Builder mixedGrapheme = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      mixedGrapheme.add("\\Xz");
+      mixedGrapheme.add("alpha");
+      mixedGrapheme.add("beta");
+      mixedGrapheme.add("\\b{g}z");
+      PatternSet mixedGraphemeSet = mixedGrapheme.compile();
+
+      assertFourXInputStaysNearLinear(
+          "PatternSet mixed grapheme regional-indicator miss",
+          length -> assertThat(mixedGraphemeSet.match("\uD83C\uDDE6".repeat(length))).isEmpty());
+      assertFourXInputStaysNearLinear(
+          "PatternSet mixed grapheme combining-mark miss",
+          length -> assertThat(mixedGraphemeSet.match("e" + "\u0301".repeat(length))).isEmpty());
+
+      PatternSet.Builder mixedPrevMatch = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      mixedPrevMatch.add("(?:a|aa)*\\G$");
+      mixedPrevMatch.add("\\Ga+z");
+      mixedPrevMatch.add("alpha");
+      PatternSet mixedPrevMatchSet = mixedPrevMatch.compile();
+
+      assertFourXInputStaysNearLinear(
+          "PatternSet mixed previous-match miss",
+          length -> assertThat(mixedPrevMatchSet.match("a".repeat(length))).isEmpty());
+
+      PatternSet.Builder exactOnly = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      exactOnly.add("\\Xz");
+      exactOnly.add("\\Ga+z");
+      PatternSet exactOnlySet = exactOnly.compile();
+
+      assertFourXInputStaysNearLinear(
+          "PatternSet exact-only miss",
+          length -> assertThat(exactOnlySet.match("\uD83C\uDDE6".repeat(length))).isEmpty());
+
+      PatternSet.Builder forcedFallback = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+      forcedFallback.add("(foo)");
+      forcedFallback.add("(bar)");
+      forcedFallback.add("[a-z]+z");
+      PatternSet forcedFallbackSet = forcedFallback.compile(1);
+
+      assertFourXInputStaysNearLinear(
+          "PatternSet forced fallback miss",
+          length -> assertThat(forcedFallbackSet.match("a".repeat(length))).isEmpty());
+    }
+
+    @Test
+    @Tag("work-counter")
+    void exactOperatorPartitionWalkDeduplicatesSharedRepeatDags() {
+      // Without an identity visited set, walking the simplified DAG of ([ab]^N){1000}\X visits
+      // ~1000 * N nodes before the instruction limit rejects the pattern. Use a small maxInst so
+      // Compiler stops promptly and the bound isolates the partition walk (and Simplifier).
+      for (String repeated :
+          List.of(
+              "(?:" + "[ab]".repeat(10_000) + "){1000}\\X",
+              "(?:" + "[ab]".repeat(10_000) + "){0,1000}\\X{0}")) {
+        PatternSet.Builder warmup = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+        warmup.add(repeated);
+        assertThatThrownBy(() -> warmup.compile(PatternSet.DEFAULT_MAX_DFA_STATES, 1_000))
+            .isInstanceOf(IllegalArgumentException.class);
+
+        long work =
+            WorkCounter.countForTesting(() -> {
+              PatternSet.Builder b = new PatternSet.Builder(PatternSet.Anchor.UNANCHORED);
+              b.add(repeated);
+              assertThatThrownBy(() -> b.compile(PatternSet.DEFAULT_MAX_DFA_STATES, 1_000))
+                  .isInstanceOf(IllegalArgumentException.class);
+            });
+        assertThat(work)
+            .as("partition walk should deduplicate shared simplified repeat nodes")
+            .isPositive()
+            .isLessThan(1_000_000);
+      }
     }
 
     @Test
@@ -1528,11 +2214,84 @@ class PatternSetTest {
           .hasMessageContaining("loop registers");
     }
 
+    @Test
+    void forPatternSetRejectsGraphemeClusterAndPreviousMatchPrograms() {
+      Prog graphemeProg = Compiler.compileForDfa(Parser.parse("\\X", ParseFlags.LIKE_PERL));
+      Dfa.Setup graphemeSetup = Dfa.buildSetup(graphemeProg);
+      assertThatThrownBy(() ->
+              Dfa.forPatternSet(graphemeProg, PatternSet.DEFAULT_MAX_DFA_STATES, graphemeSetup))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("grapheme cluster");
+
+      Prog prevMatchProg = Compiler.compileForDfa(Parser.parse("\\Ga", ParseFlags.LIKE_PERL));
+      Dfa.Setup prevMatchSetup = Dfa.buildSetup(prevMatchProg);
+      assertThatThrownBy(() ->
+              Dfa.forPatternSet(prevMatchProg, PatternSet.DEFAULT_MAX_DFA_STATES, prevMatchSetup))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("previous-match");
+    }
+
     private static PatternSet compileSingle(PatternSet.Anchor anchor, String pattern) {
       PatternSet.Builder builder = new PatternSet.Builder(anchor);
       builder.add(pattern);
       return builder.compile();
     }
+  }
+
+  private static List<Integer> expectedMatches(
+      List<Pattern> patterns, PatternSet.Anchor anchor, String input) {
+    List<Integer> want = new ArrayList<>();
+    for (int i = 0; i < patterns.size(); i++) {
+      Matcher m = patterns.get(i).matcher(input);
+      boolean matched =
+          switch (anchor) {
+            case UNANCHORED -> m.find();
+            case ANCHOR_START -> m.lookingAt();
+            case ANCHOR_BOTH -> m.matches();
+          };
+      if (matched) {
+        want.add(i);
+      }
+    }
+    return want;
+  }
+
+  private static List<Integer> expectedJdkMatches(
+      List<java.util.regex.Pattern> patterns, PatternSet.Anchor anchor, String input) {
+    List<Integer> want = new ArrayList<>();
+    for (int i = 0; i < patterns.size(); i++) {
+      java.util.regex.Matcher m = patterns.get(i).matcher(input);
+      boolean matched =
+          switch (anchor) {
+            case UNANCHORED -> m.find();
+            case ANCHOR_START -> m.lookingAt();
+            case ANCHOR_BOTH -> m.matches();
+          };
+      if (matched) {
+        want.add(i);
+      }
+    }
+    return want;
+  }
+
+  private static boolean containsCaptureNode(Regexp root) {
+    return countCaptureNodes(root) > 0;
+  }
+
+  private static int countCaptureNodes(Regexp root) {
+    int count = 0;
+    ArrayDeque<Regexp> stack = new ArrayDeque<>();
+    stack.push(root);
+    while (!stack.isEmpty()) {
+      Regexp node = stack.pop();
+      if (node.op == RegexpOp.CAPTURE) {
+        count++;
+      }
+      if (node.subs != null) {
+        stack.addAll(node.subs);
+      }
+    }
+    return count;
   }
 
   private static List<Integer> freshDfaMatch(PatternSet set, String text, boolean anchored) {
