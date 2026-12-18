@@ -399,7 +399,7 @@ each lacks an operand. An empty quote supplies no item, so SafeRE also rejects
 `[a&&\Q\E]`. At an item boundary, the parser consumes two raw ampersands as
 one operator. A remaining single ampersand is a scalar. Thus `[a&&&b]` matches
 nothing, since neither `&` nor `b` belongs to the left operand. The JDK matches
-`a` in this case.
+`a`, `b`, and `&` in this case.
 
 A leading hyphen follows the same rules in every operand. For example,
 `[a&&-b]` matches nothing, `[-a&&-b]` matches `-`, and `[a&&--b]` matches
