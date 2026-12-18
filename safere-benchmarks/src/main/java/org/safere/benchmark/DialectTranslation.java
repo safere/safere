@@ -12,6 +12,10 @@ final class DialectTranslation {
   private DialectTranslation() {}
 
   static String pattern(String profile, String source, String flagSet) {
+    // PCRE2 uses (?U) for ungreedy mode.
+    if (profile.equals("pcre2") && source.startsWith("(?U)")) {
+      return "(*UCP)" + source.substring(4);
+    }
     if (!profile.equals("dotnet") || !source.contains("(?iu)")) {
       return source;
     }

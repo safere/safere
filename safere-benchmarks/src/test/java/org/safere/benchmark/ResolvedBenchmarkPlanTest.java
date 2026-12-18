@@ -153,6 +153,32 @@ class ResolvedBenchmarkPlanTest {
   }
 
   @Test
+  void pcre2EnablesUnicodeWordBoundaries() throws IOException {
+    Path source =
+        Files.exists(Path.of("benchmark-data.json"))
+            ? Path.of("benchmark-data.json")
+            : Path.of("safere-benchmarks/benchmark-data.json");
+    JsonObject plan =
+        ResolvedBenchmarkPlan.create(
+            PatternProfiles.normalizeInline(
+                JsonParser.parseString(Files.readString(source)).getAsJsonObject()));
+    for (int size : List.of(256, 4096)) {
+      String id = "RegionDecodingBenchmark.unicodeWordBoundary." + size + "@";
+      JsonObject pcre2 = entry(plan, id + "pcre2_jit");
+      assertThat(pcre2.get("status").getAsString()).isEqualTo("runnable");
+      assertThat(pcre2.getAsJsonArray("patterns").get(0).getAsString()).isEqualTo("(*UCP)\\b");
+      assertThat(pcre2.getAsJsonObject("expected").get("value").getAsInt()).isEqualTo(2);
+      for (String engine :
+          List.of("jdk-string", "safere-string", "safere-utf8", "safere-utf8-vector")) {
+        JsonObject row = entry(plan, id + engine);
+        assertThat(row.get("status").getAsString()).as(engine).isEqualTo("runnable");
+        assertThat(row.getAsJsonArray("patterns").get(0).getAsString()).isEqualTo("(?U)\\b");
+        assertThat(row.getAsJsonObject("expected").get("value").getAsInt()).isEqualTo(2);
+      }
+    }
+  }
+
+  @Test
   void pcre2GroupsOptionalBoundariesAndExcludesOnlyTheMatchLimitTrial() throws IOException {
     Path source =
         Files.exists(Path.of("benchmark-data.json"))
