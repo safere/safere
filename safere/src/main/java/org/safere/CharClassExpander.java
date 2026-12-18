@@ -74,9 +74,9 @@ final class CharClassExpander {
       if (table != null) {
         return new Group(table, scriptOrCategoryCaseFoldPolicy(stripped));
       }
-      table = UnicodeProperties.lookupBinaryProperty(stripped);
-      if (table != null) {
-        return new Group(table, binaryPropertyCaseFoldPolicy(stripped));
+      Group binary = BinaryProperties.BY_UPPERCASE.get(stripped.toUpperCase(Locale.ROOT));
+      if (binary != null) {
+        return binary;
       }
       Group property = lookupProperty(stripped, true);
       if (property != null) {
@@ -268,12 +268,26 @@ final class CharClassExpander {
     };
   }
 
-  private static CaseFoldPolicy binaryPropertyCaseFoldPolicy(String name) {
-    String normalized = normalizePropertyName(name);
-    return switch (normalized) {
-      case "UPPERCASE", "LOWERCASE", "TITLECASE" -> CaseFoldPolicy.JAVA_CASED_PROPERTY;
-      default -> CaseFoldPolicy.NONE;
-    };
+  private static final class BinaryProperties {
+    static final Map<String, Group> BY_UPPERCASE = buildIndex();
+
+    private static Map<String, Group> buildIndex() {
+      Map<String, Group> groups = new HashMap<>();
+      UnicodeGeneratedTables.BINARY_PROPERTIES.forEach((name, table) -> {
+        CaseFoldPolicy policy =
+            switch (name) {
+              case "Uppercase", "Lowercase", "Titlecase" -> CaseFoldPolicy.JAVA_CASED_PROPERTY;
+              default -> CaseFoldPolicy.NONE;
+            };
+        groups.put(name.toUpperCase(Locale.ROOT), new Group(table, policy));
+      });
+      // OpenJDK accepts these four compact aliases. All other separators are significant.
+      groups.put("WHITESPACE", groups.get("WHITE_SPACE"));
+      groups.put("HEXDIGIT", groups.get("HEX_DIGIT"));
+      groups.put("JOINCONTROL", groups.get("JOIN_CONTROL"));
+      groups.put("NONCHARACTERCODEPOINT", groups.get("NONCHARACTER_CODE_POINT"));
+      return Map.copyOf(groups);
+    }
   }
 
   private static boolean isCasedLetterCategoryName(String name) {

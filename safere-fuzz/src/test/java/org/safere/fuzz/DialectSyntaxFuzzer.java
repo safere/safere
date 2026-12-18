@@ -64,6 +64,17 @@ public final class DialectSyntaxFuzzer {
     "\\K"
   };
   private static final String[] CONTEXT_SUFFIXES = {"", "$", ")", "b", "]", "&&[a]]"};
+  private static final String[] BINARY_NAMES = {
+    "%sDigit",
+    "D%sigit",
+    "%sAlphabetic",
+    "White%sSpace",
+    "Join%sControl",
+    "Noncharacter%sCode_Point",
+    "Emoji%sModifier",
+    "Extended%sPictographic"
+  };
+  private static final String[] SEPARATORS = {"", "_", "__", "-", " "};
   private static final List<String> INPUTS =
       List.of(
           "", "a", "b", "a\u0300", "\r\n", "Braille", "Latin", ":", "[", "]", "l", "o", "w", "e",
@@ -84,6 +95,11 @@ public final class DialectSyntaxFuzzer {
     "(?i)\\p{IsjavaLowerCase}",
     "\\p{IsWord}+",
     "(?U)[\\P{IsWORD}]",
+    "\\p{Is_Digit}",
+    "(?U)[\\P{IsD-igit}]",
+    "\\P{Is_Alphabetic}",
+    "[\\p{IsJoinControl}]",
+    "\\p{IsEmojiModifier}",
     "\\p{IsWhite_Space}",
     "\\P{IsWhite_Space}",
     "[\\p{IsWhite_Space}&&[\\p{Cc}\\p{Z}]]",
@@ -133,7 +149,12 @@ public final class DialectSyntaxFuzzer {
       suffix = ")" + suffix;
     }
 
-    String regex = prefix + data.pickValue(DIALECT_FRAGMENTS) + suffix;
+    String fragment = data.pickValue(DIALECT_FRAGMENTS);
+    if (data.consumeBoolean()) {
+      String name = data.pickValue(BINARY_NAMES).formatted(data.pickValue(SEPARATORS));
+      fragment = (data.consumeBoolean() ? "\\P{Is" : "\\p{Is") + name + "}";
+    }
+    String regex = prefix + fragment + suffix;
     FuzzSupport.assertFullMatchesJdk(regex, FuzzSupport.consumeParserFlags(data), INPUTS);
     assertUnicodeHexDigit(data);
   }
@@ -142,7 +163,8 @@ public final class DialectSyntaxFuzzer {
     // Issue #985: use explicit Unicode ranges instead of JDK's broader IsHex_Digit property.
     boolean negated = data.consumeBoolean();
     String context = data.pickValue(HEX_DIGIT_CONTEXTS);
-    String regex = context.formatted(negated ? "\\P{IsHex_Digit}" : "\\p{IsHex_Digit}");
+    String name = data.consumeBoolean() ? "IsHexDigit" : "IsHex_Digit";
+    String regex = context.formatted((negated ? "\\P{" : "\\p{") + name + "}");
     String reference = context.formatted("[" + (negated ? "^" : "") + HEX_DIGIT_RANGES + "]");
     FuzzSupport.CompiledPattern pattern =
         new FuzzSupport.CompiledPattern(

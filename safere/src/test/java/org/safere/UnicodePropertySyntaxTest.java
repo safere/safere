@@ -13,6 +13,7 @@ import com.ibm.icu.lang.UScript;
 import com.ibm.icu.text.UnicodeSet;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.PatternSyntaxException;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
@@ -32,6 +33,79 @@ import org.junit.jupiter.params.provider.ValueSource;
  * short forms).
  */
 class UnicodePropertySyntaxTest {
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "Alphabetic",
+        "Ideographic",
+        "Letter",
+        "Lowercase",
+        "Uppercase",
+        "Titlecase",
+        "Punctuation",
+        "Control",
+        "White_Space",
+        "Digit",
+        "Hex_Digit",
+        "Join_Control",
+        "Noncharacter_Code_Point",
+        "Assigned",
+        "Emoji",
+        "Emoji_Presentation",
+        "Emoji_Modifier",
+        "Emoji_Modifier_Base",
+        "Emoji_Component",
+        "Extended_Pictographic",
+        "WhiteSpace",
+        "HexDigit",
+        "JoinControl",
+        "NoncharacterCodePoint"
+      })
+  void binaryPropertySpellingsMatchJdk(String name) {
+    for (String flags : List.of("", "(?U)", "(?i)")) {
+      for (String form : List.of("\\p{Is%s}", "[\\P{Is%s}]")) {
+        String regex = flags + form.formatted(name.toLowerCase(Locale.ROOT));
+        var expected = java.util.regex.Pattern.compile(regex);
+        var actual = Pattern.compile(regex);
+        // Avoid non-ASCII decimal digits here because of the Hex_Digit divergence (#985).
+        for (String input : List.of("A", "a", "0", " ", "\u200d", "\uffff", "😀", "🏻")) {
+          assertThat(actual.matcher(input).matches())
+              .as("%s on U+%04X", regex, input.codePointAt(0))
+              .isEqualTo(expected.matcher(input).matches());
+        }
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "_Digit",
+        "D-igit",
+        "D igit",
+        "_Alphabetic",
+        "Alphabetic_",
+        "White__Space",
+        "White-Space",
+        "White Space",
+        "Hex_D-igit",
+        "Join Control",
+        "Noncharacter_CodePoint",
+        "NoncharacterCode_Point",
+        "EmojiPresentation",
+        "EmojiModifier",
+        "EmojiModifierBase",
+        "EmojiComponent",
+        "ExtendedPictographic"
+      })
+  void binaryPropertiesRejectMisplacedOrMissingSeparators(String name) {
+    for (String flags : List.of("", "(?U)")) {
+      for (String form : List.of("\\p{Is%s}", "\\P{Is%s}", "[\\p{Is%s}]", "[\\P{Is%s}]")) {
+        assertRejectedByBoth(flags + form.formatted(name));
+      }
+    }
+  }
 
   @ParameterizedTest
   @ValueSource(strings = {"IsWord", "IsWORD", "IswOrD"})

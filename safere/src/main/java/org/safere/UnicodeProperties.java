@@ -33,24 +33,9 @@ final class UnicodeProperties {
         buildNormalizedKeys(UnicodeGeneratedTables.BLOCKS);
   }
 
-  private static final class BinaryNormalizedHolder {
-    static final Map<String, String> NORMALIZED_KEYS =
-        buildNormalizedKeys(UnicodeGeneratedTables.BINARY_PROPERTIES);
-  }
-
-  /**
-   * Looks up a binary Unicode property by name (e.g., "Alphabetic", "Lowercase"). The lookup is
-   * loose per UTS#18: case, underscores, hyphens, and spaces are ignored.
-   *
-   * @return the range table, or {@code null} if not a recognized binary property
-   */
+  /** Looks up a binary property by its canonical table name. */
   static int[][] lookupBinaryProperty(String name) {
-    int[][] table = UnicodeGeneratedTables.BINARY_PROPERTIES.get(name);
-    if (table != null) {
-      return table;
-    }
-    String canonicalKey = BinaryNormalizedHolder.NORMALIZED_KEYS.get(normalize(name));
-    return canonicalKey == null ? null : UnicodeGeneratedTables.BINARY_PROPERTIES.get(canonicalKey);
+    return UnicodeGeneratedTables.BINARY_PROPERTIES.get(name);
   }
 
   /**
