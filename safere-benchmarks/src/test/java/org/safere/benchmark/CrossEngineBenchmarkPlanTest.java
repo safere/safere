@@ -9,6 +9,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.google.gson.JsonObject;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
@@ -54,6 +55,92 @@ class CrossEngineBenchmarkPlanTest {
     BenchmarkInputMaterializer.main(
         new String[] {benchmarkDirectory.toString(), temporaryDirectory.toString()});
     System.setProperty("safere.benchmark.corpus", temporaryDirectory.toString());
+  }
+
+  @Test
+  void validationRejectsInvalidCompileOnlyPattern() {
+    String id = "CaptureFallbackBenchmark.compile.20@safere-string";
+    var json = BenchmarkData.get().executionPlan();
+    var patterns =
+        json.getAsJsonArray("entries").asList().stream()
+            .map(element -> element.getAsJsonObject())
+            .filter(entry -> entry.get("id").getAsString().equals(id))
+            .findFirst()
+            .orElseThrow()
+            .getAsJsonArray("patterns");
+    patterns.remove(0);
+    patterns.add("(");
+    var changed = List.of(MaterializedExecutionPlan.parse(json).resolve(id));
+    assertThatThrownBy(() -> BenchmarkValidation.validate(changed, "default"))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("validation failed");
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "StartAccelerationBenchmark.leadingExpansion.longRun.star.1024@safere-string",
+        "Utf8MatchingBenchmark.repeatedFind.ascii@safere-utf8"
+      })
+  void validationRejectsIncorrectMaterializedResults(String id) {
+    var json = BenchmarkData.get().executionPlan();
+    var entries = json.getAsJsonArray("entries");
+    BenchmarkValidation.validate(
+        List.of(MaterializedExecutionPlan.parse(json).resolve(id)), "default");
+    var expected =
+        entries.asList().stream()
+            .map(element -> element.getAsJsonObject())
+            .filter(entry -> entry.get("id").getAsString().equals(id))
+            .findFirst()
+            .orElseThrow()
+            .getAsJsonObject("expected");
+    if (expected.get("type").getAsString().equals("boolean")) {
+      expected.addProperty("value", !expected.get("value").getAsBoolean());
+    } else {
+      expected.addProperty("value", -1);
+    }
+    var changed = List.of(MaterializedExecutionPlan.parse(json).resolve(id));
+    assertThatThrownBy(() -> BenchmarkValidation.validate(changed, "default"))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("validation failed");
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "Utf8MatchingBenchmark.captureFreeDecode.asciiEarly@safere-utf8, true",
+    "Utf8MatchingBenchmark.window@safere-utf8, true",
+    "ByteReplacementBenchmark.literalAscii@safere-utf8, 15",
+    "DiagnosticsLengthBenchmark.booleanFind.disabled.200@safere-utf8, false",
+    "DiagnosticsLengthBenchmark.find.disabled.200@safere-utf8, false"
+  })
+  void validationChecksSpecializedResults(String id, String value) {
+    var json = BenchmarkData.get().executionPlan();
+    var entry =
+        json.getAsJsonArray("entries").asList().stream()
+            .map(element -> element.getAsJsonObject())
+            .filter(candidate -> candidate.get("id").getAsString().equals(id))
+            .findFirst()
+            .orElseThrow();
+    JsonObject expected = new JsonObject();
+    String type = entry.get("resultConsumption").getAsString();
+    expected.addProperty("type", type);
+    if (type.equals("integer")) {
+      expected.addProperty("value", Integer.parseInt(value));
+    } else {
+      expected.addProperty("value", Boolean.parseBoolean(value));
+    }
+    entry.add("expected", expected);
+    BenchmarkValidation.validate(
+        List.of(MaterializedExecutionPlan.parse(json).resolve(id)), "default");
+    if (type.equals("integer")) {
+      expected.addProperty("value", -1);
+    } else {
+      expected.addProperty("value", !Boolean.parseBoolean(value));
+    }
+    var changed = List.of(MaterializedExecutionPlan.parse(json).resolve(id));
+    assertThatThrownBy(() -> BenchmarkValidation.validate(changed, "default"))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("validation failed");
   }
 
   @Test

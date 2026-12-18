@@ -44,7 +44,7 @@ final class SpecializedBenchmarkPlan {
     return new SpecializedBenchmarkPlan(trials, exclusions);
   }
 
-  private static boolean isSpecialized(
+  static boolean isSpecialized(
       DeclarativeBenchmarkPlan.Operation operation,
       DeclarativeBenchmarkPlan.Measurement measurement) {
     return switch (operation) {
