@@ -10,6 +10,8 @@ package org.safere;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 
 /**
@@ -35,6 +37,22 @@ final class Compiler extends Walker<Compiler.Frag> {
   /** An unanchored scan loop has one consuming instruction and one split. */
   private static final int UNANCHORED_LOOP_INST_COUNT = 2;
 
+  /**
+   * Shared immutable range tables for ASCII case-folded letter pairs ({@code [upper, upper, lower,
+   * lower]}), indexed by {@code lower - 'a'}. Callers must not mutate these arrays.
+   */
+  private static final int[][] ASCII_FOLDED_RANGES = createAsciiFoldedRanges();
+
+  private static int[][] createAsciiFoldedRanges() {
+    int[][] ranges = new int[26][];
+    for (int i = 0; i < ranges.length; i++) {
+      int upper = 'A' + i;
+      int lower = 'a' + i;
+      ranges[i] = new int[] {upper, upper, lower, lower};
+    }
+    return ranges;
+  }
+
   private final Prog prog;
   private boolean failed;
   private boolean reversed;
@@ -49,6 +67,14 @@ final class Compiler extends Walker<Compiler.Frag> {
 
   private final int maxInst;
   private int nextLoopReg;
+
+  // Per-compilation deduplication of immutable CHAR_CLASS range arrays. Programs with zero or one
+  // distinct range table (including repeated AST nodes or a single equal duplicate) skip allocating
+  // either map.
+  private CharClass firstCharClass;
+  private CharClass duplicateFirstCharClass;
+  private HashMap<RangesKey, int[]> charClassRanges;
+  private IdentityHashMap<CharClass, int[]> charClassRangesByIdentity;
 
   private Compiler(int maxInst) {
     this.prog = new Prog();
@@ -915,13 +941,11 @@ final class Compiler extends Walker<Compiler.Frag> {
   }
 
   private Frag asciiFoldedLiteral(int rune) {
-    int lower = Ascii.toLowerCase(rune);
-    int upper = Ascii.toUpperCase(rune);
     int id = allocInst();
     if (id < 0) {
       return Frag.NO_MATCH;
     }
-    prog.mutableInst(id).initCharClass(0, new int[] {upper, upper, lower, lower});
+    prog.mutableInst(id).initCharClass(0, ASCII_FOLDED_RANGES[Ascii.toLowerCase(rune) - 'a']);
     return new Frag(id, PatchList.mk(id << 1), false);
   }
 
@@ -1110,17 +1134,96 @@ final class Compiler extends Walker<Compiler.Frag> {
       return charRange(cc.lo(0), cc.hi(0), false);
     }
 
-    // Multi-range: emit a single CHAR_CLASS instruction with all ranges and an ASCII bitmap.
-    int[] ranges = new int[numRanges * 2];
-    for (int i = 0; i < numRanges; i++) {
-      ranges[i * 2] = cc.lo(i);
-      ranges[i * 2 + 1] = cc.hi(i);
-    }
+    // Multi-range: emit a single CHAR_CLASS instruction sharing an immutable range array.
     int id = allocInst();
     if (id < 0) {
       return Frag.NO_MATCH;
     }
-    prog.mutableInst(id).initCharClass(0, ranges);
+    prog.mutableInst(id).initCharClass(0, internCharClassRanges(cc));
     return new Frag(id, PatchList.mk(id << 1), false);
+  }
+
+  private static int[] canonicalAsciiFoldedRanges(int[] ranges) {
+    if (ranges.length == 4
+        && ranges[0] >= 'A'
+        && ranges[0] <= 'Z'
+        && ranges[1] == ranges[0]
+        && ranges[2] == ranges[0] + ('a' - 'A')
+        && ranges[3] == ranges[2]) {
+      return ASCII_FOLDED_RANGES[ranges[0] - 'A'];
+    }
+    return null;
+  }
+
+  private int[] internCharClassRanges(CharClass cc) {
+    if (cc == firstCharClass) {
+      return firstCharClass.flatRanges();
+    }
+    int[] ranges = cc.flatRanges();
+    int[] asciiFolded = canonicalAsciiFoldedRanges(ranges);
+    if (asciiFolded != null) {
+      return asciiFolded;
+    }
+    if (firstCharClass == null) {
+      firstCharClass = cc;
+      return ranges;
+    }
+    if (charClassRanges == null) {
+      int[] firstRanges = firstCharClass.flatRanges();
+      if (cc == duplicateFirstCharClass) {
+        return firstRanges;
+      }
+      if (duplicateFirstCharClass == null && Arrays.equals(ranges, firstRanges)) {
+        duplicateFirstCharClass = cc;
+        return firstRanges;
+      }
+      charClassRanges = HashMap.newHashMap(4);
+      charClassRangesByIdentity = new IdentityHashMap<>(4);
+      charClassRanges.put(new RangesKey(firstRanges), firstRanges);
+      charClassRangesByIdentity.put(firstCharClass, firstRanges);
+      if (duplicateFirstCharClass != null) {
+        charClassRangesByIdentity.put(duplicateFirstCharClass, firstRanges);
+      }
+    }
+    int[] byIdentity = charClassRangesByIdentity.get(cc);
+    if (byIdentity != null) {
+      return byIdentity;
+    }
+    int[] existing = charClassRanges.putIfAbsent(new RangesKey(ranges), ranges);
+    int[] canonical = existing != null ? existing : ranges;
+    charClassRangesByIdentity.put(cc, canonical);
+    return canonical;
+  }
+
+  /** Value-equality key over an immutable flat range array, comparable so HashMap treeifies. */
+  private static final class RangesKey implements Comparable<RangesKey> {
+    private final int[] ranges;
+    private final int hash;
+
+    RangesKey(int[] ranges) {
+      this.ranges = ranges;
+      this.hash = Arrays.hashCode(ranges);
+    }
+
+    @Override
+    public int hashCode() {
+      return hash;
+    }
+
+    @Override
+    public boolean equals(Object obj) {
+      if (this == obj) {
+        return true;
+      }
+      if (!(obj instanceof RangesKey other)) {
+        return false;
+      }
+      return hash == other.hash && Arrays.equals(ranges, other.ranges);
+    }
+
+    @Override
+    public int compareTo(RangesKey other) {
+      return Arrays.compare(ranges, other.ranges);
+    }
   }
 }
