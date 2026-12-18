@@ -625,17 +625,27 @@ public final class Matcher implements MatchResult {
     return hasMatch;
   }
 
+  @MaxBytecodeSize(
+      value = 84,
+      reason =
+          "Inlined into every literal, literal-alternation, char-class and ShiftDfa group-zero"
+              + " publication. Keep the capture branch off the no-capture path and the groups"
+              + " array from escaping, so matches() keeps scalar-replacing Matcher.")
   private boolean applyGroupZeroMatchResult(int start, int end) {
     findExhaustedAfterTerminalEmptyMatch = false;
-    groups[0] = start;
-    groups[1] = end;
-    if (groups.length > 2) {
-      Arrays.fill(groups, 2, groups.length, -1);
+    int[] g = groups;
+    g[0] = start;
+    g[1] = end;
+    boolean innerResolved = g.length == 2;
+    if (!innerResolved) {
+      // Runners admit user groups only when they are fixed offsets, so they resolve on demand.
+      // Replacement fast paths that publish here overwrite the result before reading groups.
+      Arrays.fill(g, 2, g.length, -1);
     }
     deferredMatchStart = start;
     deferredMatchEnd = end;
     deferredEndMatch = false;
-    capturesResolved = true;
+    capturesResolved = innerResolved;
     groupZeroResolved = true;
     hasMatch = true;
     resultStatus = ResultStatus.MATCHED;
@@ -6916,6 +6926,10 @@ public final class Matcher implements MatchResult {
     LazyShiftDfaPreparedRunner(Pattern pattern, PreparedMatchRunner fallback) {
       this.pattern = pattern;
       this.fallback = fallback;
+    }
+
+    PreparedMatchRunner fallback() {
+      return fallback;
     }
 
     @Override

@@ -109,13 +109,22 @@ class CompilerPreparationTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"([0-9]{4})-[0-9]{2}", "(foo|bar|baz|quux)", "((a)+){2}b"})
+  @ValueSource(strings = {"([0-9]{4})-[0-9]{2}", "(foo)|(bar)|baz|quux", "((a)+){2}b"})
   void findAndCaptureProgramsAndSetupsAreReadyWhenCompileReturns(String regex)
       throws ReflectiveOperationException {
     Pattern pattern = Pattern.compile(regex);
     for (String name : new String[] {"onePassAnalysis", "forwardDfaSetup"}) {
       assertThat(field(pattern, name)).as("%s for %s", name, regex).isNotNull();
     }
+  }
+
+  @Test
+  void capturedLiteralAlternationDefersTheForwardDfa() throws ReflectiveOperationException {
+    // Its group derives from the match bounds, so it keeps the literal-alternation runner.
+    Pattern pattern = Pattern.compile("(foo|bar|baz|quux)");
+    assertThat(pattern.preparedMatchRunner(false))
+        .isInstanceOf(Matcher.LiteralAlternationPreparedRunner.class);
+    assertThat(field(pattern, "forwardDfaSetup")).isNull();
   }
 
   @ParameterizedTest

@@ -113,17 +113,22 @@ final class LiteralAlternation {
   }
 
   /**
-   * Caller must have ruled out explicit captures. {@code utf8FirstByteScan} is the UTF-8 start
-   * accelerator when it scans for the literals' first bytes, or null. Vector multi-literal plans
-   * retain their existing search; the default provider can select the ordered literal search even
-   * when there are too many first bytes for ordinary start acceleration.
+   * Returns the search for an alternation of exact ASCII literals, or null. Leading groups around
+   * the whole alternation are unwrapped; groups inside an alternative are not rejected here.
+   *
+   * <p>Matches report only group zero. The caller must ensure every user group is a fixed offset
+   * from group zero ({@link FixedOffsetCaptures}), which also rules out groups inside an
+   * alternative because they don't participate in every match. {@code utf8FirstByteScan} is the
+   * UTF-8 start accelerator when it scans for the literals' first bytes, or null. Vector
+   * multi-literal plans retain their existing search; the default provider can select the ordered
+   * literal search even when there are too many first bytes for ordinary start acceleration.
    */
   static LiteralAlternation compile(
       Regexp ast,
       boolean wholeInputRejection,
       boolean dfaEnabled,
       Utf8StartAccelerator.CharClass utf8FirstByteScan) {
-    while (ast.op == RegexpOp.NON_CAPTURE || (ast.op == RegexpOp.CAPTURE && ast.cap == 0)) {
+    while (ast.op == RegexpOp.NON_CAPTURE || ast.op == RegexpOp.CAPTURE) {
       ast = ast.sub();
     }
     if (ast.op != RegexpOp.ALTERNATE || ast.nsub() < 2 || ast.nsub() > MAX_ALTERNATIVES) {

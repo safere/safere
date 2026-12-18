@@ -489,23 +489,13 @@ final class StringLiteralSearchTest {
     assertThat(expectedAnchored).isGreaterThan(spacedFalseAnchors.length());
     assertAllEntryPointsCharge(anchoredPattern, spacedFalseAnchors, expectedAnchored, false);
 
-    // Capturing-group wrapper bypasses LiteralPreparedRunner for find(), but
-    // replaceAll/split/asPredicate
-    // still use Pattern.literalSearchPlan().
+    // A capturing group around the literal keeps LiteralPreparedRunner for find() (its group is
+    // derived from the match bounds), and replaceAll/split/asPredicate use
+    // Pattern.literalSearchPlan().
     Pattern capturedLiteral = Pattern.compile("(id:)");
-    assertThat(
-            WorkCounter.countForTesting(
-                () -> assertThat(capturedLiteral.asPredicate().test(spacedFalseAnchors)).isFalse()))
-        .isEqualTo(expectedAnchored);
-    assertThat(
-            WorkCounter.countForTesting(() ->
-                assertThat(capturedLiteral.matcher(spacedFalseAnchors).replaceAll("X"))
-                    .isEqualTo(spacedFalseAnchors)))
-        .isEqualTo(expectedAnchored);
-    assertThat(
-            WorkCounter.countForTesting(
-                () -> assertThat(capturedLiteral.split(spacedFalseAnchors)).hasSize(1)))
-        .isEqualTo(expectedAnchored);
+    assertThat(capturedLiteral.preparedMatchRunner(false))
+        .isInstanceOf(Matcher.LiteralPreparedRunner.class);
+    assertAllEntryPointsCharge(capturedLiteral, spacedFalseAnchors, expectedAnchored, false);
 
     // Single-ASCII literal charges identical work across all entry points.
     Pattern singleCharPattern = Pattern.compile(";");

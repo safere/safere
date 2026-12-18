@@ -234,13 +234,16 @@ class DiagnosticsTest {
   }
 
   @Test
-  void capturedLiteralRetainsEnginesNeededWhenLiteralRunnerIsIneligible() {
+  void capturedLiteralUsesLiteralRunnerWhenCapturesDerivable() {
     Pattern.setDiagnostics(diagnostics);
 
     Pattern lookingAtPattern = Pattern.compile("(foo)");
-    assertThat(lookingAtPattern.matcher("foobar").lookingAt()).isTrue();
-    assertThat(operationsFor(lookingAtPattern).getLast().boundaryStrategy())
-        .isEqualTo(MatchStrategy.ONE_PASS);
+    Matcher lookingAtMatcher = lookingAtPattern.matcher("foobar");
+    assertThat(lookingAtMatcher.lookingAt()).isTrue();
+    OperationDiagnostics lookingAtEvent = operationsFor(lookingAtPattern).getLast();
+    assertThat(lookingAtEvent.boundaryStrategy()).isEqualTo(MatchStrategy.LITERAL);
+    assertThat(lookingAtEvent.captureMode()).isEqualTo(CaptureMode.DEFERRED);
+    assertThat(lookingAtMatcher.group(1)).isEqualTo("foo");
 
     Pattern foldedUtf8LookingAt = Pattern.compile("(?i)foo");
     assertThat(
@@ -2369,6 +2372,94 @@ class DiagnosticsTest {
           assertThat(event.captureStrategy()).isEqualTo(MatchStrategy.BIT_STATE);
           assertThat(event.captureMode()).isEqualTo(CaptureMode.EAGER);
         });
+  }
+
+  @Test
+  void derivableCapturesKeepGroupZeroRunnerDiagnostics() {
+    Pattern.setDiagnostics(diagnostics);
+
+    Pattern literal = Pattern.compile("(hello)");
+    Matcher literalMatcher = literal.matcher("xx hello");
+    assertThat(literalMatcher.find()).isTrue();
+    assertThat(literalMatcher.group(1)).isEqualTo("hello");
+    assertThat(literal.matcher(Utf8Input.validated("é hello".getBytes(UTF_8))).find()).isTrue();
+    assertThat(literal.matcher("hello").matches()).isTrue();
+    Matcher literalRegion = literal.matcher("xhellox").region(1, 6);
+    assertThat(literalRegion.matches()).isTrue();
+    assertThat(literalRegion.group(1)).isEqualTo("hello");
+    assertThat(operationsFor(literal))
+        .extracting(
+            OperationDiagnostics::operation,
+            OperationDiagnostics::boundaryStrategy,
+            OperationDiagnostics::captureStrategy,
+            OperationDiagnostics::captureMode)
+        .containsExactly(
+            tuple(
+                MatchOperation.FIND,
+                MatchStrategy.LITERAL,
+                MatchStrategy.NONE,
+                CaptureMode.DEFERRED),
+            tuple(
+                MatchOperation.FIND,
+                MatchStrategy.LITERAL,
+                MatchStrategy.NONE,
+                CaptureMode.DEFERRED),
+            tuple(
+                MatchOperation.MATCHES,
+                MatchStrategy.LITERAL,
+                MatchStrategy.NONE,
+                CaptureMode.DEFERRED),
+            // Opaque region matches() resolves captures before restoring the full input.
+            tuple(
+                MatchOperation.MATCHES,
+                MatchStrategy.LITERAL,
+                MatchStrategy.FIXED_OFFSET,
+                CaptureMode.EAGER));
+
+    Pattern alternation = Pattern.compile("(foo|bar)");
+    Matcher alternationMatcher = alternation.matcher("xx bar");
+    assertThat(alternationMatcher.find()).isTrue();
+    assertThat(alternationMatcher.group(1)).isEqualTo("bar");
+    assertThat(operationsFor(alternation))
+        .singleElement()
+        .satisfies(event -> {
+          assertThat(event.boundaryStrategy()).isEqualTo(MatchStrategy.LITERAL_ALTERNATION);
+          assertThat(event.captureMode()).isEqualTo(CaptureMode.DEFERRED);
+        });
+
+    Pattern shift = Pattern.compile("([a-z]{3})-(\\d{2})");
+    Matcher shiftMatcher = shift.matcher("abc-12");
+    assertThat(shiftMatcher.matches()).isTrue();
+    assertThat(shiftMatcher.group(2)).isEqualTo("12");
+    assertThat(shift.matcher(Utf8Input.validated("xyz-99".getBytes(UTF_8))).matches()).isTrue();
+    assertThat(operationsFor(shift))
+        .extracting(OperationDiagnostics::boundaryStrategy, OperationDiagnostics::captureMode)
+        .containsExactly(
+            tuple(MatchStrategy.SHIFT_DFA, CaptureMode.DEFERRED),
+            tuple(MatchStrategy.SHIFT_DFA, CaptureMode.DEFERRED));
+
+    // Replacement templates read the captures inside the operation.
+    diagnostics.operations.clear();
+    assertThat(literal.matcher("a hello b hello").replaceAll("<$1>"))
+        .isEqualTo("a <hello> b <hello>");
+    assertThat(operationsFor(literal))
+        .singleElement()
+        .satisfies(event -> {
+          assertThat(event.boundaryStrategy()).isEqualTo(MatchStrategy.LITERAL);
+          assertThat(event.captureStrategy()).isEqualTo(MatchStrategy.FIXED_OFFSET);
+          assertThat(event.captureMode()).isEqualTo(CaptureMode.EAGER);
+        });
+
+    // Mutation guard: without derivation the same patterns fall back to capture engines.
+    EnginePathOptions disabled = EnginePathOptions.builder().fixedOffsetCaptures(false).build();
+    Pattern literalNoDerivation = Pattern.compile("(hello)", 0, disabled);
+    assertThat(literalNoDerivation.matcher("hello").matches()).isTrue();
+    Pattern shiftNoDerivation = Pattern.compile("([a-z]{3})-(\\d{2})", 0, disabled);
+    assertThat(shiftNoDerivation.matcher("abc-12").matches()).isTrue();
+    assertThat(operationsFor(literalNoDerivation).getLast().boundaryStrategy())
+        .isNotEqualTo(MatchStrategy.LITERAL);
+    assertThat(operationsFor(shiftNoDerivation).getLast().boundaryStrategy())
+        .isNotEqualTo(MatchStrategy.SHIFT_DFA);
   }
 
   private List<OperationDiagnostics> operationsFor(Pattern pattern) {
