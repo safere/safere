@@ -7076,19 +7076,7 @@
       "id": "RegexBenchmark.findInText",
       "operation": "findAllCount",
       "patterns": [
-        {
-          "java": "\\b\\w+ing\\b",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "(?-u:\\b)[A-Za-z0-9_]+ing(?-u:\\b)",
-              "reason": "Rust regex gives word classes and boundaries Unicode semantics"
-            },
-            "dotnet": {
-              "unsupported": true,
-              "reason": ".NET non-backtracking mode cannot express Java's ASCII word-boundary semantics"
-            }
-          }
-        }
+        "\\b\\w+ing\\b"
       ],
       "inputs": [
         "crossEngine.RegexBenchmark.findInText.input"
@@ -7151,19 +7139,7 @@
       "id": "ApplicationBenchmark.logLineParse",
       "operation": "matchesGroupLengthSum",
       "patterns": [
-        {
-          "java": "^(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z)\\s+(INFO|WARN|ERROR)\\s+([A-Za-z0-9_.-]+)\\s+-\\s+(.+)$",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)(?-u:\\s)+(INFO|WARN|ERROR)(?-u:\\s)+([A-Za-z0-9_.-]+)(?-u:\\s)+-(?-u:\\s)+(.+)$",
-              "reason": "Rust regex gives \\d and \\s Unicode semantics"
-            },
-            "dotnet": {
-              "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)[ \\t\\n\\x0B\\f\\r]+(INFO|WARN|ERROR)[ \\t\\n\\x0B\\f\\r]+([A-Za-z0-9_.-]+)[ \\t\\n\\x0B\\f\\r]+-[ \\t\\n\\x0B\\f\\r]+(.+)$",
-              "reason": ".NET gives \\d and \\s Unicode semantics while Java defaults to ASCII"
-            }
-          }
-        }
+        "^(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z)\\s+(INFO|WARN|ERROR)\\s+([A-Za-z0-9_.-]+)\\s+-\\s+(.+)$"
       ],
       "inputs": [
         "crossEngine.ApplicationBenchmark.logLineParse.input.0",
@@ -7228,19 +7204,7 @@
       "id": "ApplicationBenchmark.stackTraceExtract",
       "operation": "findAllGroupLengthSum",
       "patterns": [
-        {
-          "java": "(?m)^\\s+at\\s+([A-Za-z0-9_.$]+)\\.([A-Za-z0-9_$<>]+)\\(([^:()]+):(\\d+)\\)$",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "(?m)^(?-u:\\s)+at(?-u:\\s)+([A-Za-z0-9_.$]+)\\.([A-Za-z0-9_$<>]+)\\(([^:()]+):([0-9]+)\\)$",
-              "reason": "Rust regex gives \\d and \\s Unicode semantics"
-            },
-            "dotnet": {
-              "pattern": "(?m)^[ \\t\\n\\x0B\\f\\r]+at[ \\t\\n\\x0B\\f\\r]+([A-Za-z0-9_.$]+)\\.([A-Za-z0-9_$<>]+)\\(([^:()]+):([0-9]+)\\)$",
-              "reason": ".NET gives \\d and \\s Unicode semantics while Java defaults to ASCII"
-            }
-          }
-        }
+        "(?m)^\\s+at\\s+([A-Za-z0-9_.$]+)\\.([A-Za-z0-9_$<>]+)\\(([^:()]+):(\\d+)\\)$"
       ],
       "inputs": [
         "crossEngine.ApplicationBenchmark.stackTraceExtract.input"
@@ -7268,19 +7232,7 @@
       "id": "ApplicationBenchmark.caseInsensitiveKeywords",
       "operation": "findAllCount",
       "patterns": [
-        {
-          "java": "(?i)\\b(error|warning|timeout|failed)\\b",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "(?i)(?-u:\\b)(error|warning|timeout|failed)(?-u:\\b)",
-              "reason": "Rust regex gives word boundaries Unicode semantics"
-            },
-            "dotnet": {
-              "unsupported": true,
-              "reason": ".NET non-backtracking mode cannot express Java's ASCII-only case-insensitive semantics"
-            }
-          }
-        }
+        "(?i)\\b(error|warning|timeout|failed)\\b"
       ],
       "inputs": [
         "crossEngine.ApplicationBenchmark.caseInsensitiveKeywords.input"
@@ -7346,19 +7298,7 @@
       "id": "ApplicationBenchmark.secretRedaction",
       "operation": "replaceAll",
       "patterns": [
-        {
-          "java": "(?i)\\b(password|token|secret)=([^\\s&]+)",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "(?i)(?-u:\\b)(password|token|secret)=([^\\x20\\t\\n\\x0B\\f\\r&]+)",
-              "reason": "Rust regex gives \\s and word boundaries Unicode semantics"
-            },
-            "dotnet": {
-              "unsupported": true,
-              "reason": ".NET non-backtracking mode cannot express Java's ASCII-only case-insensitive semantics"
-            }
-          }
-        }
+        "(?i)\\b(password|token|secret)=([^\\s&]+)"
       ],
       "inputs": [
         "crossEngine.ApplicationBenchmark.secretRedaction.input"
@@ -7372,15 +7312,7 @@
         ]
       },
       "arguments": {
-        "replacement": {
-          "java": "$1=REDACTED",
-          "alternates": {
-            "re2-cpp": {
-              "replacement": "\\1=REDACTED",
-              "reason": "C++ RE2 uses backslash-number capture references"
-            }
-          }
-        }
+        "replacement": "$1=REDACTED"
       },
       "requirements": [
         "numberedReplacement"
@@ -7394,19 +7326,7 @@
       "id": "RealWorldRegexBenchmark.runBenchmark.mapFieldPath.{matchLabel}.{size}",
       "operation": "find",
       "patterns": [
-        {
-          "java": "([\\S]+)\\b\\[(.+)\\]",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "([^\\x20\\t\\n\\x0B\\f\\r]+)(?-u:\\b)\\[(.+)\\]",
-              "reason": "Rust regex gives \\S and word boundaries Unicode semantics"
-            },
-            "dotnet": {
-              "unsupported": true,
-              "reason": ".NET non-backtracking mode cannot express Java's ASCII word-boundary semantics"
-            }
-          }
-        }
+        "([\\S]+)\\b\\[(.+)\\]"
       ],
       "inputs": [
         "realWorldRegex.mapFieldPath.{matchLabel}.{size}"
@@ -7468,19 +7388,7 @@
       "id": "RealWorldRegexBenchmark.runBenchmark.versionList.{matchLabel}.{size}",
       "operation": "replaceAll",
       "patterns": [
-        {
-          "java": " ?[\\[\uff3b](?:(?:\\d+\\.){2,}\\d+(?:, )?)+[\\]\uff3d]",
-          "alternates": {
-            "rust-regex": {
-              "pattern": " ?[\\[\uff3b](?:(?:[0-9]+\\.){2,}[0-9]+(?:, )?)+[\\]\uff3d]",
-              "reason": "Rust regex gives \\d Unicode semantics"
-            },
-            "dotnet": {
-              "pattern": " ?[\\[\uff3b](?:(?:[0-9]+\\.){2,}[0-9]+(?:, )?)+[\\]\uff3d]",
-              "reason": ".NET gives \\d Unicode semantics while Java defaults to ASCII"
-            }
-          }
-        }
+        " ?[\\[［](?:(?:\\d+\\.){2,}\\d+(?:, )?)+[\\]］]"
       ],
       "inputs": [
         "realWorldRegex.versionList.{matchLabel}.{size}"
@@ -7513,19 +7421,7 @@
       "id": "RealWorldRegexBenchmark.runBenchmark.citationScrubber.{size}",
       "operation": "replaceAll",
       "patterns": [
-        {
-          "java": " ?[\\[\uff3b](?:(?:\\d+\\.){2,}\\d+(?:, )?)+[\\]\uff3d]",
-          "alternates": {
-            "rust-regex": {
-              "pattern": " ?[\\[\uff3b](?:(?:[0-9]+\\.){2,}[0-9]+(?:, )?)+[\\]\uff3d]",
-              "reason": "Rust regex gives \\d Unicode semantics"
-            },
-            "dotnet": {
-              "pattern": " ?[\\[\uff3b](?:(?:[0-9]+\\.){2,}[0-9]+(?:, )?)+[\\]\uff3d]",
-              "reason": ".NET gives \\d Unicode semantics while Java defaults to ASCII"
-            }
-          }
-        }
+        " ?[\\[［](?:(?:\\d+\\.){2,}\\d+(?:, )?)+[\\]］]"
       ],
       "inputs": [
         "citationScrub.digitsNoBrackets.{size}"
@@ -7553,19 +7449,7 @@
       "id": "RealWorldRegexBenchmark.runBenchmark.citationScrubberFullWidth.{size}",
       "operation": "replaceAll",
       "patterns": [
-        {
-          "java": " ?[\\[\uff3b](?:(?:\\d+\\.){2,}\\d+(?:, )?)+[\\]\uff3d]",
-          "alternates": {
-            "rust-regex": {
-              "pattern": " ?[\\[\uff3b](?:(?:[0-9]+\\.){2,}[0-9]+(?:, )?)+[\\]\uff3d]",
-              "reason": "Rust regex gives \\d Unicode semantics"
-            },
-            "dotnet": {
-              "pattern": " ?[\\[\uff3b](?:(?:[0-9]+\\.){2,}[0-9]+(?:, )?)+[\\]\uff3d]",
-              "reason": ".NET gives \\d Unicode semantics while Java defaults to ASCII"
-            }
-          }
-        }
+        " ?[\\[［](?:(?:\\d+\\.){2,}\\d+(?:, )?)+[\\]］]"
       ],
       "inputs": [
         "citationScrub.fullWidthCitations.{size}"
@@ -7593,19 +7477,7 @@
       "id": "RealWorldRegexBenchmark.runBenchmark.citationScrubberFullWidthNoMatch.{size}",
       "operation": "replaceAll",
       "patterns": [
-        {
-          "java": " ?[\\[\uff3b](?:(?:\\d+\\.){2,}\\d+(?:, )?)+[\\]\uff3d]",
-          "alternates": {
-            "rust-regex": {
-              "pattern": " ?[\\[\uff3b](?:(?:[0-9]+\\.){2,}[0-9]+(?:, )?)+[\\]\uff3d]",
-              "reason": "Rust regex gives \\d Unicode semantics"
-            },
-            "dotnet": {
-              "pattern": " ?[\\[\uff3b](?:(?:[0-9]+\\.){2,}[0-9]+(?:, )?)+[\\]\uff3d]",
-              "reason": ".NET gives \\d Unicode semantics while Java defaults to ASCII"
-            }
-          }
-        }
+        " ?[\\[［](?:(?:\\d+\\.){2,}\\d+(?:, )?)+[\\]］]"
       ],
       "inputs": [
         "citationScrub.fullWidthBracketsNoMatch.{size}"
@@ -7633,19 +7505,7 @@
       "id": "RealWorldRegexBenchmark.runBenchmark.citationScrubberSparseFullWidth.{size}",
       "operation": "replaceAll",
       "patterns": [
-        {
-          "java": " ?[\\[\uff3b](?:(?:\\d+\\.){2,}\\d+(?:, )?)+[\\]\uff3d]",
-          "alternates": {
-            "rust-regex": {
-              "pattern": " ?[\\[\uff3b](?:(?:[0-9]+\\.){2,}[0-9]+(?:, )?)+[\\]\uff3d]",
-              "reason": "Rust regex gives \\d Unicode semantics"
-            },
-            "dotnet": {
-              "pattern": " ?[\\[\uff3b](?:(?:[0-9]+\\.){2,}[0-9]+(?:, )?)+[\\]\uff3d]",
-              "reason": ".NET gives \\d Unicode semantics while Java defaults to ASCII"
-            }
-          }
-        }
+        " ?[\\[［](?:(?:\\d+\\.){2,}\\d+(?:, )?)+[\\]］]"
       ],
       "inputs": [
         "citationScrub.sparseFullWidthCitations.{size}"
@@ -7884,19 +7744,7 @@
       "id": "RealWorldRegexBenchmark.runBenchmark.wildcardSearch.{matchLabel}.{size}",
       "operation": "find",
       "patterns": [
-        {
-          "java": "(?is).*\\b(you|your)\\b.*",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "(?is).*(?-u:\\b)(you|your)(?-u:\\b).*",
-              "reason": "Rust regex gives word boundaries Unicode semantics"
-            },
-            "dotnet": {
-              "unsupported": true,
-              "reason": ".NET non-backtracking mode cannot express Java's ASCII-only case-insensitive semantics"
-            }
-          }
-        }
+        "(?is).*\\b(you|your)\\b.*"
       ],
       "inputs": [
         "realWorldRegex.wildcardSearch.{matchLabel}.{size}"
@@ -7958,19 +7806,7 @@
       "id": "RealWorldRegexBenchmark.runBenchmark.blockedTags1.{matchLabel}.{size}",
       "operation": "replaceAll",
       "patterns": [
-        {
-          "java": "```code_block\\n(\\s)*# (topic|tags)_identified:.*?\\n```",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "```code_block\\n((?-u:\\s))*# (topic|tags)_identified:.*?\\n```",
-              "reason": "Rust regex gives \\s Unicode semantics"
-            },
-            "dotnet": {
-              "pattern": "```code_block\\n([ \\t\\n\\x0B\\f\\r])*# (topic|tags)_identified:.*?\\n```",
-              "reason": ".NET gives \\s Unicode semantics while Java defaults to ASCII"
-            }
-          }
-        }
+        "```code_block\\n(\\s)*# (topic|tags)_identified:.*?\\n```"
       ],
       "inputs": [
         "realWorldRegex.blockedTags1.{matchLabel}.{size}"
@@ -8003,19 +7839,7 @@
       "id": "RealWorldRegexBenchmark.runBenchmark.blockedTags2.{matchLabel}.{size}",
       "operation": "replaceAll",
       "patterns": [
-        {
-          "java": "<container>\\n(\\s)*# (topic|tags)_identified:.*?\\n</container>",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "<container>\\n((?-u:\\s))*# (topic|tags)_identified:.*?\\n</container>",
-              "reason": "Rust regex gives \\s Unicode semantics"
-            },
-            "dotnet": {
-              "pattern": "<container>\\n([ \\t\\n\\x0B\\f\\r])*# (topic|tags)_identified:.*?\\n</container>",
-              "reason": ".NET gives \\s Unicode semantics while Java defaults to ASCII"
-            }
-          }
-        }
+        "<container>\\n(\\s)*# (topic|tags)_identified:.*?\\n</container>"
       ],
       "inputs": [
         "realWorldRegex.blockedTags2.{matchLabel}.{size}"
@@ -8048,19 +7872,7 @@
       "id": "RealWorldRegexBenchmark.runBenchmark.overlappingUrl.{matchLabel}.{size}",
       "operation": "replaceAll",
       "patterns": [
-        {
-          "java": "(?i)\\b(?:https?://|www\\.)(?:[a-zA-Z0-9-]+\\.)+[a-zA-Z]{2,6}(?:/[a-zA-Z0-9-._~:/?#\\[\\]@!$&'()*+,;=]*)?",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "(?i)(?-u:\\b)(?:https?://|www\\.)(?:[a-zA-Z0-9-]+\\.)+[a-zA-Z]{2,6}(?:/[a-zA-Z0-9-._~:/?#\\[\\]@!$&'()*+,;=]*)?",
-              "reason": "Rust regex gives word boundaries Unicode semantics"
-            },
-            "dotnet": {
-              "unsupported": true,
-              "reason": ".NET non-backtracking mode cannot express Java's ASCII-only case-insensitive semantics"
-            }
-          }
-        }
+        "(?i)\\b(?:https?://|www\\.)(?:[a-zA-Z0-9-]+\\.)+[a-zA-Z]{2,6}(?:/[a-zA-Z0-9-._~:/?#\\[\\]@!$&'()*+,;=]*)?"
       ],
       "inputs": [
         "realWorldRegex.overlappingUrl.{matchLabel}.{size}"
@@ -8093,15 +7905,7 @@
       "id": "RealWorldRegexBenchmark.runBenchmark.caseInsensitiveKeyword.{matchLabel}.{size}",
       "operation": "replaceAll",
       "patterns": [
-        {
-          "java": "(?i)keyword_to_find",
-          "alternates": {
-            "dotnet": {
-              "unsupported": true,
-              "reason": ".NET non-backtracking mode cannot express Java's ASCII-only case-insensitive semantics"
-            }
-          }
-        }
+        "(?i)keyword_to_find"
       ],
       "inputs": [
         "realWorldRegex.caseInsensitiveKeyword.{matchLabel}.{size}"
@@ -8134,15 +7938,7 @@
       "id": "RealWorldRegexBenchmark.runBenchmark.caseInsensitiveKeywordFind.{matchLabel}.{size}",
       "operation": "find",
       "patterns": [
-        {
-          "java": "(?i)keyword_to_find",
-          "alternates": {
-            "dotnet": {
-              "unsupported": true,
-              "reason": ".NET non-backtracking mode cannot express Java's ASCII-only case-insensitive semantics"
-            }
-          }
-        }
+        "(?i)keyword_to_find"
       ],
       "inputs": [
         "realWorldRegex.caseInsensitiveKeyword.{matchLabel}.{size}"
@@ -8172,15 +7968,7 @@
       "id": "RealWorldRegexBenchmark.runBenchmark.boundedNameMatch.{matchLabel}.{size}",
       "operation": "replaceAll",
       "patterns": [
-        {
-          "java": "\\b[Ff]irst [Nn]ame (\\bvalue\\b|\\*\\*value\\*\\*)",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "(?-u:\\b)[Ff]irst [Nn]ame ((?-u:\\b)value(?-u:\\b)|\\*\\*value\\*\\*)",
-              "reason": "Rust regex gives word boundaries Unicode semantics"
-            }
-          }
-        }
+        "\\b[Ff]irst [Nn]ame (\\bvalue\\b|\\*\\*value\\*\\*)"
       ],
       "inputs": [
         "realWorldRegex.boundedNameMatch.{matchLabel}.{size}"
@@ -8213,19 +8001,7 @@
       "id": "RealWorldRegexBenchmark.runBenchmark.templateTagMatch.{matchLabel}.{size}",
       "operation": "replaceAll",
       "patterns": [
-        {
-          "java": "(?s)(<template\\s+name\\s*>.*?<\\s*/\\s*template[ \\t]*)([^>]|$)",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "(?s)(<template(?-u:\\s)+name(?-u:\\s)*>.*?<(?-u:\\s)*/(?-u:\\s)*template[ \\t]*)([^>]|$)",
-              "reason": "Rust regex gives \\s Unicode semantics"
-            },
-            "dotnet": {
-              "pattern": "(?s)(<template[ \\t\\n\\x0B\\f\\r]+name[ \\t\\n\\x0B\\f\\r]*>.*?<[ \\t\\n\\x0B\\f\\r]*/[ \\t\\n\\x0B\\f\\r]*template[ \\t]*)([^>]|$)",
-              "reason": ".NET gives \\s Unicode semantics while Java defaults to ASCII"
-            }
-          }
-        }
+        "(?s)(<template\\s+name\\s*>.*?<\\s*/\\s*template[ \\t]*)([^>]|$)"
       ],
       "inputs": [
         "realWorldRegex.templateTagMatch.{matchLabel}.{size}"
@@ -8291,15 +8067,7 @@
       "id": "RealWorldRegexBenchmark.runBenchmark.unprefixedWordBoundary.{matchLabel}.{size}",
       "operation": "find",
       "patterns": [
-        {
-          "java": "\\b[a-zA-Z]{3,5}\\b",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "(?-u:\\b)[a-zA-Z]{3,5}(?-u:\\b)",
-              "reason": "Rust regex gives word boundaries Unicode semantics"
-            }
-          }
-        }
+        "\\b[a-zA-Z]{3,5}\\b"
       ],
       "inputs": [
         "realWorldRegex.unprefixedWordBoundary.{matchLabel}.{size}"
@@ -8328,19 +8096,7 @@
       "id": "RealWorldRegexBenchmark.runBenchmark.fruitSearchQuery.{matchLabel}.{size}",
       "operation": "replaceAll",
       "patterns": [
-        {
-          "java": "(?is).*\\b(apples?.*for banana|cherry.*dates?|elderberry lists?|fig lists?|grape lists?)\\b.*",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "(?is).*(?-u:\\b)(apples?.*for banana|cherry.*dates?|elderberry lists?|fig lists?|grape lists?)(?-u:\\b).*",
-              "reason": "Rust regex gives word boundaries Unicode semantics"
-            },
-            "dotnet": {
-              "unsupported": true,
-              "reason": ".NET non-backtracking mode cannot express Java's ASCII-only case-insensitive semantics"
-            }
-          }
-        }
+        "(?is).*\\b(apples?.*for banana|cherry.*dates?|elderberry lists?|fig lists?|grape lists?)\\b.*"
       ],
       "inputs": [
         "realWorldRegex.fruitSearchQuery.{matchLabel}.{size}"
@@ -8365,15 +8121,7 @@
         ]
       },
       "arguments": {
-        "replacement": {
-          "java": "$1",
-          "alternates": {
-            "re2-cpp": {
-              "replacement": "\\1",
-              "reason": "C++ RE2 uses backslash-number capture references"
-            }
-          }
-        }
+        "replacement": "$1"
       },
       "requirements": [
         "numberedReplacement"
@@ -8383,19 +8131,7 @@
       "id": "RealWorldRegexBenchmark.runBenchmark.fruitMarkupTag.{matchLabel}.{size}",
       "operation": "replaceAll",
       "patterns": [
-        {
-          "java": "^\\s*<(\\QApple\\E|\\QBanana\\E|\\QCherry\\E)>\\s*$",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "^[[:space:]]*<(Apple|Banana|Cherry)>[[:space:]]*$",
-              "reason": "Rust regex lacks Java quoted literals and gives \\s Unicode semantics"
-            },
-            "dotnet": {
-              "pattern": "^[ \\t\\n\\x0B\\f\\r]*<(Apple|Banana|Cherry)>[ \\t\\n\\x0B\\f\\r]*$",
-              "reason": ".NET lacks Java quoted literals and gives \\s Unicode semantics"
-            }
-          }
-        }
+        "^\\s*<(\\QApple\\E|\\QBanana\\E|\\QCherry\\E)>\\s*$"
       ],
       "inputs": [
         "realWorldRegex.fruitMarkupTag.{matchLabel}.{size}"
@@ -8430,15 +8166,7 @@
       "id": "RealWorldRegexBenchmark.runBenchmark.jsonBlock.{matchLabel}.{size}",
       "operation": "replaceAll",
       "patterns": [
-        {
-          "java": "(\\{[\\s\\S]*\\})",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "(\\{(?s:.)*\\})",
-              "reason": "Rust regex gives \\s and \\S Unicode semantics"
-            }
-          }
-        }
+        "(\\{[\\s\\S]*\\})"
       ],
       "inputs": [
         "realWorldRegex.jsonBlock.{matchLabel}.{size}"
@@ -8535,19 +8263,7 @@
       "id": "RealWorldRegexBenchmark.runBenchmark.layoutBlock.{matchLabel}.{size}",
       "operation": "replaceAll",
       "patterns": [
-        {
-          "java": "(?s)<block>\\n(\\s)*# (category|group)_defined:.*?\\n</block>",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "(?s)<block>\\n((?-u:\\s))*# (category|group)_defined:.*?\\n</block>",
-              "reason": "Rust regex gives \\s Unicode semantics"
-            },
-            "dotnet": {
-              "pattern": "(?s)<block>\\n([ \\t\\n\\x0B\\f\\r])*# (category|group)_defined:.*?\\n</block>",
-              "reason": ".NET gives \\s Unicode semantics while Java defaults to ASCII"
-            }
-          }
-        }
+        "(?s)<block>\\n(\\s)*# (category|group)_defined:.*?\\n</block>"
       ],
       "inputs": [
         "realWorldRegex.layoutBlock.{matchLabel}.{size}"
@@ -8580,15 +8296,7 @@
       "id": "RealWorldRegexBenchmark.runBenchmark.turnTitleWhitespaceCjk.{matchLabel}.{size}",
       "operation": "replaceAll",
       "patterns": [
-        {
-          "java": "[ \\f\\r\\t\\v\\x{00a0}\\x{1680}\\x{2000}-\\x{200a}\\x{2028}\\x{2029}\\x{202f}\\x{205f}\\x{3000}\\x{feff}\\x{3164}]+",
-          "alternates": {
-            "dotnet": {
-              "pattern": "[ \\f\\r\\t\\v\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\u3164]+",
-              "reason": ".NET uses UTF-16 escapes rather than Java code-point hex escapes"
-            }
-          }
-        }
+        "[ \\f\\r\\t\\v\\x{00a0}\\x{1680}\\x{2000}-\\x{200a}\\x{2028}\\x{2029}\\x{202f}\\x{205f}\\x{3000}\\x{feff}\\x{3164}]+"
       ],
       "inputs": [
         "realWorldRegex.turnTitleWhitespaceCjk.{matchLabel}.{size}"
@@ -8654,8 +8362,8 @@
           "java": "[\ud83d\ude00-\ud83d\ude07]",
           "alternates": {
             "dotnet": {
-              "pattern": "\\uD83D[\\uDE00-\\uDE07]",
-              "reason": ".NET character classes operate on UTF-16 code units"
+              "unsupported": true,
+              "reason": ".NET needs a surrogate-pair rewrite for supplementary code point ranges"
             }
           }
         }
@@ -8748,15 +8456,7 @@
       "id": "RealWorldRegexBenchmark.runBenchmark.caseInsensitiveLiteralSplit.{size}",
       "operation": "splitLengthSum",
       "patterns": [
-        {
-          "java": "(?i)----DELIMITER----",
-          "alternates": {
-            "dotnet": {
-              "unsupported": true,
-              "reason": ".NET non-backtracking mode cannot express Java's ASCII-only case-insensitive semantics"
-            }
-          }
-        }
+        "(?i)----DELIMITER----"
       ],
       "inputs": [
         "realWorldRegex.caseInsensitiveSplit.{size}"
@@ -10993,8 +10693,8 @@
           "java": "(?:[\\x{80}-\\x{10FFFF}]?){100}[\\x{80}-\\x{10FFFF}]",
           "alternates": {
             "dotnet": {
-              "pattern": "(?:(?:[\\u0080-\\uD7FF\\uE000-\\uFFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])?){100}(?:[\\u0080-\\uD7FF\\uE000-\\uFFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])",
-              "reason": ".NET character classes operate on UTF-16 code units"
+              "unsupported": true,
+              "reason": ".NET needs a surrogate-pair rewrite for supplementary code point ranges"
             }
           }
         }
@@ -11037,8 +10737,8 @@
           "java": "(?:[\\x{80}-\\x{10FFFF}]?){100}[\\x{80}-\\x{10FFFF}]",
           "alternates": {
             "dotnet": {
-              "pattern": "(?:(?:[\\u0080-\\uD7FF\\uE000-\\uFFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])?){100}(?:[\\u0080-\\uD7FF\\uE000-\\uFFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])",
-              "reason": ".NET character classes operate on UTF-16 code units"
+              "unsupported": true,
+              "reason": ".NET needs a surrogate-pair rewrite for supplementary code point ranges"
             }
           }
         }
@@ -11081,8 +10781,8 @@
           "java": "(?:[\\x{80}-\\x{10FFFF}]?){100}[\\x{80}-\\x{10FFFF}]",
           "alternates": {
             "dotnet": {
-              "pattern": "(?:(?:[\\u0080-\\uD7FF\\uE000-\\uFFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])?){100}(?:[\\u0080-\\uD7FF\\uE000-\\uFFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])",
-              "reason": ".NET character classes operate on UTF-16 code units"
+              "unsupported": true,
+              "reason": ".NET needs a surrogate-pair rewrite for supplementary code point ranges"
             }
           }
         }
@@ -11414,19 +11114,7 @@
       "id": "CompileBenchmark.compileMedium",
       "operation": "compile",
       "patterns": [
-        {
-          "java": "(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})",
-              "reason": "Rust regex gives \\d Unicode semantics"
-            },
-            "dotnet": {
-              "pattern": "([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})",
-              "reason": ".NET gives \\d Unicode semantics while Java defaults to ASCII"
-            }
-          }
-        }
+        "(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})"
       ],
       "inputRepresentations": [
         "javaString",
@@ -11495,19 +11183,7 @@
       "id": "CompileBenchmark.compileAndFindMedium",
       "operation": "compileAndFind",
       "patterns": [
-        {
-          "java": "(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})",
-              "reason": "Rust regex gives \\d Unicode semantics"
-            },
-            "dotnet": {
-              "pattern": "([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})",
-              "reason": ".NET gives \\d Unicode semantics while Java defaults to ASCII"
-            }
-          }
-        }
+        "(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})"
       ],
       "inputs": [
         "compile.timestamp.input"
@@ -11561,19 +11237,7 @@
       "id": "CompileBenchmark.firstCompileMedium",
       "operation": "compile",
       "patterns": [
-        {
-          "java": "(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})",
-              "reason": "Rust regex gives \\d Unicode semantics"
-            },
-            "dotnet": {
-              "pattern": "([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})",
-              "reason": ".NET gives \\d Unicode semantics while Java defaults to ASCII"
-            }
-          }
-        }
+        "(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})"
       ],
       "inputRepresentations": [
         "javaString"
@@ -11677,19 +11341,7 @@
       "id": "CaptureScalingBenchmark.capture10",
       "operation": "captureGroups",
       "patterns": [
-        {
-          "java": "(\\w+)=(\\w+);(\\w+)=(\\w+);(\\w+)=(\\w+);(\\w+)=(\\w+);(\\w+)=(\\w+)",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "([A-Za-z0-9_]+)=([A-Za-z0-9_]+);([A-Za-z0-9_]+)=([A-Za-z0-9_]+);([A-Za-z0-9_]+)=([A-Za-z0-9_]+);([A-Za-z0-9_]+)=([A-Za-z0-9_]+);([A-Za-z0-9_]+)=([A-Za-z0-9_]+)",
-              "reason": "Rust regex gives \\w Unicode semantics"
-            },
-            "dotnet": {
-              "pattern": "([A-Za-z0-9_]+)=([A-Za-z0-9_]+);([A-Za-z0-9_]+)=([A-Za-z0-9_]+);([A-Za-z0-9_]+)=([A-Za-z0-9_]+);([A-Za-z0-9_]+)=([A-Za-z0-9_]+);([A-Za-z0-9_]+)=([A-Za-z0-9_]+)",
-              "reason": ".NET gives \\w Unicode semantics while Java defaults to ASCII"
-            }
-          }
-        }
+        "(\\w+)=(\\w+);(\\w+)=(\\w+);(\\w+)=(\\w+);(\\w+)=(\\w+);(\\w+)=(\\w+)"
       ],
       "inputs": [
         "captureScaling.capture10.input"
@@ -11721,19 +11373,7 @@
       "id": "RegexBenchmark.captureGroups",
       "operation": "captureGroups",
       "patterns": [
-        {
-          "java": "(\\d{4})-(\\d{2})-(\\d{2})",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "([0-9]{4})-([0-9]{2})-([0-9]{2})",
-              "reason": "Rust regex gives \\d Unicode semantics"
-            },
-            "dotnet": {
-              "pattern": "([0-9]{4})-([0-9]{2})-([0-9]{2})",
-              "reason": ".NET gives \\d Unicode semantics while Java defaults to ASCII"
-            }
-          }
-        }
+        "(\\d{4})-(\\d{2})-(\\d{2})"
       ],
       "inputs": [
         "crossEngine.RegexBenchmark.captureGroups.input"
@@ -11901,23 +11541,7 @@
         ]
       },
       "arguments": {
-        "replacement": {
-          "java": "$2$1ay",
-          "alternates": {
-            "go-regexp": {
-              "replacement": "${2}${1}ay",
-              "reason": "Go replacement references need braces before adjacent letters"
-            },
-            "rust-regex": {
-              "replacement": "${2}${1}ay",
-              "reason": "Rust replacement references need braces before adjacent letters"
-            },
-            "re2-cpp": {
-              "replacement": "\\2\\1ay",
-              "reason": "C++ RE2 uses backslash-number capture references"
-            }
-          }
-        }
+        "replacement": "$2$1ay"
       },
       "requirements": [
         "numberedReplacement"
@@ -11927,24 +11551,7 @@
       "id": "ReplaceBenchmark.digitReplaceAll",
       "operation": "replaceAll",
       "patterns": [
-        {
-          "java": "\\d+",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "[0-9]+",
-              "reason": "Rust regex gives \\d Unicode semantics"
-            },
-            "dotnet": {
-              "pattern": "[0-9]+",
-              "reason": ".NET gives \\d Unicode semantics while Java defaults to ASCII",
-              "flagSets": [
-                "0",
-                "CASE_INSENSITIVE",
-                "CASE_INSENSITIVE_UNICODE_CASE"
-              ]
-            }
-          }
-        }
+        "\\d+"
       ],
       "inputs": [
         "replace.digitReplaceAll.input"
@@ -11980,7 +11587,18 @@
       },
       "arguments": {
         "replacement": "x"
-      }
+      },
+      "trialExclusions": [
+        {
+          "engineIds": [
+            "re2-ffm-string-conversion",
+            "re2_cpp",
+            "go_regexp",
+            "rust_regex"
+          ],
+          "reason": "Native replacement skips an empty match immediately after a nonempty match."
+        }
+      ]
     },
     {
       "id": "ReplaceBenchmark.anchoredReplace",
@@ -12024,19 +11642,7 @@
         ]
       },
       "arguments": {
-        "replacement": {
-          "java": "$2$1ay",
-          "alternates": {
-            "go-regexp": {
-              "replacement": "${2}${1}ay",
-              "reason": "Go replacement references need braces before adjacent letters"
-            },
-            "rust-regex": {
-              "replacement": "${2}${1}ay",
-              "reason": "Rust replacement references need braces before adjacent letters"
-            }
-          }
-        }
+        "replacement": "$2$1ay"
       },
       "requirements": [
         "numberedReplacement",
@@ -12047,19 +11653,7 @@
       "id": "Issue481ScalingBenchmark.splitWords.128",
       "operation": "splitLengthSum",
       "patterns": [
-        {
-          "java": "\\W+",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "[^A-Za-z0-9_]+",
-              "reason": "Rust regex gives \\W Unicode semantics"
-            },
-            "dotnet": {
-              "pattern": "[^A-Za-z0-9_]+",
-              "reason": ".NET gives \\W Unicode semantics while Java defaults to ASCII"
-            }
-          }
-        }
+        "\\W+"
       ],
       "inputs": [
         "issue481Scaling.splitW.128"
@@ -12719,15 +12313,7 @@
       "id": "Issue488ReplaceAllBenchmark.lazyAlt.1000",
       "operation": "replaceAll",
       "patterns": [
-        {
-          "java": "(?i)(?s)\\s*\\n*(?:<block>|\\[block\\])\\s*\\n?renderElement\\(.*?\\)\\s*\\n?(?:</block>|\\[/block\\])",
-          "alternates": {
-            "dotnet": {
-              "unsupported": true,
-              "reason": ".NET non-backtracking mode cannot express Java's ASCII-only case-insensitive semantics"
-            }
-          }
-        }
+        "(?i)(?s)\\s*\\n*(?:<block>|\\[block\\])\\s*\\n?renderElement\\(.*?\\)\\s*\\n?(?:</block>|\\[/block\\])"
       ],
       "inputs": [
         "issue488ReplaceAll.lazyAlt.1000"
@@ -12762,15 +12348,7 @@
         ]
       },
       "arguments": {
-        "replacement": {
-          "java": "$1<tag type=\"custom\"",
-          "alternates": {
-            "re2-cpp": {
-              "replacement": "\\1<tag type=\"custom\"",
-              "reason": "C++ RE2 uses backslash-number capture references"
-            }
-          }
-        }
+        "replacement": "$1<tag type=\"custom\""
       },
       "requirements": [
         "numberedReplacement"
@@ -13812,15 +13390,7 @@
       "id": "MatcherApiBenchmark.lookingAt",
       "operation": "lookingAt",
       "patterns": [
-        {
-          "java": "[A-Za-z]+:\\s+\\d+",
-          "alternates": {
-            "dotnet": {
-              "pattern": "[A-Za-z]+:[ \\t\\n\\x0B\\f\\r]+[0-9]+",
-              "reason": ".NET gives \\s and \\d Unicode semantics while Java defaults to ASCII"
-            }
-          }
-        }
+        "[A-Za-z]+:\\s+\\d+"
       ],
       "inputs": [
         "matcherApi.lookingAt.input"
@@ -14314,10 +13884,6 @@
             "value": {
               "java": "\\p{script=Latin}+",
               "alternates": {
-                "re2": {
-                  "pattern": "\\p{Latin}+",
-                  "reason": "RE2 uses bare Unicode script names"
-                },
                 "dotnet": {
                   "unsupported": true,
                   "reason": ".NET does not expose Java Unicode script properties"
@@ -14330,10 +13896,6 @@
             "value": {
               "java": "\\p{script=Han}+",
               "alternates": {
-                "re2": {
-                  "pattern": "\\p{Han}+",
-                  "reason": "RE2 uses bare Unicode script names"
-                },
                 "dotnet": {
                   "unsupported": true,
                   "reason": ".NET does not expose Java Unicode script properties"
@@ -14347,20 +13909,16 @@
               "java": "\\p{block=BasicLatin}+",
               "alternates": {
                 "re2": {
-                  "pattern": "[\\x{0}-\\x{7F}]+",
-                  "reason": "RE2 does not expose Java Unicode block names"
+                  "unsupported": true,
+                  "reason": "Expanding a Unicode block to a range bypasses block compilation"
                 },
                 "rust-regex": {
-                  "pattern": "[\\x{0}-\\x{7F}]+",
-                  "reason": "Rust regex does not expose Java Unicode block names"
-                },
-                "dotnet": {
-                  "pattern": "[\\u0000-\\u007F]+",
-                  "reason": ".NET uses UTF-16 escapes rather than Java Unicode block names"
+                  "unsupported": true,
+                  "reason": "Expanding a Unicode block to a range bypasses block compilation"
                 },
                 "pcre2": {
-                  "pattern": "[\\x{0}-\\x{7F}]+",
-                  "reason": "PCRE2 does not expose Java Unicode block names"
+                  "unsupported": true,
+                  "reason": "Expanding a Unicode block to a range bypasses block compilation"
                 }
               }
             }
@@ -14371,83 +13929,31 @@
               "java": "\\p{block=CJK_Unified_Ideographs}+",
               "alternates": {
                 "re2": {
-                  "pattern": "[\\x{4E00}-\\x{9FFF}]+",
-                  "reason": "RE2 does not expose Java Unicode block names"
+                  "unsupported": true,
+                  "reason": "Expanding a Unicode block to a range bypasses block compilation"
                 },
                 "rust-regex": {
-                  "pattern": "[\\x{4E00}-\\x{9FFF}]+",
-                  "reason": "Rust regex does not expose Java Unicode block names"
-                },
-                "dotnet": {
-                  "pattern": "[\\u4E00-\\u9FFF]+",
-                  "reason": ".NET uses UTF-16 escapes rather than Java Unicode block names"
+                  "unsupported": true,
+                  "reason": "Expanding a Unicode block to a range bypasses block compilation"
                 },
                 "pcre2": {
-                  "pattern": "[\\x{4E00}-\\x{9FFF}]+",
-                  "reason": "PCRE2 does not expose Java Unicode block names"
+                  "unsupported": true,
+                  "reason": "Expanding a Unicode block to a range bypasses block compilation"
                 }
               }
             }
           },
           {
             "id": "word",
-            "value": {
-              "java": "\\w+",
-              "alternates": {
-                "dotnet": {
-                  "pattern": "[A-Za-z0-9_]+",
-                  "reason": ".NET gives \\w Unicode semantics while Java defaults to ASCII",
-                  "flagSets": [
-                    "0",
-                    "CASE_INSENSITIVE",
-                    "CASE_INSENSITIVE_UNICODE_CASE"
-                  ]
-                }
-              }
-            }
+            "value": "\\w+"
           },
           {
             "id": "digit",
-            "value": {
-              "java": "\\d+",
-              "alternates": {
-                "dotnet": {
-                  "pattern": "[0-9]+",
-                  "reason": ".NET gives \\d Unicode semantics while Java defaults to ASCII",
-                  "flagSets": [
-                    "0",
-                    "CASE_INSENSITIVE",
-                    "CASE_INSENSITIVE_UNICODE_CASE"
-                  ]
-                }
-              }
-            }
+            "value": "\\d+"
           },
           {
             "id": "space",
-            "value": {
-              "java": "\\s+",
-              "alternates": {
-                "dotnet": {
-                  "pattern": "[ \\t\\n\\x0B\\f\\r]+",
-                  "reason": ".NET gives \\s Unicode semantics while Java defaults to ASCII",
-                  "flagSets": [
-                    "0",
-                    "CASE_INSENSITIVE",
-                    "CASE_INSENSITIVE_UNICODE_CASE"
-                  ]
-                },
-                "re2": {
-                  "pattern": "[ \\t\\n\\x0B\\f\\r]+",
-                  "reason": "RE2 omits vertical tab from \\s while Java includes it",
-                  "flagSets": [
-                    "0",
-                    "CASE_INSENSITIVE",
-                    "CASE_INSENSITIVE_UNICODE_CASE"
-                  ]
-                }
-              }
-            }
+            "value": "\\s+"
           },
           {
             "id": "asciiLower",
@@ -14463,16 +13969,16 @@
               "java": "[\\p{L}&&[^\\p{Lu}]]+",
               "alternates": {
                 "re2": {
-                  "pattern": "[\\p{Ll}\\p{Lt}\\p{Lm}\\p{Lo}]+",
-                  "reason": "RE2 does not support Java character-class intersection"
+                  "unsupported": true,
+                  "reason": "No supported translation preserves Java character-class intersection"
                 },
                 "dotnet": {
-                  "pattern": "[\\p{L}-[\\p{Lu}]]+",
-                  "reason": ".NET expresses character-class subtraction with a hyphen"
+                  "unsupported": true,
+                  "reason": ".NET does not support character-class intersection."
                 },
                 "pcre2": {
-                  "pattern": "[\\p{Ll}\\p{Lt}\\p{Lm}\\p{Lo}]+",
-                  "reason": "PCRE2 default character classes do not use Java intersection syntax"
+                  "unsupported": true,
+                  "reason": "No supported translation preserves Java character-class intersection"
                 }
               }
             }
@@ -14505,102 +14011,6 @@
         "timingUnit": "microseconds"
       },
       "trialExclusions": [
-        {
-          "engineIds": [
-            "re2j-string"
-          ],
-          "when": {
-            "regex": [
-              {
-                "id": "uppercaseLetter",
-                "value": "\\p{Lu}+"
-              },
-              {
-                "id": "lowercaseLetter",
-                "value": "\\p{Ll}+"
-              },
-              {
-                "id": "titlecaseLetter",
-                "value": "\\p{Lt}+"
-              },
-              {
-                "id": "letterIntersection",
-                "value": "[\\p{L}&&[^\\p{Lu}]]+"
-              }
-            ],
-            "flagSet": [
-              "CASE_INSENSITIVE",
-              "CASE_INSENSITIVE_UNICODE_CASE",
-              "CASE_INSENSITIVE_UNICODE_CHARACTER_CLASS"
-            ]
-          },
-          "reason": "RE2/J folds the members of Unicode categories; Java applies different case-insensitive category and intersection semantics"
-        },
-        {
-          "engineIds": [
-            "re2j-string"
-          ],
-          "when": {
-            "regex": [
-              {
-                "id": "blockBasicLatin",
-                "value": "\\p{block=BasicLatin}+"
-              },
-              {
-                "id": "asciiLower",
-                "value": "[a-z]+"
-              }
-            ],
-            "flagSet": [
-              "CASE_INSENSITIVE"
-            ]
-          },
-          "reason": "RE2/J Unicode folding admits long s and Kelvin sign where Java's ASCII-only case folding does not"
-        },
-        {
-          "engineIds": [
-            "re2j-string"
-          ],
-          "when": {
-            "regex": [
-              {
-                "id": "blockBasicLatin",
-                "value": "\\p{block=BasicLatin}+"
-              },
-              {
-                "id": "asciiLower",
-                "value": "[a-z]+"
-              },
-              {
-                "id": "asciiRange",
-                "value": "[h-j]+"
-              }
-            ],
-            "flagSet": [
-              "CASE_INSENSITIVE_UNICODE_CASE",
-              "CASE_INSENSITIVE_UNICODE_CHARACTER_CLASS"
-            ]
-          },
-          "reason": "Java Unicode case folding admits dotted and dotless I for these ranges; RE2/J simple folding does not"
-        },
-        {
-          "engineIds": [
-            "re2j-string"
-          ],
-          "when": {
-            "regex": [
-              {
-                "id": "word",
-                "value": "\\w+"
-              }
-            ],
-            "flagSet": [
-              "CASE_INSENSITIVE",
-              "CASE_INSENSITIVE_UNICODE_CASE"
-            ]
-          },
-          "reason": "RE2/J folds ASCII \\w to include long s and Kelvin sign; Java keeps \\w ASCII without UNICODE_CHARACTER_CLASS"
-        },
         {
           "engineIds": [
             "re2j-string"
@@ -14649,13 +14059,14 @@
             "value": {
               "java": "\\p{IsAlphabetic}+",
               "alternates": {
-                "re2": {"unsupported": true, "reason": "RE2 and Go regexp do not expose Java's IsAlphabetic property"},
+                "re2": {
+                  "unsupported": true,
+                  "reason": "RE2 and Go regexp do not expose Java's IsAlphabetic property"
+                },
                 "hyperscan": {
                   "unsupported": true,
                   "reason": "Hyperscan does not support the Alphabetic binary property"
-                },
-                "pcre2": {"pattern": "\\p{Alphabetic}+", "reason": "PCRE2 omits Java's Is prefix"},
-                "rust-regex": {"pattern": "\\p{Alphabetic}+", "reason": "Rust regex omits Java's Is prefix"}
+                }
               }
             }
           },
@@ -14664,13 +14075,14 @@
             "value": {
               "java": "\\p{IsEmoji}+",
               "alternates": {
-                "re2": {"unsupported": true, "reason": "RE2 and Go regexp do not expose Java's IsEmoji property"},
+                "re2": {
+                  "unsupported": true,
+                  "reason": "RE2 and Go regexp do not expose Java's IsEmoji property"
+                },
                 "hyperscan": {
                   "unsupported": true,
                   "reason": "Hyperscan does not support the Emoji binary property"
-                },
-                "pcre2": {"pattern": "\\p{Emoji}+", "reason": "PCRE2 omits Java's Is prefix"},
-                "rust-regex": {"pattern": "\\p{Emoji}+", "reason": "Rust regex omits Java's Is prefix"}
+                }
               }
             }
           },
@@ -14679,55 +14091,24 @@
             "value": {
               "java": "\\p{IsExtended_Pictographic}+",
               "alternates": {
-                "re2": {"unsupported": true, "reason": "RE2 and Go regexp do not expose Java's Extended_Pictographic property"},
+                "re2": {
+                  "unsupported": true,
+                  "reason": "RE2 and Go regexp do not expose Java's Extended_Pictographic property"
+                },
                 "hyperscan": {
                   "unsupported": true,
                   "reason": "Hyperscan does not support the Extended_Pictographic binary property"
-                },
-                "pcre2": {"pattern": "\\p{Extended_Pictographic}+", "reason": "PCRE2 omits Java's Is prefix"},
-                "rust-regex": {"pattern": "\\p{Extended_Pictographic}+", "reason": "Rust regex omits Java's Is prefix"}
+                }
               }
             }
           },
           {
             "id": "scriptLatin",
-            "value": {
-              "java": "\\p{script=Latin}+",
-              "alternates": {
-                "re2": {
-                  "pattern": "\\p{Latin}+",
-                  "reason": "RE2 uses bare Unicode script names"
-                },
-                "hyperscan": {
-                  "pattern": "\\p{Latin}+",
-                  "reason": "Hyperscan uses bare Unicode script names"
-                },
-                "pcre2": {
-                  "pattern": "\\p{sc=Latin}+",
-                  "reason": "PCRE2 uses sc for Unicode scripts"
-                }
-              }
-            }
+            "value": "\\p{script=Latin}+"
           },
           {
             "id": "scriptHan",
-            "value": {
-              "java": "\\p{script=Han}+",
-              "alternates": {
-                "re2": {
-                  "pattern": "\\p{Han}+",
-                  "reason": "RE2 uses bare Unicode script names"
-                },
-                "hyperscan": {
-                  "pattern": "\\p{Han}+",
-                  "reason": "Hyperscan uses bare Unicode script names"
-                },
-                "pcre2": {
-                  "pattern": "\\p{sc=Han}+",
-                  "reason": "PCRE2 uses sc for Unicode scripts"
-                }
-              }
-            }
+            "value": "\\p{script=Han}+"
           },
           {
             "id": "blockBasicLatin",
@@ -14735,36 +14116,23 @@
               "java": "\\p{block=BasicLatin}+",
               "alternates": {
                 "re2": {
-                  "pattern": "[\\x{0}-\\x{7F}]+",
-                  "reason": "RE2 does not expose Java Unicode block names"
+                  "unsupported": true,
+                  "reason": "Expanding a Unicode block to a range bypasses block compilation"
                 },
                 "rust-regex": {
-                  "pattern": "[\\x{0}-\\x{7F}]+",
-                  "reason": "Rust regex does not expose Java Unicode block names"
+                  "unsupported": true,
+                  "reason": "Expanding a Unicode block to a range bypasses block compilation"
                 },
                 "pcre2": {
-                  "pattern": "[\\x{0}-\\x{7F}]+",
-                  "reason": "PCRE2 does not expose Java Unicode block names"
-                },
-                "dotnet": {
-                  "pattern": "[\\u0000-\\u007F]+",
-                  "reason": ".NET uses UTF-16 escapes rather than Java Unicode block names"
+                  "unsupported": true,
+                  "reason": "Expanding a Unicode block to a range bypasses block compilation"
                 }
               }
             }
           },
           {
             "id": "word",
-            "value": {
-              "java": "\\w+",
-              "alternates": {
-                "rust-regex": {
-                  "pattern": "[A-Za-z0-9_]+",
-                  "reason": "Rust regex gives Unicode semantics to \\w by default",
-                  "flagSets": ["0"]
-                }
-              }
-            }
+            "value": "\\w+"
           },
           {
             "id": "asciiLower",
@@ -14802,68 +14170,7 @@
         "constraints": [
           "freshProcessPerInvocation"
         ]
-      },
-      "trialExclusions": [
-        {
-          "engineIds": [
-            "re2j-string"
-          ],
-          "when": {
-            "regex": [
-              {
-                "id": "uppercaseLetter",
-                "value": "\\p{Lu}+"
-              }
-            ],
-            "flagSet": [
-              "CASE_INSENSITIVE_UNICODE_CASE"
-            ]
-          },
-          "reason": "RE2/J folds the members of Unicode categories; Java applies different case-insensitive category and intersection semantics"
-        },
-        {
-          "engineIds": [
-            "re2j-string"
-          ],
-          "when": {
-            "regex": [
-              {
-                "id": "blockBasicLatin",
-                "value": "\\p{block=BasicLatin}+"
-              },
-              {
-                "id": "asciiLower",
-                "value": "[a-z]+"
-              },
-              {
-                "id": "asciiRange",
-                "value": "[h-j]+"
-              }
-            ],
-            "flagSet": [
-              "CASE_INSENSITIVE_UNICODE_CASE"
-            ]
-          },
-          "reason": "Java Unicode case folding admits dotted and dotless I for these ranges; RE2/J simple folding does not"
-        },
-        {
-          "engineIds": [
-            "re2j-string"
-          ],
-          "when": {
-            "regex": [
-              {
-                "id": "word",
-                "value": "\\w+"
-              }
-            ],
-            "flagSet": [
-              "CASE_INSENSITIVE_UNICODE_CASE"
-            ]
-          },
-          "reason": "RE2/J folds ASCII \\w to include long s and Kelvin sign; Java keeps \\w ASCII without UNICODE_CHARACTER_CLASS"
-        }
-      ]
+      }
     },
     {
       "id": "MemoryBenchmark.compileSimple",
@@ -16093,19 +15400,7 @@
       "id": "Utf8MatchingBenchmark.captureBounds.named",
       "operation": "utf8CaptureBounds",
       "patterns": [
-        {
-          "java": "(?<key>[A-Za-z]+)=(?<value>[^&]+)",
-          "alternates": {
-            "re2": {
-              "pattern": "(?P<key>[A-Za-z]+)=(?P<value>[^&]+)",
-              "reason": "RE2 and Go use Python-style named groups"
-            },
-            "rust-regex": {
-              "pattern": "(?P<key>[A-Za-z]+)=(?P<value>[^&]+)",
-              "reason": "Rust regex uses Python-style named groups"
-            }
-          }
-        }
+        "(?<key>[A-Za-z]+)=(?<value>[^&]+)"
       ],
       "inputs": [
         "utf8.captureBounds.named"
@@ -17164,23 +16459,7 @@
         ]
       },
       "arguments": {
-        "replacement": {
-          "java": "$2$1ay",
-          "alternates": {
-            "go-regexp": {
-              "replacement": "${2}${1}ay",
-              "reason": "Go replacement references need braces before adjacent letters"
-            },
-            "rust-regex": {
-              "replacement": "${2}${1}ay",
-              "reason": "Rust replacement references need braces before adjacent letters"
-            },
-            "re2-cpp": {
-              "replacement": "\\2\\1ay",
-              "reason": "C++ RE2 uses backslash-number capture references"
-            }
-          }
-        }
+        "replacement": "$2$1ay"
       },
       "requirements": [
         "numberedReplacement"
@@ -17273,15 +16552,7 @@
         "utf8.replacement.numbered"
       ],
       "arguments": {
-        "replacement": {
-          "java": "$1=[$2]",
-          "alternates": {
-            "re2-cpp": {
-              "replacement": "\\1=[\\2]",
-              "reason": "C++ RE2 uses backslash-number capture references"
-            }
-          }
-        }
+        "replacement": "$1=[$2]"
       },
       "resultConsumption": "integer",
       "measurement": {
@@ -17306,8 +16577,8 @@
           "java": "${key}=[${value}]",
           "alternates": {
             "re2-cpp": {
-              "replacement": "\\1=[\\2]",
-              "reason": "C++ RE2 replacements reference named captures by number"
+              "unsupported": true,
+              "reason": "C++ RE2 requires numbered references and cannot evaluate named replacement templates"
             }
           }
         }
@@ -17331,15 +16602,7 @@
         "utf8.replacement.numbered"
       ],
       "arguments": {
-        "replacement": {
-          "java": "[$0]",
-          "alternates": {
-            "re2-cpp": {
-              "replacement": "[\\0]",
-              "reason": "C++ RE2 uses backslash-number capture references"
-            }
-          }
-        }
+        "replacement": "[$0]"
       },
       "resultConsumption": "integer",
       "measurement": {
@@ -17390,27 +16653,7 @@
       "id": "JavaCharacterClassBenchmark.compileAndFindJavaLetter",
       "operation": "compileAndFindRotatingUtf16",
       "patterns": [
-        {
-          "java": "\\p{javaLetter}",
-          "alternates": {
-            "re2": {
-              "pattern": "\\p{L}",
-              "reason": "RE2 uses the Unicode letter category rather than Java character properties"
-            },
-            "rust-regex": {
-              "pattern": "\\p{L}",
-              "reason": "Rust regex uses the Unicode letter category rather than Java properties"
-            },
-            "dotnet": {
-              "pattern": "\\p{L}",
-              "reason": ".NET uses Unicode general categories rather than Java character properties"
-            },
-            "pcre2": {
-              "pattern": "\\p{L}",
-              "reason": "PCRE2 uses the Unicode letter category rather than Java character properties"
-            }
-          }
-        }
+        "\\p{javaLetter}"
       ],
       "arguments": {
         "seed": 95413077,
@@ -17433,27 +16676,7 @@
       "id": "JavaCharacterClassBenchmark.findJavaLetter",
       "operation": "findRotatingUtf16",
       "patterns": [
-        {
-          "java": "\\p{javaLetter}",
-          "alternates": {
-            "re2": {
-              "pattern": "\\p{L}",
-              "reason": "RE2 uses the Unicode letter category rather than Java character properties"
-            },
-            "rust-regex": {
-              "pattern": "\\p{L}",
-              "reason": "Rust regex uses the Unicode letter category rather than Java properties"
-            },
-            "dotnet": {
-              "pattern": "\\p{L}",
-              "reason": ".NET uses Unicode general categories rather than Java character properties"
-            },
-            "pcre2": {
-              "pattern": "\\p{L}",
-              "reason": "PCRE2 uses the Unicode letter category rather than Java character properties"
-            }
-          }
-        }
+        "\\p{javaLetter}"
       ],
       "arguments": {
         "seed": 95413077,
@@ -18302,7 +17525,23 @@
       "id": "RealWorldRegexBenchmark.runBenchmark.bracketCitation.{matchLabel}.{size}",
       "operation": "replaceAll",
       "patterns": [
-        "(?:^\\s*|([^,])\\s+)\\[\\d+(?:,\\s*\\d+)*\\]([\\p{P}&&[^\\]]](?:\\s|$))"
+        {
+          "java": "(?:^\\s*|([^,])\\s+)\\[\\d+(?:,\\s*\\d+)*\\]([\\p{P}&&[^\\]]](?:\\s|$))",
+          "alternates": {
+            "re2": {
+              "unsupported": true,
+              "reason": "This engine does not support character-class intersection."
+            },
+            "dotnet": {
+              "unsupported": true,
+              "reason": "This engine does not support character-class intersection."
+            },
+            "pcre2": {
+              "unsupported": true,
+              "reason": "This engine does not support character-class intersection."
+            }
+          }
+        }
       ],
       "inputs": [
         "realWorldRegex.bracketCitation.{matchLabel}.{size}"
@@ -18359,7 +17598,18 @@
           1000,
           10000
         ]
-      }
+      },
+      "trialExclusions": [
+        {
+          "engineIds": [
+            "re2-ffm-string-conversion",
+            "re2_cpp",
+            "go_regexp",
+            "rust_regex"
+          ],
+          "reason": "Native replacement skips an empty match immediately after a nonempty match."
+        }
+      ]
     },
     {
       "id": "ReplaceBenchmark.literalReplaceAllScaling.{size}",
@@ -18619,15 +17869,7 @@
         "onePassScaling.withCaptures.{size}"
       ],
       "arguments": {
-        "replacement": {
-          "java": "[$0]",
-          "alternates": {
-            "re2-cpp": {
-              "replacement": "[\\0]",
-              "reason": "C++ RE2 uses backslash-number capture references"
-            }
-          }
-        }
+        "replacement": "[$0]"
       },
       "resultConsumption": "string",
       "measurement": {
@@ -18656,15 +17898,7 @@
         "onePassScaling.withCaptures.{size}"
       ],
       "arguments": {
-        "replacement": {
-          "java": "[$1://$2-modified:$3]",
-          "alternates": {
-            "re2-cpp": {
-              "replacement": "[\\1://\\2-modified:\\3]",
-              "reason": "C++ RE2 uses backslash-number capture references"
-            }
-          }
-        }
+        "replacement": "[$1://$2-modified:$3]"
       },
       "resultConsumption": "string",
       "measurement": {
@@ -18974,10 +18208,6 @@
               "unsupported": true,
               "reason": "RE2 and Go do not expose the Unicode Alphabetic binary property"
             },
-            "rust-regex": {
-              "pattern": "[\\p{Alphabetic}]+[0-9]+",
-              "reason": "Rust regex uses the Unicode binary property name without Java's Is prefix and gives \\d Unicode semantics"
-            },
             "pcre2": {
               "unsupported": true,
               "reason": "PCRE2 does not expose the Unicode Alphabetic binary property"
@@ -19029,10 +18259,6 @@
               "unsupported": true,
               "reason": "RE2 and Go do not expose the Unicode Alphabetic binary property"
             },
-            "rust-regex": {
-              "pattern": "[\\p{Alphabetic}]+[0-9]+",
-              "reason": "Rust regex uses the Unicode binary property name without Java's Is prefix and gives \\d Unicode semantics"
-            },
             "pcre2": {
               "unsupported": true,
               "reason": "PCRE2 does not expose the Unicode Alphabetic binary property"
@@ -19077,27 +18303,7 @@
       "id": "UnicodePrefixBenchmark.cjk.absent.{size}",
       "operation": "find",
       "patterns": [
-        {
-          "java": "[\\u4E00-\\u9FFF]+\\d+",
-          "alternates": {
-            "re2": {
-              "pattern": "[\\x{4E00}-\\x{9FFF}]+[0-9]+",
-              "reason": "RE2 and Go use braced hexadecimal code point escapes"
-            },
-            "rust-regex": {
-              "pattern": "[\\x{4E00}-\\x{9FFF}]+[0-9]+",
-              "reason": "Rust regex uses braced hexadecimal code point escapes and gives \\d Unicode semantics"
-            },
-            "pcre2": {
-              "pattern": "[\\x{4E00}-\\x{9FFF}]+[0-9]+",
-              "reason": "PCRE2 uses braced hexadecimal code point escapes"
-            },
-            "dotnet": {
-              "pattern": "[\\u4E00-\\u9FFF]+[0-9]+",
-              "reason": ".NET gives \\d Unicode semantics"
-            }
-          }
-        }
+        "[\\u4E00-\\u9FFF]+\\d+"
       ],
       "inputs": [
         "unicodePrefix.englishProseAbsent.{size}"
@@ -19128,27 +18334,7 @@
       "id": "UnicodePrefixBenchmark.cjk.late.{size}",
       "operation": "find",
       "patterns": [
-        {
-          "java": "[\\u4E00-\\u9FFF]+\\d+",
-          "alternates": {
-            "re2": {
-              "pattern": "[\\x{4E00}-\\x{9FFF}]+[0-9]+",
-              "reason": "RE2 and Go use braced hexadecimal code point escapes"
-            },
-            "rust-regex": {
-              "pattern": "[\\x{4E00}-\\x{9FFF}]+[0-9]+",
-              "reason": "Rust regex uses braced hexadecimal code point escapes and gives \\d Unicode semantics"
-            },
-            "pcre2": {
-              "pattern": "[\\x{4E00}-\\x{9FFF}]+[0-9]+",
-              "reason": "PCRE2 uses braced hexadecimal code point escapes"
-            },
-            "dotnet": {
-              "pattern": "[\\u4E00-\\u9FFF]+[0-9]+",
-              "reason": ".NET gives \\d Unicode semantics"
-            }
-          }
-        }
+        "[\\u4E00-\\u9FFF]+\\d+"
       ],
       "inputs": [
         "unicodePrefix.cjkLate.{size}"
@@ -19179,27 +18365,7 @@
       "id": "UnicodePrefixBenchmark.cjk.cjkNoDigits.{size}",
       "operation": "find",
       "patterns": [
-        {
-          "java": "[\\u4E00-\\u9FFF]+\\d+",
-          "alternates": {
-            "re2": {
-              "pattern": "[\\x{4E00}-\\x{9FFF}]+[0-9]+",
-              "reason": "RE2 and Go use braced hexadecimal code point escapes"
-            },
-            "rust-regex": {
-              "pattern": "[\\x{4E00}-\\x{9FFF}]+[0-9]+",
-              "reason": "Rust regex uses braced hexadecimal code point escapes and gives \\d Unicode semantics"
-            },
-            "pcre2": {
-              "pattern": "[\\x{4E00}-\\x{9FFF}]+[0-9]+",
-              "reason": "PCRE2 uses braced hexadecimal code point escapes"
-            },
-            "dotnet": {
-              "pattern": "[\\u4E00-\\u9FFF]+[0-9]+",
-              "reason": ".NET gives \\d Unicode semantics"
-            }
-          }
-        }
+        "[\\u4E00-\\u9FFF]+\\d+"
       ],
       "inputs": [
         "unicodePrefix.cjkProseNoDigits.{size}"
@@ -19229,19 +18395,7 @@
       "id": "UnicodeCaseFoldingBenchmark.linearChainCapture",
       "operation": "matchesGroupLengthSum",
       "patterns": [
-        {
-          "java": "^(?iu)([a-z]+)://([^:/]+):([0-9]+)$",
-          "alternates": {
-            "re2": {
-              "pattern": "^(?i)([a-z]+)://([^:/]+):([0-9]+)$",
-              "reason": "RE2 uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
-            },
-            "pcre2": {
-              "pattern": "^(?i)([a-z]+)://([^:/]+):([0-9]+)$",
-              "reason": "PCRE2 in UTF mode uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
-            }
-          }
-        }
+        "^(?iu)([a-z]+)://([^:/]+):([0-9]+)$"
       ],
       "inputs": [
         "onePassScaling.withCaptures.4096"
@@ -19379,15 +18533,7 @@
       "id": "RealWorldRegexBenchmark.runBenchmark.markdownCitationScrub.{matchLabel}.{size}",
       "operation": "replaceAll",
       "patterns": [
-        {
-          "java": "\\s*[\\[\\uff3b]\\s*(?:(?:[0-9]+\\.?){3,4}(?:\\s*[,\\u3001]\\s*(?:[0-9]+\\.?){3,4})*)\\s*[\\]\\uff3d]",
-          "alternates": {
-            "re2": {
-              "pattern": "\\s*[\\[\\x{FF3B}]\\s*(?:(?:[0-9]+\\.?){3,4}(?:\\s*[,\\x{3001}]\\s*(?:[0-9]+\\.?){3,4})*)\\s*[\\]\\x{FF3D}]",
-              "reason": "RE2 rejects Java Unicode escapes for U+FF3B, U+3001, and U+FF3D; code point escapes preserve the same accepted characters"
-            }
-          }
-        }
+        "\\s*[\\[\\uff3b]\\s*(?:(?:[0-9]+\\.?){3,4}(?:\\s*[,\\u3001]\\s*(?:[0-9]+\\.?){3,4})*)\\s*[\\]\\uff3d]"
       ],
       "inputs": [
         "realWorldRegex.markdownCitationScrub.{matchLabel}.{size}"
@@ -19433,15 +18579,7 @@
       "id": "RealWorldRegexBenchmark.runBenchmark.llmCitationScrub.{matchLabel}.{size}",
       "operation": "replaceAll",
       "patterns": [
-        {
-          "java": "\\s*[\\[\\uff3b]\\s*(?:(?:[0-9]+\\.?){3,4}(?:\\s*[,\\u3001]\\s*(?:[0-9]+\\.?){3,4})*)\\s*[\\]\\uff3d]",
-          "alternates": {
-            "re2": {
-              "pattern": "\\s*[\\[\\x{FF3B}]\\s*(?:(?:[0-9]+\\.?){3,4}(?:\\s*[,\\x{3001}]\\s*(?:[0-9]+\\.?){3,4})*)\\s*[\\]\\x{FF3D}]",
-              "reason": "RE2 rejects Java Unicode escapes for U+FF3B, U+3001, and U+FF3D; code point escapes preserve the same accepted characters"
-            }
-          }
-        }
+        "\\s*[\\[\\uff3b]\\s*(?:(?:[0-9]+\\.?){3,4}(?:\\s*[,\\u3001]\\s*(?:[0-9]+\\.?){3,4})*)\\s*[\\]\\uff3d]"
       ],
       "inputs": [
         "realWorldRegex.llmCitationScrub.{matchLabel}.{size}"
@@ -20712,21 +19850,9 @@
         {
           "java": "\\x41\\u0042\\077\\x41\\u0042\\077\\x41\\u0042\\077\\x41\\u0042\\077\\x41\\u0042\\077\\x41\\u0042\\077\\x41\\u0042\\077\\x41\\u0042\\077\\x41\\u0042\\077\\x41\\u0042\\077\\x41\\u0042\\077\\x41\\u0042\\077\\x41\\u0042\\077\\x41\\u0042\\077\\x41\\u0042\\077\\x41\\u0042\\077\\x41\\u0042\\077\\x41\\u0042\\077\\x41\\u0042\\077\\x41\\u0042\\077\\x41\\u0042\\077\\x41\\u0042\\077\\x41\\u0042\\077\\x41\\u0042\\077\\x41\\u0042\\077\\x41\\u0042\\077\\x41\\u0042\\077\\x41\\u0042\\077\\x41\\u0042\\077\\x41\\u0042\\077\\x41\\u0042\\077\\x41\\u0042\\077",
           "alternates": {
-            "re2": {
-              "unsupported": true,
-              "reason": "RE2 does not support Java Unicode escapes or comments-mode flags in this exact compilation workload"
-            },
             "rust-regex": {
               "unsupported": true,
               "reason": "Rust regex does not accept this Java octal escape spelling by default"
-            },
-            "hyperscan": {
-              "unsupported": true,
-              "reason": "Hyperscan does not accept Java Unicode escapes"
-            },
-            "pcre2": {
-              "unsupported": true,
-              "reason": "PCRE2 default syntax does not accept Java Unicode escapes"
             }
           }
         }
@@ -20809,7 +19935,7 @@
           "alternates": {
             "re2": {
               "unsupported": true,
-              "reason": "RE2 does not support Java Unicode escapes or comments-mode flags in this exact compilation workload"
+              "reason": "RE2 does not support comments mode."
             }
           }
         }
@@ -20834,7 +19960,7 @@
           "alternates": {
             "re2": {
               "unsupported": true,
-              "reason": "RE2 does not support Java Unicode escapes or comments-mode flags in this exact compilation workload"
+              "reason": "RE2 does not support comments mode."
             }
           }
         }
@@ -21300,15 +20426,7 @@
       "id": "NfaEpsilonBenchmark.nullableAssertions.{size}",
       "operation": "matches",
       "patterns": [
-        {
-          "java": "(?:[a-z]?(?:\\b?|[,;]))+",
-          "alternates": {
-            "pcre2": {
-              "pattern": "(?:[a-z]?(?:(?:\\b)?|[,;]))+",
-              "reason": "PCRE2 requires a group around a quantified word boundary."
-            }
-          }
-        }
+        "(?:[a-z]?(?:\\b?|[,;]))+"
       ],
       "inputs": [
         "nfaEpsilon.words.{size}"
@@ -21353,27 +20471,11 @@
         "regex": [
           {
             "id": "8",
-            "value": {
-              "java": "((?:(?:\\b?){8}(?:[a-z]+|[a-z]{2,})[,;])+)",
-              "alternates": {
-                "pcre2": {
-                  "pattern": "((?:(?:(?:\\b)?){8}(?:[a-z]+|[a-z]{2,})[,;])+)",
-                  "reason": "PCRE2 requires a group around a quantified word boundary."
-                }
-              }
-            }
+            "value": "((?:(?:\\b?){8}(?:[a-z]+|[a-z]{2,})[,;])+)"
           },
           {
             "id": "24",
-            "value": {
-              "java": "((?:(?:\\b?){24}(?:[a-z]+|[a-z]{2,})[,;])+)",
-              "alternates": {
-                "pcre2": {
-                  "pattern": "((?:(?:(?:\\b)?){24}(?:[a-z]+|[a-z]{2,})[,;])+)",
-                  "reason": "PCRE2 requires a group around a quantified word boundary."
-                }
-              }
-            }
+            "value": "((?:(?:\\b?){24}(?:[a-z]+|[a-z]{2,})[,;])+)"
           }
         ]
       },
@@ -22431,11 +21533,9 @@
             "re2j-string",
             "re2-ffm-string-conversion",
             "re2_cpp",
-            "go_regexp",
-            "rust_regex",
-            "dotnet_nonbacktracking"
+            "go_regexp"
           ],
-          "reason": "This control uses Java Unicode word-boundary flag semantics"
+          "reason": "These engines do not support Unicode word boundaries."
         }
       ]
     },
@@ -22940,19 +22040,7 @@
       "id": "CaptureRecoveryBenchmark.stack.text",
       "operation": "findGroup",
       "patterns": [
-        {
-          "java": "(?m)^\\s+at\\s+([A-Za-z0-9_.$]+)\\.([A-Za-z0-9_$<>]+)\\(([^:()]+):(\\d+)\\)$",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "(?m)^(?-u:\\s)+at(?-u:\\s)+([A-Za-z0-9_.$]+)\\.([A-Za-z0-9_$<>]+)\\(([^:()]+):([0-9]+)\\)$",
-              "reason": "Rust regex gives \\d and \\s Unicode semantics"
-            },
-            "dotnet": {
-              "pattern": "(?m)^[ \\t\\n\\x0B\\f\\r]+at[ \\t\\n\\x0B\\f\\r]+([A-Za-z0-9_.$]+)\\.([A-Za-z0-9_$<>]+)\\(([^:()]+):([0-9]+)\\)$",
-              "reason": ".NET gives \\d and \\s Unicode semantics while Java defaults to ASCII"
-            }
-          }
-        }
+        "(?m)^\\s+at\\s+([A-Za-z0-9_.$]+)\\.([A-Za-z0-9_$<>]+)\\(([^:()]+):(\\d+)\\)$"
       ],
       "inputs": [
         "captureRecovery.stack.hit"
@@ -22977,19 +22065,7 @@
       "id": "CaptureRecoveryBenchmark.stack.mixed",
       "operation": "findSampledGroup",
       "patterns": [
-        {
-          "java": "(?m)^\\s+at\\s+([A-Za-z0-9_.$]+)\\.([A-Za-z0-9_$<>]+)\\(([^:()]+):(\\d+)\\)$",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "(?m)^(?-u:\\s)+at(?-u:\\s)+([A-Za-z0-9_.$]+)\\.([A-Za-z0-9_$<>]+)\\(([^:()]+):([0-9]+)\\)$",
-              "reason": "Rust regex gives \\d and \\s Unicode semantics"
-            },
-            "dotnet": {
-              "pattern": "(?m)^[ \\t\\n\\x0B\\f\\r]+at[ \\t\\n\\x0B\\f\\r]+([A-Za-z0-9_.$]+)\\.([A-Za-z0-9_$<>]+)\\(([^:()]+):([0-9]+)\\)$",
-              "reason": ".NET gives \\d and \\s Unicode semantics while Java defaults to ASCII"
-            }
-          }
-        }
+        "(?m)^\\s+at\\s+([A-Za-z0-9_.$]+)\\.([A-Za-z0-9_$<>]+)\\(([^:()]+):(\\d+)\\)$"
       ],
       "inputs": [
         "captureRecovery.stack.hit",
@@ -23061,19 +22137,7 @@
       "id": "CaptureRecoveryBenchmark.stack.anchoredFind.{size}",
       "operation": "findGroup",
       "patterns": [
-        {
-          "java": "^\\s+at\\s+([A-Za-z0-9_.$]+)\\.([A-Za-z0-9_$<>]+)\\(([^:()]+):(\\d+)\\)$",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "^(?-u:\\s)+at(?-u:\\s)+([A-Za-z0-9_.$]+)\\.([A-Za-z0-9_$<>]+)\\(([^:()]+):([0-9]+)\\)$",
-              "reason": "Rust regex gives \\d and \\s Unicode semantics"
-            },
-            "dotnet": {
-              "pattern": "^[ \\t\\n\\x0B\\f\\r]+at[ \\t\\n\\x0B\\f\\r]+([A-Za-z0-9_.$]+)\\.([A-Za-z0-9_$<>]+)\\(([^:()]+):([0-9]+)\\)$",
-              "reason": ".NET gives \\d and \\s Unicode semantics while Java defaults to ASCII"
-            }
-          }
-        }
+        "^\\s+at\\s+([A-Za-z0-9_.$]+)\\.([A-Za-z0-9_$<>]+)\\(([^:()]+):(\\d+)\\)$"
       ],
       "inputs": [
         "captureRecovery.stack.anchored.{size}"
@@ -23105,19 +22169,7 @@
       "id": "CaptureRecoveryBenchmark.stack.matches.{size}",
       "operation": "captureGroups",
       "patterns": [
-        {
-          "java": "^\\s+at\\s+([A-Za-z0-9_.$]+)\\.([A-Za-z0-9_$<>]+)\\(([^:()]+):(\\d+)\\)$",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "^(?-u:\\s)+at(?-u:\\s)+([A-Za-z0-9_.$]+)\\.([A-Za-z0-9_$<>]+)\\(([^:()]+):([0-9]+)\\)$",
-              "reason": "Rust regex gives \\d and \\s Unicode semantics"
-            },
-            "dotnet": {
-              "pattern": "^[ \\t\\n\\x0B\\f\\r]+at[ \\t\\n\\x0B\\f\\r]+([A-Za-z0-9_.$]+)\\.([A-Za-z0-9_$<>]+)\\(([^:()]+):([0-9]+)\\)$",
-              "reason": ".NET gives \\d and \\s Unicode semantics while Java defaults to ASCII"
-            }
-          }
-        }
+        "^\\s+at\\s+([A-Za-z0-9_.$]+)\\.([A-Za-z0-9_$<>]+)\\(([^:()]+):(\\d+)\\)$"
       ],
       "inputs": [
         "captureRecovery.stack.anchored.{size}"
@@ -23151,19 +22203,7 @@
       "id": "CaptureRecoveryBenchmark.stack.unicodeText",
       "operation": "findGroup",
       "patterns": [
-        {
-          "java": "(?m)^\\s+at\\s+([A-Za-z0-9_.$]+)\\.([A-Za-z0-9_$<>]+)\\(([^:()]+):(\\d+)\\)$",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "(?m)^(?-u:\\s)+at(?-u:\\s)+([A-Za-z0-9_.$]+)\\.([A-Za-z0-9_$<>]+)\\(([^:()]+):([0-9]+)\\)$",
-              "reason": "Rust regex gives \\d and \\s Unicode semantics"
-            },
-            "dotnet": {
-              "pattern": "(?m)^[ \\t\\n\\x0B\\f\\r]+at[ \\t\\n\\x0B\\f\\r]+([A-Za-z0-9_.$]+)\\.([A-Za-z0-9_$<>]+)\\(([^:()]+):([0-9]+)\\)$",
-              "reason": ".NET gives \\d and \\s Unicode semantics while Java defaults to ASCII"
-            }
-          }
-        }
+        "(?m)^\\s+at\\s+([A-Za-z0-9_.$]+)\\.([A-Za-z0-9_$<>]+)\\(([^:()]+):(\\d+)\\)$"
       ],
       "inputs": [
         "captureRecovery.stack.unicode"
@@ -23524,63 +22564,23 @@
         "familyPattern": [
           {
             "id": "nestedGreedy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,}){2}y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,}){2}y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,}){2}y"
           },
           {
             "id": "boundedGreedy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,2})*y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,2})*y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,2})*y"
           },
           {
             "id": "boundedLazy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,2})*?y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,2})*?y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,2})*?y"
           },
           {
             "id": "optionalGreedy",
-            "value": {
-              "java": "^b*x(?:(?<retained>a)?b)*y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": "^b*x(?:(?P<retained>a)?b)*y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": "^b*x(?:(?<retained>a)?b)*y"
           },
           {
             "id": "optionalLazy",
-            "value": {
-              "java": "^b*x(?:(?<retained>a)?b)*?y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": "^b*x(?:(?P<retained>a)?b)*?y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": "^b*x(?:(?<retained>a)?b)*?y"
           }
         ],
         "size": [
@@ -23617,63 +22617,23 @@
         "familyPattern": [
           {
             "id": "nestedGreedy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,}){2}y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,}){2}y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,}){2}y"
           },
           {
             "id": "boundedGreedy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,2})*y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,2})*y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,2})*y"
           },
           {
             "id": "boundedLazy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,2})*?y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,2})*?y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,2})*?y"
           },
           {
             "id": "optionalGreedy",
-            "value": {
-              "java": "^b*x(?:(?<retained>a)?b)*y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": "^b*x(?:(?P<retained>a)?b)*y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": "^b*x(?:(?<retained>a)?b)*y"
           },
           {
             "id": "optionalLazy",
-            "value": {
-              "java": "^b*x(?:(?<retained>a)?b)*?y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": "^b*x(?:(?P<retained>a)?b)*?y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": "^b*x(?:(?<retained>a)?b)*?y"
           }
         ],
         "size": [
@@ -23713,63 +22673,23 @@
         "familyPattern": [
           {
             "id": "nestedGreedy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,}){2}y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,}){2}y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,}){2}y"
           },
           {
             "id": "boundedGreedy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,2})*y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,2})*y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,2})*y"
           },
           {
             "id": "boundedLazy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,2})*?y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,2})*?y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,2})*?y"
           },
           {
             "id": "optionalGreedy",
-            "value": {
-              "java": "^b*x(?:(?<retained>a)?b)*y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": "^b*x(?:(?P<retained>a)?b)*y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": "^b*x(?:(?<retained>a)?b)*y"
           },
           {
             "id": "optionalLazy",
-            "value": {
-              "java": "^b*x(?:(?<retained>a)?b)*?y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": "^b*x(?:(?P<retained>a)?b)*?y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": "^b*x(?:(?<retained>a)?b)*?y"
           }
         ],
         "size": [
@@ -23809,63 +22729,23 @@
         "familyPattern": [
           {
             "id": "nestedGreedy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,}){2}y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,}){2}y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,}){2}y"
           },
           {
             "id": "boundedGreedy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,2})*y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,2})*y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,2})*y"
           },
           {
             "id": "boundedLazy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,2})*?y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,2})*?y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,2})*?y"
           },
           {
             "id": "optionalGreedy",
-            "value": {
-              "java": "^b*x(?:(?<retained>a)?b)*y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": "^b*x(?:(?P<retained>a)?b)*y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": "^b*x(?:(?<retained>a)?b)*y"
           },
           {
             "id": "optionalLazy",
-            "value": {
-              "java": "^b*x(?:(?<retained>a)?b)*?y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": "^b*x(?:(?P<retained>a)?b)*?y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": "^b*x(?:(?<retained>a)?b)*?y"
           }
         ],
         "size": [
@@ -23905,63 +22785,23 @@
         "familyPattern": [
           {
             "id": "nestedGreedy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,}){2}y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,}){2}y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,}){2}y"
           },
           {
             "id": "boundedGreedy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,2})*y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,2})*y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,2})*y"
           },
           {
             "id": "boundedLazy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,2})*?y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,2})*?y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,2})*?y"
           },
           {
             "id": "optionalGreedy",
-            "value": {
-              "java": "^b*x(?:(?<retained>a)?b)*y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": "^b*x(?:(?P<retained>a)?b)*y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": "^b*x(?:(?<retained>a)?b)*y"
           },
           {
             "id": "optionalLazy",
-            "value": {
-              "java": "^b*x(?:(?<retained>a)?b)*?y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": "^b*x(?:(?P<retained>a)?b)*?y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": "^b*x(?:(?<retained>a)?b)*?y"
           }
         ],
         "size": [
@@ -23988,15 +22828,7 @@
         ]
       },
       "arguments": {
-        "replacement": {
-          "java": "$1",
-          "alternates": {
-            "re2-cpp": {
-              "replacement": "\\1",
-              "reason": "C++ RE2 uses backslash-number capture references"
-            }
-          }
-        }
+        "replacement": "$1"
       },
       "expected": {
         "type": "string",
@@ -24012,63 +22844,23 @@
         "familyPattern": [
           {
             "id": "nestedGreedy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,}){2}y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,}){2}y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,}){2}y"
           },
           {
             "id": "boundedGreedy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,2})*y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,2})*y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,2})*y"
           },
           {
             "id": "boundedLazy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,2})*?y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,2})*?y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,2})*?y"
           },
           {
             "id": "optionalGreedy",
-            "value": {
-              "java": "^b*x(?:(?<retained>a)?b)*y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": "^b*x(?:(?P<retained>a)?b)*y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": "^b*x(?:(?<retained>a)?b)*y"
           },
           {
             "id": "optionalLazy",
-            "value": {
-              "java": "^b*x(?:(?<retained>a)?b)*?y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": "^b*x(?:(?P<retained>a)?b)*?y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": "^b*x(?:(?<retained>a)?b)*?y"
           }
         ],
         "size": [
@@ -24119,63 +22911,23 @@
         "familyPattern": [
           {
             "id": "nestedGreedy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,}){2}y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,}){2}y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,}){2}y"
           },
           {
             "id": "boundedGreedy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,2})*y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,2})*y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,2})*y"
           },
           {
             "id": "boundedLazy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,2})*?y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,2})*?y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,2})*?y"
           },
           {
             "id": "optionalGreedy",
-            "value": {
-              "java": "^b*x(?:(?<retained>a)?b)*y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": "^b*x(?:(?P<retained>a)?b)*y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": "^b*x(?:(?<retained>a)?b)*y"
           },
           {
             "id": "optionalLazy",
-            "value": {
-              "java": "^b*x(?:(?<retained>a)?b)*?y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": "^b*x(?:(?P<retained>a)?b)*?y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": "^b*x(?:(?<retained>a)?b)*?y"
           }
         ],
         "size": [
@@ -24215,63 +22967,23 @@
         "familyPattern": [
           {
             "id": "nestedGreedy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,}){2}y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,}){2}y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,}){2}y"
           },
           {
             "id": "boundedGreedy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,2})*y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,2})*y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,2})*y"
           },
           {
             "id": "boundedLazy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,2})*?y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,2})*?y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,2})*?y"
           },
           {
             "id": "optionalGreedy",
-            "value": {
-              "java": "^b*x(?:(?<retained>a)?b)*y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": "^b*x(?:(?P<retained>a)?b)*y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": "^b*x(?:(?<retained>a)?b)*y"
           },
           {
             "id": "optionalLazy",
-            "value": {
-              "java": "^b*x(?:(?<retained>a)?b)*?y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": "^b*x(?:(?P<retained>a)?b)*?y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": "^b*x(?:(?<retained>a)?b)*?y"
           }
         ],
         "size": [
@@ -24312,39 +23024,15 @@
             "familyPattern": [
               {
                 "id": "nestedGreedy",
-                "value": {
-                  "java": ".*x(?:(?<retained>a){1,}){2}y",
-                  "alternates": {
-                    "go-regexp": {
-                      "pattern": ".*x(?:(?P<retained>a){1,}){2}y",
-                      "reason": "Go 1.21 requires Python-style named capture groups"
-                    }
-                  }
-                }
+                "value": ".*x(?:(?<retained>a){1,}){2}y"
               },
               {
                 "id": "boundedGreedy",
-                "value": {
-                  "java": ".*x(?:(?<retained>a){1,2})*y",
-                  "alternates": {
-                    "go-regexp": {
-                      "pattern": ".*x(?:(?P<retained>a){1,2})*y",
-                      "reason": "Go 1.21 requires Python-style named capture groups"
-                    }
-                  }
-                }
+                "value": ".*x(?:(?<retained>a){1,2})*y"
               },
               {
                 "id": "boundedLazy",
-                "value": {
-                  "java": ".*x(?:(?<retained>a){1,2})*?y",
-                  "alternates": {
-                    "go-regexp": {
-                      "pattern": ".*x(?:(?P<retained>a){1,2})*?y",
-                      "reason": "Go 1.21 requires Python-style named capture groups"
-                    }
-                  }
-                }
+                "value": ".*x(?:(?<retained>a){1,2})*?y"
               }
             ]
           },
@@ -24362,63 +23050,23 @@
         "familyPattern": [
           {
             "id": "nestedGreedy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,}){2}y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,}){2}y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,}){2}y"
           },
           {
             "id": "boundedGreedy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,2})*y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,2})*y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,2})*y"
           },
           {
             "id": "boundedLazy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,2})*?y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,2})*?y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,2})*?y"
           },
           {
             "id": "optionalGreedy",
-            "value": {
-              "java": "^b*x(?:(?<retained>a)?b)*y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": "^b*x(?:(?P<retained>a)?b)*y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": "^b*x(?:(?<retained>a)?b)*y"
           },
           {
             "id": "optionalLazy",
-            "value": {
-              "java": "^b*x(?:(?<retained>a)?b)*?y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": "^b*x(?:(?P<retained>a)?b)*?y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": "^b*x(?:(?<retained>a)?b)*?y"
           }
         ],
         "size": [
@@ -24459,39 +23107,15 @@
             "familyPattern": [
               {
                 "id": "nestedGreedy",
-                "value": {
-                  "java": ".*x(?:(?<retained>a){1,}){2}y",
-                  "alternates": {
-                    "go-regexp": {
-                      "pattern": ".*x(?:(?P<retained>a){1,}){2}y",
-                      "reason": "Go 1.21 requires Python-style named capture groups"
-                    }
-                  }
-                }
+                "value": ".*x(?:(?<retained>a){1,}){2}y"
               },
               {
                 "id": "boundedGreedy",
-                "value": {
-                  "java": ".*x(?:(?<retained>a){1,2})*y",
-                  "alternates": {
-                    "go-regexp": {
-                      "pattern": ".*x(?:(?P<retained>a){1,2})*y",
-                      "reason": "Go 1.21 requires Python-style named capture groups"
-                    }
-                  }
-                }
+                "value": ".*x(?:(?<retained>a){1,2})*y"
               },
               {
                 "id": "boundedLazy",
-                "value": {
-                  "java": ".*x(?:(?<retained>a){1,2})*?y",
-                  "alternates": {
-                    "go-regexp": {
-                      "pattern": ".*x(?:(?P<retained>a){1,2})*?y",
-                      "reason": "Go 1.21 requires Python-style named capture groups"
-                    }
-                  }
-                }
+                "value": ".*x(?:(?<retained>a){1,2})*?y"
               }
             ]
           },
@@ -24512,63 +23136,23 @@
         "familyPattern": [
           {
             "id": "nestedGreedy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,}){2}y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,}){2}y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,}){2}y"
           },
           {
             "id": "boundedGreedy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,2})*y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,2})*y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,2})*y"
           },
           {
             "id": "boundedLazy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,2})*?y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,2})*?y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,2})*?y"
           },
           {
             "id": "optionalGreedy",
-            "value": {
-              "java": "^b*x(?:(?<retained>a)?b)*y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": "^b*x(?:(?P<retained>a)?b)*y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": "^b*x(?:(?<retained>a)?b)*y"
           },
           {
             "id": "optionalLazy",
-            "value": {
-              "java": "^b*x(?:(?<retained>a)?b)*?y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": "^b*x(?:(?P<retained>a)?b)*?y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": "^b*x(?:(?<retained>a)?b)*?y"
           }
         ],
         "size": [
@@ -24609,39 +23193,15 @@
             "familyPattern": [
               {
                 "id": "nestedGreedy",
-                "value": {
-                  "java": ".*x(?:(?<retained>a){1,}){2}y",
-                  "alternates": {
-                    "go-regexp": {
-                      "pattern": ".*x(?:(?P<retained>a){1,}){2}y",
-                      "reason": "Go 1.21 requires Python-style named capture groups"
-                    }
-                  }
-                }
+                "value": ".*x(?:(?<retained>a){1,}){2}y"
               },
               {
                 "id": "boundedGreedy",
-                "value": {
-                  "java": ".*x(?:(?<retained>a){1,2})*y",
-                  "alternates": {
-                    "go-regexp": {
-                      "pattern": ".*x(?:(?P<retained>a){1,2})*y",
-                      "reason": "Go 1.21 requires Python-style named capture groups"
-                    }
-                  }
-                }
+                "value": ".*x(?:(?<retained>a){1,2})*y"
               },
               {
                 "id": "boundedLazy",
-                "value": {
-                  "java": ".*x(?:(?<retained>a){1,2})*?y",
-                  "alternates": {
-                    "go-regexp": {
-                      "pattern": ".*x(?:(?P<retained>a){1,2})*?y",
-                      "reason": "Go 1.21 requires Python-style named capture groups"
-                    }
-                  }
-                }
+                "value": ".*x(?:(?<retained>a){1,2})*?y"
               }
             ]
           },
@@ -24662,63 +23222,23 @@
         "familyPattern": [
           {
             "id": "nestedGreedy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,}){2}y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,}){2}y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,}){2}y"
           },
           {
             "id": "boundedGreedy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,2})*y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,2})*y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,2})*y"
           },
           {
             "id": "boundedLazy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,2})*?y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,2})*?y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,2})*?y"
           },
           {
             "id": "optionalGreedy",
-            "value": {
-              "java": "^b*x(?:(?<retained>a)?b)*y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": "^b*x(?:(?P<retained>a)?b)*y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": "^b*x(?:(?<retained>a)?b)*y"
           },
           {
             "id": "optionalLazy",
-            "value": {
-              "java": "^b*x(?:(?<retained>a)?b)*?y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": "^b*x(?:(?P<retained>a)?b)*?y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": "^b*x(?:(?<retained>a)?b)*?y"
           }
         ],
         "size": [
@@ -24759,39 +23279,15 @@
             "familyPattern": [
               {
                 "id": "nestedGreedy",
-                "value": {
-                  "java": ".*x(?:(?<retained>a){1,}){2}y",
-                  "alternates": {
-                    "go-regexp": {
-                      "pattern": ".*x(?:(?P<retained>a){1,}){2}y",
-                      "reason": "Go 1.21 requires Python-style named capture groups"
-                    }
-                  }
-                }
+                "value": ".*x(?:(?<retained>a){1,}){2}y"
               },
               {
                 "id": "boundedGreedy",
-                "value": {
-                  "java": ".*x(?:(?<retained>a){1,2})*y",
-                  "alternates": {
-                    "go-regexp": {
-                      "pattern": ".*x(?:(?P<retained>a){1,2})*y",
-                      "reason": "Go 1.21 requires Python-style named capture groups"
-                    }
-                  }
-                }
+                "value": ".*x(?:(?<retained>a){1,2})*y"
               },
               {
                 "id": "boundedLazy",
-                "value": {
-                  "java": ".*x(?:(?<retained>a){1,2})*?y",
-                  "alternates": {
-                    "go-regexp": {
-                      "pattern": ".*x(?:(?P<retained>a){1,2})*?y",
-                      "reason": "Go 1.21 requires Python-style named capture groups"
-                    }
-                  }
-                }
+                "value": ".*x(?:(?<retained>a){1,2})*?y"
               }
             ]
           },
@@ -24808,63 +23304,23 @@
         "familyPattern": [
           {
             "id": "nestedGreedy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,}){2}y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,}){2}y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,}){2}y"
           },
           {
             "id": "boundedGreedy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,2})*y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,2})*y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,2})*y"
           },
           {
             "id": "boundedLazy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,2})*?y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,2})*?y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,2})*?y"
           },
           {
             "id": "optionalGreedy",
-            "value": {
-              "java": "^b*x(?:(?<retained>a)?b)*y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": "^b*x(?:(?P<retained>a)?b)*y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": "^b*x(?:(?<retained>a)?b)*y"
           },
           {
             "id": "optionalLazy",
-            "value": {
-              "java": "^b*x(?:(?<retained>a)?b)*?y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": "^b*x(?:(?P<retained>a)?b)*?y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": "^b*x(?:(?<retained>a)?b)*?y"
           }
         ],
         "size": [
@@ -24905,39 +23361,15 @@
             "familyPattern": [
               {
                 "id": "nestedGreedy",
-                "value": {
-                  "java": ".*x(?:(?<retained>a){1,}){2}y",
-                  "alternates": {
-                    "go-regexp": {
-                      "pattern": ".*x(?:(?P<retained>a){1,}){2}y",
-                      "reason": "Go 1.21 requires Python-style named capture groups"
-                    }
-                  }
-                }
+                "value": ".*x(?:(?<retained>a){1,}){2}y"
               },
               {
                 "id": "boundedGreedy",
-                "value": {
-                  "java": ".*x(?:(?<retained>a){1,2})*y",
-                  "alternates": {
-                    "go-regexp": {
-                      "pattern": ".*x(?:(?P<retained>a){1,2})*y",
-                      "reason": "Go 1.21 requires Python-style named capture groups"
-                    }
-                  }
-                }
+                "value": ".*x(?:(?<retained>a){1,2})*y"
               },
               {
                 "id": "boundedLazy",
-                "value": {
-                  "java": ".*x(?:(?<retained>a){1,2})*?y",
-                  "alternates": {
-                    "go-regexp": {
-                      "pattern": ".*x(?:(?P<retained>a){1,2})*?y",
-                      "reason": "Go 1.21 requires Python-style named capture groups"
-                    }
-                  }
-                }
+                "value": ".*x(?:(?<retained>a){1,2})*?y"
               }
             ]
           },
@@ -24945,15 +23377,7 @@
         }
       ],
       "arguments": {
-        "replacement": {
-          "java": "$1",
-          "alternates": {
-            "re2-cpp": {
-              "replacement": "\\1",
-              "reason": "C++ RE2 uses backslash-number capture references"
-            }
-          }
-        }
+        "replacement": "$1"
       },
       "requirements": [
         "numberedReplacement"
@@ -24965,63 +23389,23 @@
         "familyPattern": [
           {
             "id": "nestedGreedy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,}){2}y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,}){2}y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,}){2}y"
           },
           {
             "id": "boundedGreedy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,2})*y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,2})*y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,2})*y"
           },
           {
             "id": "boundedLazy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,2})*?y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,2})*?y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,2})*?y"
           },
           {
             "id": "optionalGreedy",
-            "value": {
-              "java": "^b*x(?:(?<retained>a)?b)*y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": "^b*x(?:(?P<retained>a)?b)*y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": "^b*x(?:(?<retained>a)?b)*y"
           },
           {
             "id": "optionalLazy",
-            "value": {
-              "java": "^b*x(?:(?<retained>a)?b)*?y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": "^b*x(?:(?P<retained>a)?b)*?y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": "^b*x(?:(?<retained>a)?b)*?y"
           }
         ],
         "size": [
@@ -25062,39 +23446,15 @@
             "familyPattern": [
               {
                 "id": "nestedGreedy",
-                "value": {
-                  "java": ".*x(?:(?<retained>a){1,}){2}y",
-                  "alternates": {
-                    "go-regexp": {
-                      "pattern": ".*x(?:(?P<retained>a){1,}){2}y",
-                      "reason": "Go 1.21 requires Python-style named capture groups"
-                    }
-                  }
-                }
+                "value": ".*x(?:(?<retained>a){1,}){2}y"
               },
               {
                 "id": "boundedGreedy",
-                "value": {
-                  "java": ".*x(?:(?<retained>a){1,2})*y",
-                  "alternates": {
-                    "go-regexp": {
-                      "pattern": ".*x(?:(?P<retained>a){1,2})*y",
-                      "reason": "Go 1.21 requires Python-style named capture groups"
-                    }
-                  }
-                }
+                "value": ".*x(?:(?<retained>a){1,2})*y"
               },
               {
                 "id": "boundedLazy",
-                "value": {
-                  "java": ".*x(?:(?<retained>a){1,2})*?y",
-                  "alternates": {
-                    "go-regexp": {
-                      "pattern": ".*x(?:(?P<retained>a){1,2})*?y",
-                      "reason": "Go 1.21 requires Python-style named capture groups"
-                    }
-                  }
-                }
+                "value": ".*x(?:(?<retained>a){1,2})*?y"
               }
             ]
           },
@@ -25122,63 +23482,23 @@
         "familyPattern": [
           {
             "id": "nestedGreedy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,}){2}y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,}){2}y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,}){2}y"
           },
           {
             "id": "boundedGreedy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,2})*y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,2})*y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,2})*y"
           },
           {
             "id": "boundedLazy",
-            "value": {
-              "java": ".*x(?:(?<retained>a){1,2})*?y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": ".*x(?:(?P<retained>a){1,2})*?y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": ".*x(?:(?<retained>a){1,2})*?y"
           },
           {
             "id": "optionalGreedy",
-            "value": {
-              "java": "^b*x(?:(?<retained>a)?b)*y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": "^b*x(?:(?P<retained>a)?b)*y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": "^b*x(?:(?<retained>a)?b)*y"
           },
           {
             "id": "optionalLazy",
-            "value": {
-              "java": "^b*x(?:(?<retained>a)?b)*?y",
-              "alternates": {
-                "go-regexp": {
-                  "pattern": "^b*x(?:(?P<retained>a)?b)*?y",
-                  "reason": "Go 1.21 requires Python-style named capture groups"
-                }
-              }
-            }
+            "value": "^b*x(?:(?<retained>a)?b)*?y"
           }
         ],
         "size": [
@@ -25219,39 +23539,15 @@
             "familyPattern": [
               {
                 "id": "nestedGreedy",
-                "value": {
-                  "java": ".*x(?:(?<retained>a){1,}){2}y",
-                  "alternates": {
-                    "go-regexp": {
-                      "pattern": ".*x(?:(?P<retained>a){1,}){2}y",
-                      "reason": "Go 1.21 requires Python-style named capture groups"
-                    }
-                  }
-                }
+                "value": ".*x(?:(?<retained>a){1,}){2}y"
               },
               {
                 "id": "boundedGreedy",
-                "value": {
-                  "java": ".*x(?:(?<retained>a){1,2})*y",
-                  "alternates": {
-                    "go-regexp": {
-                      "pattern": ".*x(?:(?P<retained>a){1,2})*y",
-                      "reason": "Go 1.21 requires Python-style named capture groups"
-                    }
-                  }
-                }
+                "value": ".*x(?:(?<retained>a){1,2})*y"
               },
               {
                 "id": "boundedLazy",
-                "value": {
-                  "java": ".*x(?:(?<retained>a){1,2})*?y",
-                  "alternates": {
-                    "go-regexp": {
-                      "pattern": ".*x(?:(?P<retained>a){1,2})*?y",
-                      "reason": "Go 1.21 requires Python-style named capture groups"
-                    }
-                  }
-                }
+                "value": ".*x(?:(?<retained>a){1,2})*?y"
               }
             ]
           },
@@ -26661,27 +24957,7 @@
           },
           {
             "id": "unixLinesMultiline",
-            "value": {
-              "java": "(?dm)^.*ERROR.*$",
-              "alternates": {
-                "re2": {
-                  "pattern": "(?m)^.*ERROR.*$",
-                  "reason": "Only \\n ends a line for `.`, `^` and `$` in this engine, as with Java's UNIX_LINES"
-                },
-                "rust-regex": {
-                  "pattern": "(?m)^.*ERROR.*$",
-                  "reason": "Only \\n ends a line for `.`, `^` and `$` in this engine, as with Java's UNIX_LINES"
-                },
-                "pcre2": {
-                  "pattern": "(?m)^.*ERROR.*$",
-                  "reason": "Only \\n ends a line for `.`, `^` and `$` in this engine, as with Java's UNIX_LINES"
-                },
-                "dotnet": {
-                  "pattern": "(?m)^.*ERROR.*$",
-                  "reason": "Only \\n ends a line for `.`, `^` and `$` in this engine, as with Java's UNIX_LINES"
-                }
-              }
-            }
+            "value": "(?dm)^.*ERROR.*$"
           }
         ]
       },
@@ -26715,27 +24991,7 @@
           },
           {
             "id": "unixLinesMultiline",
-            "value": {
-              "java": "(?dm)^.*ERROR.*$",
-              "alternates": {
-                "re2": {
-                  "pattern": "(?m)^.*ERROR.*$",
-                  "reason": "Only \\n ends a line for `.`, `^` and `$` in this engine, as with Java's UNIX_LINES"
-                },
-                "rust-regex": {
-                  "pattern": "(?m)^.*ERROR.*$",
-                  "reason": "Only \\n ends a line for `.`, `^` and `$` in this engine, as with Java's UNIX_LINES"
-                },
-                "pcre2": {
-                  "pattern": "(?m)^.*ERROR.*$",
-                  "reason": "Only \\n ends a line for `.`, `^` and `$` in this engine, as with Java's UNIX_LINES"
-                },
-                "dotnet": {
-                  "pattern": "(?m)^.*ERROR.*$",
-                  "reason": "Only \\n ends a line for `.`, `^` and `$` in this engine, as with Java's UNIX_LINES"
-                }
-              }
-            }
+            "value": "(?dm)^.*ERROR.*$"
           }
         ]
       },
@@ -26962,27 +25218,7 @@
       "id": "LineAnchorScanBenchmark.bracket.unixLines.65536",
       "operation": "findAllCount",
       "patterns": [
-        {
-          "java": "(?dm)^\\[.*\\].*$",
-          "alternates": {
-            "re2": {
-              "pattern": "(?m)^\\[.*\\].*$",
-              "reason": "Only \\n ends a line for `.`, `^` and `$` in this engine, as with Java's UNIX_LINES"
-            },
-            "rust-regex": {
-              "pattern": "(?m)^\\[.*\\].*$",
-              "reason": "Only \\n ends a line for `.`, `^` and `$` in this engine, as with Java's UNIX_LINES"
-            },
-            "pcre2": {
-              "pattern": "(?m)^\\[.*\\].*$",
-              "reason": "Only \\n ends a line for `.`, `^` and `$` in this engine, as with Java's UNIX_LINES"
-            },
-            "dotnet": {
-              "pattern": "(?m)^\\[.*\\].*$",
-              "reason": "Only \\n ends a line for `.`, `^` and `$` in this engine, as with Java's UNIX_LINES"
-            }
-          }
-        }
+        "(?dm)^\\[.*\\].*$"
       ],
       "inputs": [
         "lineAnchorScan.bracket.lf.65536"
@@ -27105,27 +25341,7 @@
           },
           {
             "id": "unixLinesMultiline",
-            "value": {
-              "java": "(?dm)^\\d{4}-.*$",
-              "alternates": {
-                "re2": {
-                  "pattern": "(?m)^\\d{4}-.*$",
-                  "reason": "Only \\n ends a line for `.`, `^` and `$` in this engine, as with Java's UNIX_LINES"
-                },
-                "rust-regex": {
-                  "pattern": "(?m)^\\d{4}-.*$",
-                  "reason": "Only \\n ends a line for `.`, `^` and `$` in this engine, as with Java's UNIX_LINES"
-                },
-                "pcre2": {
-                  "pattern": "(?m)^\\d{4}-.*$",
-                  "reason": "Only \\n ends a line for `.`, `^` and `$` in this engine, as with Java's UNIX_LINES"
-                },
-                "dotnet": {
-                  "pattern": "(?m)^\\d{4}-.*$",
-                  "reason": "Only \\n ends a line for `.`, `^` and `$` in this engine, as with Java's UNIX_LINES"
-                }
-              }
-            }
+            "value": "(?dm)^\\d{4}-.*$"
           }
         ]
       },
@@ -27190,19 +25406,7 @@
       "id": "UnicodeCaseFoldingBenchmark.skLiteralFind.noMatch.{size}",
       "operation": "find",
       "patterns": [
-        {
-          "java": "(?iu)sherlock",
-          "alternates": {
-            "re2": {
-              "pattern": "(?i)sherlock",
-              "reason": "RE2 uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
-            },
-            "pcre2": {
-              "pattern": "(?i)sherlock",
-              "reason": "PCRE2 in UTF mode uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
-            }
-          }
-        }
+        "(?iu)sherlock"
       ],
       "inputs": [
         "unicodeCaseFolding.skProse.noMatch.{size}"
@@ -27230,19 +25434,7 @@
       "id": "UnicodeCaseFoldingBenchmark.skLiteralFind.match.{size}",
       "operation": "find",
       "patterns": [
-        {
-          "java": "(?iu)sherlock",
-          "alternates": {
-            "re2": {
-              "pattern": "(?i)sherlock",
-              "reason": "RE2 uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
-            },
-            "pcre2": {
-              "pattern": "(?i)sherlock",
-              "reason": "PCRE2 in UTF mode uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
-            }
-          }
-        }
+        "(?iu)sherlock"
       ],
       "inputs": [
         "unicodeCaseFolding.skProse.match.{size}"
@@ -27270,19 +25462,7 @@
       "id": "UnicodeCaseFoldingBenchmark.skLiteralFindAll.{size}",
       "operation": "findAllCount",
       "patterns": [
-        {
-          "java": "(?iu)sherlock",
-          "alternates": {
-            "re2": {
-              "pattern": "(?i)sherlock",
-              "reason": "RE2 uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
-            },
-            "pcre2": {
-              "pattern": "(?i)sherlock",
-              "reason": "PCRE2 in UTF mode uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
-            }
-          }
-        }
+        "(?iu)sherlock"
       ],
       "inputs": [
         "unicodeCaseFolding.skProse.sparse.{size}"
@@ -27309,19 +25489,7 @@
       "id": "UnicodeCaseFoldingBenchmark.skPrefixFind.noMatch.{size}",
       "operation": "find",
       "patterns": [
-        {
-          "java": "(?iu)https://\\S+",
-          "alternates": {
-            "re2": {
-              "pattern": "(?i)https://\\S+",
-              "reason": "RE2 uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
-            },
-            "pcre2": {
-              "pattern": "(?i)https://\\S+",
-              "reason": "PCRE2 in UTF mode uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
-            }
-          }
-        }
+        "(?iu)https://\\S+"
       ],
       "inputs": [
         "unicodeCaseFolding.skProse.noMatch.{size}"
@@ -27349,19 +25517,7 @@
       "id": "UnicodeCaseFoldingBenchmark.skPrefixFind.match.{size}",
       "operation": "find",
       "patterns": [
-        {
-          "java": "(?iu)kernel\\d+",
-          "alternates": {
-            "re2": {
-              "pattern": "(?i)kernel\\d+",
-              "reason": "RE2 uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
-            },
-            "pcre2": {
-              "pattern": "(?i)kernel\\d+",
-              "reason": "PCRE2 in UTF mode uses Unicode case folding with (?i) and rejects Java's combined (?iu) flags"
-            }
-          }
-        }
+        "(?iu)kernel\\d+"
       ],
       "inputs": [
         "unicodeCaseFolding.skPrefix.match.{size}"

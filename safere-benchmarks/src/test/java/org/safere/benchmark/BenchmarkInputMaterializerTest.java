@@ -198,19 +198,13 @@ class BenchmarkInputMaterializerTest {
     assertThat(entry.get("sha256").getAsString())
         .isEqualTo("2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824");
     JsonObject resolvedData = manifest.getAsJsonObject("benchmarkData");
-    // These are historical floors: adding syntax alternates must not require a test update.
-    assertThat(resolvedData.getAsJsonObject("patternProfiles").getAsJsonArray("re2"))
-        .hasSizeGreaterThanOrEqualTo(8);
-    assertThat(resolvedData.getAsJsonObject("patternProfiles").getAsJsonArray("rust-regex"))
-        .hasSizeGreaterThanOrEqualTo(28);
-    assertThat(resolvedData.getAsJsonObject("replacementProfiles").getAsJsonArray("go-regexp"))
-        .hasSizeGreaterThanOrEqualTo(1);
-    assertThat(resolvedData.getAsJsonObject("replacementProfiles").getAsJsonArray("re2-cpp"))
-        .hasSizeGreaterThanOrEqualTo(8);
-    assertThat(resolvedData.getAsJsonObject("replacementProfiles").getAsJsonArray("rust-regex"))
-        .hasSizeGreaterThanOrEqualTo(1);
-    assertThat(resolvedData.getAsJsonObject("patternProfiles").getAsJsonArray("dotnet"))
-        .hasSizeGreaterThanOrEqualTo(40);
+    for (String key : List.of("patternProfiles", "replacementProfiles")) {
+      for (JsonElement profile : resolvedData.getAsJsonObject(key).asMap().values()) {
+        for (JsonElement item : profile.getAsJsonArray()) {
+          assertThat(item.getAsJsonObject().get("unsupported").getAsBoolean()).isTrue();
+        }
+      }
+    }
     assertThat(declarationIds(resolvedData.getAsJsonArray("inputs")))
         .containsExactlyElementsOf(declarationIds(declaredData.getAsJsonArray("inputs")));
     assertThat(manifest.getAsJsonObject("inputs").keySet())
@@ -254,16 +248,14 @@ class BenchmarkInputMaterializerTest {
                 .getAsJsonArray("patterns")
                 .get(0)
                 .getAsString())
-        .isEqualTo("[A-Za-z0-9_]+");
+        .isEqualTo("\\w+");
     assertThat(
             executionEntry(
                     executionPlan,
                     "RealWorldRegexBenchmark.runBenchmark.fruitSearchQuery.match.1000@dotnet_nonbacktracking")
-                .get("exclusion")
-                .getAsJsonObject()
-                .get("kind")
+                .get("status")
                 .getAsString())
-        .isEqualTo("unsupportedSyntax");
+        .isEqualTo("runnable");
     for (String input : new String[] {"absent", "late"}) {
       for (String engineId :
           new String[] {
@@ -283,36 +275,17 @@ class BenchmarkInputMaterializerTest {
                   .getAsJsonArray("patterns")
                   .get(0)
                   .getAsString())
-          .isEqualTo("[\\p{Alphabetic}]+[0-9]+");
+          .isEqualTo("[\\p{Alphabetic}]+\\d+");
 
-      assertThat(
-              executionEntry(executionPlan, "UnicodePrefixBenchmark.cjk." + input + ".1024@re2_cpp")
-                  .getAsJsonArray("patterns")
-                  .get(0)
-                  .getAsString())
-          .isEqualTo("[\\x{4E00}-\\x{9FFF}]+[0-9]+");
-      assertThat(
-              executionEntry(
-                      executionPlan, "UnicodePrefixBenchmark.cjk." + input + ".1024@go_regexp")
-                  .getAsJsonArray("patterns")
-                  .get(0)
-                  .getAsString())
-          .isEqualTo("[\\x{4E00}-\\x{9FFF}]+[0-9]+");
-      assertThat(
-              executionEntry(
-                      executionPlan, "UnicodePrefixBenchmark.cjk." + input + ".1024@rust_regex")
-                  .getAsJsonArray("patterns")
-                  .get(0)
-                  .getAsString())
-          .isEqualTo("[\\x{4E00}-\\x{9FFF}]+[0-9]+");
-      for (String engine : List.of("pcre2_jit", "hyperscan")) {
+      for (String engine :
+          List.of("re2_cpp", "go_regexp", "pcre2_jit", "hyperscan", "rust_regex")) {
         assertThat(
                 executionEntry(
                         executionPlan, "UnicodePrefixBenchmark.cjk." + input + ".1024@" + engine)
                     .getAsJsonArray("patterns")
                     .get(0)
                     .getAsString())
-            .isEqualTo("[\\x{4E00}-\\x{9FFF}]+[0-9]+");
+            .isEqualTo("[\\x{4E00}-\\x{9FFF}]+\\d+");
       }
       assertThat(
               executionEntry(
@@ -321,7 +294,7 @@ class BenchmarkInputMaterializerTest {
                   .getAsJsonArray("patterns")
                   .get(0)
                   .getAsString())
-          .isEqualTo("[\\u4E00-\\u9FFF]+[0-9]+");
+          .isEqualTo("[\\u4E00-\\u9FFF]+\\d+");
     }
     for (JsonElement engineElement : executionPlan.getAsJsonArray("engines")) {
       String engineId = engineElement.getAsJsonObject().get("id").getAsString();

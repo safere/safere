@@ -109,20 +109,41 @@ auditable explanation. A workload cannot combine `trialExclusions` with
 
 ## Pattern profiles
 
-All workload patterns use Java regex syntax as their canonical representation.
-Follow the [cross-engine benchmark policy](PERFORMANCE_GUIDE.md#cross-engine-benchmark-policy)
-when selecting translations or exclusions. The existing schema stores exact
-translations inline pending migration to central rules:
+Write patterns and replacement templates as Java strings. The materializer
+automatically applies [shared dialect rules](src/main/java/org/safere/benchmark/DialectTranslation.java)
+to each runnable trial before timing. It keeps the canonical value when no
+rule applies. Runners use the resolved syntax without further translation.
+
+For non-Java profiles, the materializer uses SafeRE's lexer to locate edits
+in the original pattern. It copies the text between edits verbatim. If the
+lexer rejects a construct such as lookbehind, translation fails. The Java
+profile passes the original pattern to the engine.
+
+SafeRE and the JDK use Java syntax. RE2/J and RE2-FFM use the RE2 pattern
+profile with Java replacements. C++ RE2 and Go inherit RE2 pattern rules
+and use their own replacement syntax. Hyperscan shares PCRE2 pattern rules
+but uses bare script names. Rust and .NET have independent profiles.
+
+Keep native defaults for shorthand classes and word boundaries. For example,
+leave `\d` intact in Rust and .NET. Both engines use Unicode classes by
+default, so the translator can omit a leading Java `(?U)`. PCRE2 uses
+`(*UCP)` for this mode. The lexer leaves other inline `U` or `x` flags alone
+because their scopes can affect later tokens.
+Replacement rules are separate. For example, Rust requires braces
+around numeric capture references followed by letters.
+
+Use an inline definition only to [exclude incompatible syntax](PERFORMANCE_GUIDE.md#cross-engine-benchmark-policy).
+For example, this exclusion applies to all uses of the same Java pattern.
 
 ```json
 {
   "patterns": [
     {
-      "java": "\\p{script=Latin}+",
+      "java": "[a-z&&[^aeiou]]",
       "alternates": {
-        "re2": {
-          "pattern": "\\p{Latin}+",
-          "reason": "RE2 uses bare Unicode script names"
+        "dotnet": {
+          "unsupported": true,
+          "reason": ".NET does not support character-class intersection."
         }
       }
     }
@@ -130,57 +151,14 @@ translations inline pending migration to central rules:
 }
 ```
 
-Java-canonical replacement templates use the same colocated declaration shape,
-with a `replacement` field instead of `pattern`:
+Use the same structure for an excluded replacement template. The optional
+`flagSets` array limits an exclusion to the listed Java flag sets. Engine-specific
+exclusions take precedence over inherited exclusions. Use `trialExclusions`
+when the limitation depends on the workload or its input.
 
-```json
-{
-  "replacement": {
-    "java": "$2$1ay",
-    "alternates": {
-      "rust-regex": {
-        "replacement": "${2}${1}ay",
-        "reason": "Rust replacement references need braces before adjacent letters"
-      }
-    }
-  }
-}
-```
-
-The execution-plan materializer selects one profile for each engine and syntax kind. SafeRE and JDK use
-the Java values directly. RE2/J and RE2-FFM select the `re2` pattern profile;
-native C++ RE2 selects `re2-cpp` patterns, which inherit `re2` alternates and
-allow C++-specific overrides, plus `re2-cpp` replacements; Go selects
-`go-regexp` patterns, which inherit `re2` alternates and allow Go-specific overrides,
-and `go-regexp` replacements where adjacent text makes a Java
-capture reference ambiguous; and Rust `regex` selects `rust-regex` for both
-kinds. PCRE2 JIT selects `pcre2` for both kinds; this remains separate from
-`re2` because PCRE2 accepts some Java-canonical forms that RE2 does not, while
-other forms need PCRE2-specific equivalents. Hyperscan selects `hyperscan`
-patterns and inherits `pcre2` alternates unless a pattern declares a Hyperscan
-override. If the selected profile has no
-entry for a Java syntax value, the materializer uses the Java value unchanged.
-An alternate may instead declare `unsupported: true` and a reason when the
-same semantics cannot be expressed in that dialect; the corresponding
-workload/engine entry is then an explicit `unsupportedSyntax` exclusion.
-An optional nonempty `flagSets` array restricts an alternate to the listed
-exact Java flag-set IDs. For other flag sets, the materializer retains the
-canonical Java value. This represents cases such as .NET's Unicode shorthand
-defaults without making runners infer or rewrite syntax from flags.
-
-Alternates are exact reviewed strings. Runners must not rewrite regex or
-replacement syntax automatically or derive replacement templates from operation
-names. The required nonblank `reason` records why the alternate is necessary.
-The materializer replaces inline definitions with their Java strings, keeps
-pattern and replacement namespaces separate, and writes only the selected
-values into runnable execution-plan entries. Keeping the namespaces separate prevents the same Java string from
-selecting a pattern alternate when it is used as a replacement, or vice versa.
-Conflicting alternates for the same Java value, kind, and profile, malformed
-profile IDs, blank fields, and unknown fields are rejected during
-materialization.
-Pattern selection happens before any runner starts. Compilation happens outside
-timed matching operations; compile benchmarks receive the selected pattern
-before starting timed compilation.
+The materializer rejects conflicting exclusions, empty reasons, invalid
+profile IDs and literal engine-specific variants. It records incompatible
+syntax as `unsupportedSyntax` in the execution plan.
 
 ## Materialized execution plan
 
