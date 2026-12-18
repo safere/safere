@@ -268,7 +268,7 @@ class ResolvedBenchmarkPlanTest {
   }
 
   @Test
-  void quantifiedCapturePatternsUseGoBaselineNamedGroupSyntax() throws IOException {
+  void quantifiedCapturesKeepCanonicalNamesInRustAndUseRe2SyntaxInGoAndCpp() throws IOException {
     Path source =
         Files.exists(Path.of("benchmark-data.json"))
             ? Path.of("benchmark-data.json")
@@ -305,7 +305,10 @@ class ResolvedBenchmarkPlanTest {
         if (comparison.get("status").getAsString().equals("runnable")) {
           assertThat(comparison.getAsJsonArray("patterns").get(0).getAsString())
               .as("%s %s", workload, engine)
-              .isEqualTo(canonical);
+              .isEqualTo(
+                  engine.equals("rust_regex")
+                      ? canonical
+                      : canonical.replace("(?<retained>", "(?P<retained>"));
         }
       }
     }
@@ -489,9 +492,14 @@ class ResolvedBenchmarkPlanTest {
                       .getAsString()
                       .startsWith("UnicodeFirstCompileBenchmark.firstCompile."))
               .toList();
+      JsonObject block =
+          entry(plan, "UnicodeFirstCompileBenchmark.firstCompile.blockBasicLatin.0@" + engine)
+              .getAsJsonObject("exclusion");
+      assertThat(block.get("kind").getAsString()).isEqualTo("unsupportedSyntax");
+      assertThat(block.get("reason").getAsString()).contains("block compilation");
       assertThat(rows).hasSize(36);
       assertThat(rows.stream().filter(row -> row.get("status").getAsString().equals("runnable")))
-          .hasSize(engine.equals("pcre2_jit") || engine.equals("rust_regex") ? 12 : 9)
+          .hasSize(engine.equals("pcre2_jit") || engine.equals("rust_regex") ? 11 : 8)
           .allSatisfy(row -> {
             assertThat(row.getAsJsonObject("measurement").get("mode").getAsString())
                 .isEqualTo("singleShotColdStart");
@@ -557,7 +565,7 @@ class ResolvedBenchmarkPlanTest {
                 .getAsJsonArray("patterns")
                 .get(0)
                 .getAsString())
-        .isEqualTo("[A-Za-z0-9_]+");
+        .isEqualTo("\\w+");
   }
 
   @Test
