@@ -505,17 +505,6 @@ class JdkSyntaxCompatibilityTest {
               new DialectRejection(
                   "comments-mode raw ampersand separator before class close",
                   "(?x)[a& &&&& -a& ]")),
-          Arguments.of(
-              new DialectRejection(
-                  "comments-mode range tail raw ampersand before class close", "(?x)[a&&&-a& ]")),
-          Arguments.of(
-              new DialectRejection(
-                  "comments-mode escaped ampersand range tail raw ampersand before class close",
-                  "(?x)[\\&&&&-a& ]")),
-          Arguments.of(
-              new DialectRejection(
-                  "comments-mode zero-width range tail raw ampersand before class close",
-                  "(?x)[a&&&-a\\Q\\E& ]")),
           Arguments.of(new DialectRejection("range ending at nested class opener", "[a-[]")),
           Arguments.of(
               new DialectRejection(
@@ -1276,21 +1265,8 @@ class JdkSyntaxCompatibilityTest {
     @ParameterizedTest
     @ValueSource(
         strings = {
-          "(?x)[a&& &b]",
-          "(?x)[a& &&b]",
-          "(?x)[a& & &b]",
-          "(?x)[a&# one\n&&b]",
           "[a&\\Q\\E&]",
-          "[a&&\\Q\\E&b]"
-        })
-    @DisplayName("comments-mode split repeated intersection operators are rejected")
-    void commentsModeSplitRepeatedIntersectionOperatorsAreRejected(String regex) {
-      assertRejectedBySafeRe(regex);
-    }
-
-    @ParameterizedTest
-    @ValueSource(
-        strings = {
+          "(?x)[a& & & &b]",
           "[&&`+]˫]*",
           "[&&abc]",
           "[a&&&&b]",
@@ -1317,6 +1293,93 @@ class JdkSyntaxCompatibilityTest {
     @DisplayName("malformed character-class intersections are rejected by SafeRE")
     void malformedCharacterClassIntersectionsRejected(String regex) {
       assertRejectedBySafeRe(regex);
+    }
+
+    static Stream<Arguments> leadingHyphenCases() {
+      return Stream.of(
+          Arguments.of("[a&&-b]", ""),
+          Arguments.of("[a&&-a]", "a"),
+          Arguments.of("[-a&&-b]", "-"),
+          Arguments.of("[[a-]&&-b]", "-"),
+          Arguments.of("[\\-a&&-b]", "-"),
+          Arguments.of("[a&&\\-a]", "a"),
+          Arguments.of("[a&&\\Q-\\Ea]", "a"),
+          Arguments.of("[a&&[-a]]", "a"),
+          Arguments.of("[a&&-a&&[a]]", "a"),
+          Arguments.of("[a&&--b]", "a"),
+          Arguments.of("[c&&--b]", ""),
+          Arguments.of("(?x)[a&& -a]", "a"),
+          Arguments.of("(?x)[a&& # operand\n -a]", "a"),
+          Arguments.of("[Ā&&-Ā]", "Ā"),
+          Arguments.of("[-Ā&&-ā]", "-"),
+          Arguments.of("[😀&&-😀]", "😀"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("leadingHyphenCases")
+    @DisplayName("a leading hyphen can be a literal or start a range")
+    void leadingHyphenInIntersectionOperand(String regex, String expected) {
+      assertIntersectionMembership(regex, expected);
+    }
+
+    static Stream<Arguments> ampersandCases() {
+      return Stream.of(
+          Arguments.of("[a&&&b]", ""),
+          Arguments.of("[ab&&&b]", "b"),
+          Arguments.of("[a&&&]", ""),
+          Arguments.of("[a&&&-b]", "a"),
+          Arguments.of("[a&&\\&b]", ""),
+          Arguments.of("[a&&\\Q&\\Eb]", ""),
+          Arguments.of("[a&&\\Q\\E&b]", ""),
+          Arguments.of("(?x)[a&& &b]", ""),
+          Arguments.of("(?x)[a& &&b]", ""),
+          Arguments.of("(?x)[a& & &b]", ""),
+          Arguments.of("(?x)[a&# one\n&&b]", ""),
+          Arguments.of("(?x)[a&&&-a& ]", "a"),
+          Arguments.of("(?x)[\\&&&&-a& ]", "&"),
+          Arguments.of("(?x)[a&&&-a\\Q\\E& ]", "a"),
+          Arguments.of("[&-&&A]", "&A"),
+          Arguments.of("[&-&&&A]", ""),
+          Arguments.of("(?x)[&- & & &A]", ""),
+          Arguments.of("[&-&&&&A]", "&"),
+          Arguments.of("[a&&[b&&c]]", ""),
+          Arguments.of("[ab&&&ab&&[b]]", "b"),
+          Arguments.of("[a&&[^b&&&a]]", "a"),
+          Arguments.of("(?i)[A&&&a]", "aA"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("ampersandCases")
+    @DisabledForCrosscheck("SafeRE consumes && at item boundaries and treats a lone & as a scalar")
+    void ampersandsAtItemBoundaries(String regex, String expected) {
+      assertIntersectionMembership(regex, expected);
+    }
+
+    private static void assertIntersectionMembership(String regex, String expected) {
+      Pattern pattern = Pattern.compile(regex);
+      StringBuilder matches = new StringBuilder();
+      for (String input : List.of("-", "&", "a", "b", "c", "A", "^", "Ā", "ā", "😀")) {
+        if (pattern.matcher(input).matches()) {
+          matches.append(input);
+        }
+      }
+      assertThat(matches.toString()).as("membership for /%s/", regex).isEqualTo(expected);
+    }
+
+    @Test
+    @DisabledForCrosscheck("The JDK leaks bitmap members outside the intersection")
+    @DisplayName("intersection applies uniformly across the 8-bit boundary")
+    void intersectionAppliesUniformlyAcrossEightBitBoundary() {
+      for (String regex : List.of("[b&&[a]&]", "[ÿ&&[a]&]", "[Ā&&[a]&]")) {
+        Pattern pattern = Pattern.compile(regex);
+        for (String input : List.of("a", "b", "&", "ÿ", "Ā")) {
+          assertThat(pattern.matcher(input).matches()).as("/%s/ on %s", pattern, input).isFalse();
+        }
+      }
+      Pattern containingUnicode = Pattern.compile("[aĀ&&[Ā]&]");
+      assertThat(containingUnicode.matcher("Ā").matches()).isTrue();
+      assertThat(containingUnicode.matcher("a").matches()).isFalse();
+      assertThat(containingUnicode.matcher("&").matches()).isFalse();
     }
 
     static Stream<Arguments> generatedCharacterClassMembershipCases() {

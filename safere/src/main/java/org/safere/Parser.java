@@ -962,12 +962,6 @@ final class Parser {
           else frame.leftOperand.intersect(frame.currentUnion);
           frame.currentUnion = new CharClassBuilder();
           frame.afterIntersection = true;
-          RegexLexer.Kind next = lexer.peekClass().kind;
-          if (next == RegexLexer.Kind.AMPERSAND || next == RegexLexer.Kind.INTERSECTION) {
-            throw lexer.classError("invalid character class intersection", start);
-          }
-          if (next == RegexLexer.Kind.HYPHEN)
-            throw lexer.classError("dangling character class '-'", lexer.peekClass().start);
         }
         case PROPERTY, PREDEFINED -> {
           boolean verticalTab =
@@ -985,9 +979,6 @@ final class Parser {
           frame.afterIntersection = false;
         }
         case LITERAL, CARET, HYPHEN, AMPERSAND -> {
-          if (frame.afterIntersection && token.kind == RegexLexer.Kind.HYPHEN) {
-            throw lexer.classError("dangling character class '-'", start);
-          }
           addScalarClassItem(frame.currentUnion, token.rune);
           frame.hasItems = true;
           frame.afterIntersection = false;

@@ -141,7 +141,7 @@ class IntentionalDivergenceDiagnosticsTest {
   }
 
   private static Stream<Arguments> syntaxFailures() {
-    return Stream.of("[a&&&b]", "(?x)#\\Q\n[", "(?x)#\\Q\n[a&&&b]")
+    return Stream.of("[a&&&&b]", "(?x)#\\Q\n[", "(?x)#\\Q\n[a&&&&b]")
         .flatMap(regex ->
             Stream.of(
                 Arguments.of(regex, new IllegalStateException("listener failed")),

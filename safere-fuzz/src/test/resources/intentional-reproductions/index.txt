@@ -1,6 +1,7 @@
 failed-start-capture
 same-start-capture
 intersection-syntax
+intersection-membership
 comment-quote-membership
 comment-quote-compile
 vertical-whitespace-range-start
