@@ -84,6 +84,14 @@ class VerificationTest(unittest.TestCase):
             validate_expected(self.row, dict(type="boolean", value=True))
         validate_expected(self.row, dict(type="sha256", value="a" * 64))
 
+    def test_inline_boolean_cannot_bypass_rotation_checks(self):
+        for op in ("findRotatingUtf16", "compileAndFindRotatingUtf16"):
+            self.row.update(operation=op, expected=dict(type="boolean", value=True))
+            for generate in (False, True):
+                with self.subTest(op=op, generate=generate), self.assertRaisesRegex(
+                        ValueError, "Invalid boolean expectation for Test"):
+                    prepare(self.root, self.manifest, generate=generate)
+
     def test_memory_check_uses_the_working_input_without_sampling(self):
         self.row.update(operation="workingMemory", measurement=dict(mode="memory"))
         self.checks["Test"] = dict(type="boolean", value=False)
