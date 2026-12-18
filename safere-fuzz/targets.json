@@ -222,6 +222,16 @@
     ]
   },
   {
+    "class": "org.safere.PatternSetDifferentialFuzzer",
+    "kind": "property",
+    "oss_fuzz": false,
+    "seeds": null,
+    "methods": [
+      "membership",
+      "utf8Dfa"
+    ]
+  },
+  {
     "class": "org.safere.WorkBoundFuzzer",
     "kind": "robustness",
     "oss_fuzz": false,

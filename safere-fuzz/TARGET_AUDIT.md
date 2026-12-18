@@ -114,7 +114,10 @@ coverage remains and differential mismatches are findings.
 
 Strict subjects now include arbitrary UTF-16 boundaries and multibyte characters;
 `StrictStateFuzzer` adds reviewed API sequences. `EngineEquivalenceFuzzer` compares
-controlled paths and diagnoses actual participation. `WorkBoundFuzzer` requires
+controlled paths and diagnoses actual participation. `PatternSetDifferentialFuzzer`
+compares `PatternSet` membership and `Dfa.doSearchMany` UTF-8 scans against per-member
+SafeRE `Pattern` evaluation across DFA budgets, warm/fresh DFAs, inline-flag rewrites,
+and fallback forcers (not yet enrolled in OSS-Fuzz). `WorkBoundFuzzer` requires
 the work-counters build profile and is not enrolled in a normal OSS-Fuzz build.
 See [target domains and enrollment](TARGETS.md)
 for the precise observation and oracle-exception policy.
