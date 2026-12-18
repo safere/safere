@@ -245,12 +245,31 @@ class LexicalCompatibilityTest {
     }
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {" ", "\t", "#c\n", " \\Q\\E", "\\Q\\E #c\n "})
+  @DisabledForCrosscheck("The JDK treats a caret after ignored class trivia as literal")
+  void ignoredTextBeforeCaretPreservesClassNegation(String gap) {
+    String open = "[" + gap + "^";
+    for (String regex : List.of("(?x)" + open + "a]", "(?x:[" + open + "a]])")) {
+      Pattern pattern = Pattern.compile(regex);
+      assertThat(pattern.matcher("a").matches()).as(regex).isFalse();
+      assertThat(pattern.matcher("^").matches()).as(regex).isTrue();
+      assertThat(pattern.matcher("b").matches()).as(regex).isTrue();
+    }
+    Pattern intersection = Pattern.compile("[ab&&" + open + "a]]", Pattern.COMMENTS);
+    assertThat(intersection.matcher("b").matches()).isTrue();
+    assertThat(intersection.matcher("a").matches()).isFalse();
+    assertThat(Pattern.compile(open + "]]", Pattern.COMMENTS).matcher("]").matches()).isFalse();
+    assertThatThrownBy(() -> Pattern.compile(open + "]", Pattern.COMMENTS))
+        .isInstanceOf(PatternSyntaxException.class);
+  }
+
   @Test
-  void leadingClassTriviaKeepsCaretsLiteralWhileEmptyQuotesAreTransparent() {
-    for (String regex :
-        List.of(
-            "[ ^a]", "[#c\n^a]", "[[ ^a]]", "[ ^]", "[\\Q\\E^a]", "[ \\Q\\E^a]", "[a&&[ ^a]]")) {
-      assertSame(regex, Pattern.COMMENTS);
+  void onlyAnInitialRawCaretNegatesAClass() {
+    List<String> inputs = List.of(" ", "a", "b", "^");
+    assertSame("[ ^a]", 0, inputs);
+    for (String regex : List.of("[\\Q\\E^a]", "[\\ ^a]", "[ \\^a]", "[ \\Q^\\Ea]", "[a ^]")) {
+      assertSame(regex, Pattern.COMMENTS, inputs);
     }
   }
 
