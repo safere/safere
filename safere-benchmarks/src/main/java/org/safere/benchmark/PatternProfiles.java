@@ -31,8 +31,10 @@ final class PatternProfiles {
           "CASE_INSENSITIVE_UNICODE_CHARACTER_CLASS");
 
   private final Map<String, Map<String, Selection>> profiles;
+  private final ValueKind kind;
 
-  private PatternProfiles(Map<String, Map<String, Selection>> profiles) {
+  private PatternProfiles(Map<String, Map<String, Selection>> profiles, ValueKind kind) {
+    this.kind = kind;
     this.profiles = Collections.unmodifiableMap(new LinkedHashMap<>(profiles));
   }
 
@@ -45,7 +47,7 @@ final class PatternProfiles {
     }
     Map<String, Map<String, Selection>> result = new LinkedHashMap<>(profiles);
     result.put(profileId, Collections.unmodifiableMap(combined));
-    return new PatternProfiles(result);
+    return new PatternProfiles(result, kind);
   }
 
   static JsonObject normalizeInline(JsonObject source) {
@@ -259,8 +261,16 @@ final class PatternProfiles {
   }
 
   static PatternProfiles parse(JsonElement element) {
+    return parse(element, ValueKind.PATTERN);
+  }
+
+  static PatternProfiles parseReplacements(JsonElement element) {
+    return parse(element, ValueKind.REPLACEMENT);
+  }
+
+  private static PatternProfiles parse(JsonElement element, ValueKind kind) {
     if (element == null) {
-      return new PatternProfiles(Map.of());
+      return new PatternProfiles(Map.of(), kind);
     }
     if (!element.isJsonObject()) {
       throw new IllegalArgumentException("patternProfiles must be an object");
@@ -278,7 +288,7 @@ final class PatternProfiles {
           parseProfile(profileId, profileEntry.getValue().getAsJsonArray());
       profiles.put(profileId, Collections.unmodifiableMap(alternatives));
     }
-    return new PatternProfiles(profiles);
+    return new PatternProfiles(profiles, kind);
   }
 
   private static Map<String, Selection> parseProfile(String profileId, JsonArray entries) {
@@ -380,7 +390,9 @@ final class PatternProfiles {
               + ": "
               + selection.unsupportedReason());
     }
-    return selection.value();
+    return kind == ValueKind.PATTERN && selection.value().equals(javaPattern)
+        ? DialectTranslation.pattern(profileId, javaPattern, flagSet)
+        : selection.value();
   }
 
   Selection resolve(String profileId, String javaPattern) {

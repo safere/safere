@@ -187,6 +187,39 @@ class ResolvedBenchmarkPlanTest {
   }
 
   @Test
+  void dotnetUsesNativeUnicodeCaseFoldingButCannotMatchSupplementaryLetters() throws IOException {
+    Path source =
+        Files.exists(Path.of("benchmark-data.json"))
+            ? Path.of("benchmark-data.json")
+            : Path.of("safere-benchmarks", "benchmark-data.json");
+    JsonObject plan =
+        ResolvedBenchmarkPlan.create(
+            PatternProfiles.normalizeInline(
+                JsonParser.parseString(Files.readString(source)).getAsJsonObject()));
+    var rows =
+        plan.getAsJsonArray("entries").asList().stream()
+            .map(row -> row.getAsJsonObject())
+            .filter(row -> row.get("engineId").getAsString().equals("dotnet_nonbacktracking"))
+            .filter(row ->
+                row.get("workloadId").getAsString().startsWith("UnicodeCaseFoldingBenchmark."))
+            .toList();
+    assertThat(rows).hasSize(10);
+    for (JsonObject row : rows) {
+      assertThat(row.get("status").getAsString()).isEqualTo("runnable");
+      assertThat(row.getAsJsonArray("patterns").get(0).getAsString()).contains("(?i)");
+    }
+    for (int size : List.of(65536, 262144)) {
+      String prefix = "RegionDecodingBenchmark.ordinaryNfa";
+      String suffix = "." + size + "@dotnet_nonbacktracking";
+      JsonObject exclusion = entry(plan, prefix + "Utf16" + suffix).getAsJsonObject("exclusion");
+      assertThat(exclusion.get("kind").getAsString()).isEqualTo("explicitTrialExclusion");
+      assertThat(exclusion.get("reason").getAsString()).contains("UTF-16", "U+10400");
+      assertThat(entry(plan, prefix + "Ascii" + suffix).get("status").getAsString())
+          .isEqualTo("runnable");
+    }
+  }
+
+  @Test
   void nullableRepeatedFindExcludesGoAndRustNativeIteration() throws IOException {
     Path source =
         Files.exists(Path.of("benchmark-data.json"))
