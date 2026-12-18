@@ -150,16 +150,36 @@ build directory. Subsequent runs can use the default disconnected setting.
   and other harnesses read only those generated artifacts. Edit the JSON file
   to change workload definitions; never hardcode values or generation logic in
   a harness.
-- **Zero implicit benchmark syntax conversion.** Regex patterns and
-  replacement templates remain Java-canonical workload data. When an engine
-  needs different syntax, declare the engine's exact alternate beside the
-  canonical value in `benchmark-data.json`, with a reason, and have the adapter
-  select that profile or use the canonical value unchanged. Runners and
-  adapters must not parse, rewrite, translate, escape, or otherwise infer
-  engine-specific pattern or replacement syntax, including numbered or named
-  group references and quoting rules. If the schema cannot yet express the
-  required alternate, extend and validate the schema first; do not add a
-  conversion helper in a harness.
+
+### Cross-engine benchmark policy
+
+Compare the same task, requested features and results on the benchmark
+inputs. Use one Java pattern, flag set, operation and input for all engines.
+Preserve real application patterns.
+
+Accept native defaults. For example, `\d` requests the engine's digit class.
+Do not expand it to override a Unicode default. Honor explicit requests.
+`[0-9]` requires ASCII digits and `(?U)\d` requires Unicode digits. A native
+default can satisfy an explicit request. Engines may differ on other inputs.
+
+Translate only when needed to express a requested feature. Require a simple,
+obvious correspondence between native constructs, such as named group
+spellings. Apply each rule centrally during [materialization](DECLARATIVE_BENCHMARK_PLAN.md#pattern-profiles).
+Keep replacement rules separate. Never select a translation by workload or
+input, optimize a pattern, or emulate missing features. For example, replacing
+a Unicode block with a range would bypass block compilation. Prefer exclusion
+when a translation needs special cases or substantial restructuring.
+
+Check in the expected result of each operation. Verify it outside timing.
+For compilation, test the compiled pattern on verification inputs. Validate
+functional behavior separately from cold-start and memory measurements.
+Allow differences in representation such as byte and UTF-16 offsets for
+the same capture. Never assign different semantic answers to different engines.
+
+Investigate disagreements before changing expectations. Fix errors in the
+expectation, translation or runner. Exclude a trial when the engine cannot
+perform the task, lacks a requested feature, requires a prohibited translation,
+or inherently gives a different result. Record the specific reason.
 
 ### Compilation and first-use measurements
 
