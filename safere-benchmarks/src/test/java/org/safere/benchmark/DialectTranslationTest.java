@@ -34,7 +34,7 @@ class DialectTranslationTest {
                 "pcre2",
                 "hyperscan",
                 "rust-regex"),
-            rule("(?<name>a)", "(?P<name>a)", "re2", "re2-cpp", "go-regexp", "rust-regex"),
+            rule("(?<name>a)", "(?P<name>a)", "re2", "re2-cpp", "go-regexp"),
             rule(
                 "^(?iu)k", "^(?i)k", "dotnet", "re2", "re2-cpp", "go-regexp", "pcre2", "hyperscan"),
             rule(
@@ -145,7 +145,7 @@ class DialectTranslationTest {
           .isEqualTo(classes);
     }
     assertThat(DialectTranslation.pattern("rust-regex", "(?<a>\\d+)", flags))
-        .isEqualTo("(?P<a>\\d+)");
+        .isEqualTo("(?<a>\\d+)");
   }
 
   @ParameterizedTest

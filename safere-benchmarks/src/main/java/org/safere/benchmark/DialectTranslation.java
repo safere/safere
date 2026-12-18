@@ -92,7 +92,7 @@ final class DialectTranslation {
   }
 
   private static String group(String profile, String token) {
-    if (token.startsWith("(?<") && Set.of("re2", "rust-regex").contains(profile)) {
+    if (token.startsWith("(?<") && profile.equals("re2")) {
       return "(?P<" + token.substring(3);
     }
     if (token.equals("(?iu)") && Set.of("re2", "pcre2", "hyperscan", "dotnet").contains(profile)) {

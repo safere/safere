@@ -268,7 +268,7 @@ class ResolvedBenchmarkPlanTest {
   }
 
   @Test
-  void quantifiedCapturePatternsUseConsistentNamedGroupSyntax() throws IOException {
+  void quantifiedCapturesKeepCanonicalNamesInRustAndUseRe2SyntaxInGoAndCpp() throws IOException {
     Path source =
         Files.exists(Path.of("benchmark-data.json"))
             ? Path.of("benchmark-data.json")
@@ -305,7 +305,10 @@ class ResolvedBenchmarkPlanTest {
         if (comparison.get("status").getAsString().equals("runnable")) {
           assertThat(comparison.getAsJsonArray("patterns").get(0).getAsString())
               .as("%s %s", workload, engine)
-              .isEqualTo(canonical.replace("(?<retained>", "(?P<retained>"));
+              .isEqualTo(
+                  engine.equals("rust_regex")
+                      ? canonical
+                      : canonical.replace("(?<retained>", "(?P<retained>"));
         }
       }
     }
