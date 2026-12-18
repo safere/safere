@@ -58,6 +58,9 @@ internal static class ResolvedPlanProgram
 
     private static int Main(string[] args)
     {
+        // Use the .NET 10 limit on every runtime, including cold-start child processes.
+        // The .NET 8 default of 1,000 rejects the corpus's long literal patterns.
+        AppContext.SetData("REGEX_NONBACKTRACKING_MAX_AUTOMATA_SIZE", 10_000);
         if (args.SequenceEqual(["--self-test"]))
         {
             return RunSelfTest();

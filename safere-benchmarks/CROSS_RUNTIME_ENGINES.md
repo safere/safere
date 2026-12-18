@@ -228,7 +228,10 @@ Run every workload supported by the Rust harness:
 
 The .NET runner uses
 [`RegexOptions.NonBacktracking`](https://learn.microsoft.com/dotnet/api/system.text.regularexpressions.regexoptions)
-with `RegexOptions.CultureInvariant`.
+with `RegexOptions.CultureInvariant`. The benchmark process sets
+`REGEX_NONBACKTRACKING_MAX_AUTOMATA_SIZE` to 10,000, the .NET 10 default.
+This lets .NET 8 run the same long literal patterns during validation and
+measurement. Its default limit is 1,000 nodes.
 
 Additional requirement:
 
