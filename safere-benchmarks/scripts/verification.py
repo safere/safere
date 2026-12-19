@@ -114,11 +114,6 @@ def prepare(root, manifest, generate=False):
         unused.discard(key)
         expected = checks[key]
         validate_expected(row, expected)
-        # These adapters return an empty string for a missing group. Check participation
-        # explicitly so a participating empty capture cannot pass as absent.
-        if expected["type"] == "absent" and row["engineId"] not in java | {"dotnet_nonbacktracking"}:
-            row.update(operation="findGroupPresent", resultConsumption="boolean")
-            expected = {"type": "boolean", "value": False}
         row["expected"] = expected
     if unused:
         raise ValueError(f"Stale or duplicate expectations: {sorted(unused)}")

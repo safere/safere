@@ -561,9 +561,8 @@ json execute_workload(
     bool present =
         !matches.empty() && matches[group].data() != nullptr;
     if (operation == "findGroupPresent") return present;
-    return present
-               ? std::string(matches[group].data(), matches[group].size())
-               : std::string();
+    if (!present) return nullptr;
+    return std::string(matches[group].data(), matches[group].size());
   }
   if (operation == "replaceFirst" || operation == "replaceAll") {
     std::string result = text;
@@ -653,8 +652,10 @@ void measure_trial(const json& entry, RunMode mode, Execute execute) {
     if (expected.value("type", "") == "matchingIds") {
       std::sort(actual.begin(), actual.end());
     }
-    if (actual != expected.at("value")) {
-      throw std::runtime_error("result mismatch: expected " + expected.at("value").dump() +
+    if (expected.value("type", "") == "absent") expected["value"] = nullptr;
+    const json& value = expected.at("value");
+    if (actual != value) {
+      throw std::runtime_error("result mismatch: expected " + value.dump() +
                                ", got " + actual.dump());
     }
   } else if (mode == RunMode::Validate) {
