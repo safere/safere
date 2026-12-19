@@ -76,12 +76,26 @@ checkout. Start with a clean checkout if a host build left CMake caches with
 absolute paths.
 The first build needs network access to fetch project dependencies.
 
-The image includes the Java, C++, Go, Rust, and .NET 11 toolchains, plus
-Boost and OpenSSL headers and Ragel for Hyperscan on Linux x86-64.
-Docker copies the .NET 11 SDK and runtime from Microsoft's
-`mcr.microsoft.com/dotnet/sdk:11.0` image into `/usr/share/dotnet`. Look there
-for .NET license notices. Ubuntu package notices are under
-`/usr/share/doc/<package>/copyright`.
+The base image includes [Maven](https://github.com/apache/maven) and Eclipse
+Temurin. See `/usr/share/maven/{LICENSE,NOTICE}` and `$JAVA_HOME/legal/` for
+license terms. `$JAVA_HOME/release` identifies the JDK source revisions.
+
+Ubuntu supplies the C++, Go, and Rust toolchains, plus Boost and OpenSSL
+headers and Ragel for Hyperscan on Linux x86-64. See
+`/usr/share/doc/<package>/copyright` for license terms. Find Ubuntu source
+packages on Launchpad, for example
+[Git](https://launchpad.net/ubuntu/+source/git).
+
+Docker copies the [.NET 11 SDK and runtime](https://github.com/dotnet/dotnet)
+from Microsoft's `mcr.microsoft.com/dotnet/sdk:11.0` image into
+`/usr/share/dotnet`. Look there for the .NET license and third-party notices.
+
+The MIT license for [uv](https://github.com/astral-sh/uv) is at
+`/usr/local/share/doc/uv/LICENSE-MIT`. The image includes Ubuntu's `python3`
+package. Separately, uv installs the default Python 3.13 interpreter from
+[python-build-standalone](https://github.com/astral-sh/python-build-standalone).
+Its license is at
+`/home/ubuntu/.local/share/uv/python/cpython-3.13.*/lib/python3.13/LICENSE.txt`.
 
 To check the bundled benchmark suites and the repo-assist helpers inside
 the container, run
