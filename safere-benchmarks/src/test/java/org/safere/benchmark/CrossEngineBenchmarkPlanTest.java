@@ -33,9 +33,12 @@ import org.openjdk.jmh.infra.Blackhole;
 import org.safere.MatchStrategy;
 import org.safere.OperationDiagnostics;
 import org.safere.Pattern;
+import org.safere.PatternCapability;
 import org.safere.PatternCompiledEvent;
 import org.safere.PatternFeature;
 import org.safere.SafeReMatchDiagnostics;
+import org.safere.StrategyParticipation;
+import org.safere.StrategyRole;
 
 class CrossEngineBenchmarkPlanTest {
   // This is a historical floor, not a snapshot. Additions do not raise it.
@@ -1794,6 +1797,133 @@ class CrossEngineBenchmarkPlanTest {
                 assertThat(event.boundaryStrategy()).isEqualTo(MatchStrategy.DFA);
                 assertThat(event.reverseDfaSearchCount()).isEqualTo(1);
               });
+        }
+      }
+    } finally {
+      Pattern.setDiagnostics(SafeReMatchDiagnostics.NONE);
+    }
+  }
+
+  @Test
+  void shortInputStartRejectWorkloadsExerciseAllThreeFindPlanRegimes() {
+    CrossEngineBenchmarkPlan plan = CrossEngineBenchmarkPlan.load();
+    BenchmarkData data = BenchmarkData.get();
+    List<OperationDiagnostics> events = new ArrayList<>();
+    Pattern.setDiagnostics(
+        new SafeReMatchDiagnostics() {
+          @Override
+          public void onOperationCompleted(OperationDiagnostics event) {
+            events.add(event);
+          }
+        });
+    try {
+      for (RegexEngineVariant variant :
+          List.of(RegexEngineVariant.SAFERE_STRING, RegexEngineVariant.SAFERE_UTF8)) {
+        for (int size : List.of(64, 256, 512)) {
+          String workloadId = "ShortInputBenchmark.startRejectFind.miss." + size;
+          CrossEngineWorkload workload = plan.resolve(workloadId + "@" + variant.id()).workload();
+          var inputs = variant.prepareInputs(data, workload.inputKeys());
+          try (var compiled = variant.compile(workload.patterns().getFirst())) {
+            events.clear();
+            assertThat(compiled.matcher(inputs.getFirst()).find())
+                .as("%s@%s", workloadId, variant.id())
+                .isFalse();
+            assertThat(events).as("%s@%s", workloadId, variant.id()).hasSize(1);
+            OperationDiagnostics event = events.getFirst();
+            Set<StrategyRole> roles = EnumSet.noneOf(StrategyRole.class);
+            for (StrategyParticipation p : event.auxiliaryStrategies()) {
+              roles.add(p.role());
+            }
+            if (size == 64) {
+              assertThat(event.boundaryStrategy())
+                  .as("%s@%s", workloadId, variant.id())
+                  .isEqualTo(MatchStrategy.DFA);
+              assertThat(roles).contains(StrategyRole.START_ACCELERATION);
+            } else if (size == 256) {
+              assertThat(event.boundaryStrategy())
+                  .as("%s@%s", workloadId, variant.id())
+                  .isEqualTo(MatchStrategy.LITERAL);
+              assertThat(roles)
+                  .contains(StrategyRole.START_ACCELERATION, StrategyRole.REJECT_PREFILTER);
+            } else {
+              assertThat(event.boundaryStrategy())
+                  .as("%s@%s", workloadId, variant.id())
+                  .isEqualTo(MatchStrategy.LITERAL);
+              assertThat(roles)
+                  .contains(StrategyRole.REJECT_PREFILTER)
+                  .doesNotContain(StrategyRole.START_ACCELERATION);
+            }
+          }
+        }
+      }
+    } finally {
+      Pattern.setDiagnostics(SafeReMatchDiagnostics.NONE);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {64, 256, 512})
+  void shortInputBitStateWorkloadExercisesBitStateCaptureExtraction(int size) {
+    CrossEngineBenchmarkPlan plan = CrossEngineBenchmarkPlan.load();
+    BenchmarkData data = BenchmarkData.get();
+    String workloadId = "ShortInputBenchmark.bitStateFind.hit." + size;
+    for (RegexEngineVariant variant :
+        List.of(RegexEngineVariant.SAFERE_STRING, RegexEngineVariant.SAFERE_UTF8)) {
+      CrossEngineWorkload workload = plan.resolve(workloadId + "@" + variant.id()).workload();
+      var capabilities = Pattern.compile(workload.patterns().getFirst()).analysis().capabilities();
+      assertThat(capabilities)
+          .contains(PatternCapability.BIT_STATE)
+          .doesNotContain(
+              PatternCapability.ONE_PASS_CAPTURE_EXTRACTION,
+              PatternCapability.FIXED_OFFSET_CAPTURE_EXTRACTION);
+      var inputs = variant.prepareInputs(data, workload.inputKeys());
+      try (var compiled = variant.compile(workload.patterns().getFirst())) {
+        var matcher = compiled.matcher(inputs.getFirst());
+        assertThat(matcher.find()).as("%s@%s", workloadId, variant.id()).isTrue();
+        assertThat(matcher.start(1))
+            .as("%s@%s", workloadId, variant.id())
+            .isGreaterThanOrEqualTo(0);
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "ReverseDfaFindBenchmark.sparseAsciiWordRange.32768, 34",
+    "ReverseDfaFindBenchmark.sparseLongWord.32768, 17",
+    "ReverseDfaFindBenchmark.sparseUnicodeLongWord.32768, 34",
+    "ReverseDfaFindBenchmark.sparseCaseInsensitiveAlt.32768, 17"
+  })
+  void sparseReverseDfaWorkloadsMatchExpectedCountsAcrossStringAndUtf8(
+      String workloadId, int expectedMatches) {
+    CrossEngineBenchmarkPlan plan = CrossEngineBenchmarkPlan.load();
+    BenchmarkData data = BenchmarkData.get();
+    List<OperationDiagnostics> events = new ArrayList<>();
+    Pattern.setDiagnostics(
+        new SafeReMatchDiagnostics() {
+          @Override
+          public void onOperationCompleted(OperationDiagnostics event) {
+            events.add(event);
+          }
+        });
+    try {
+      for (RegexEngineVariant variant :
+          List.of(RegexEngineVariant.SAFERE_STRING, RegexEngineVariant.SAFERE_UTF8)) {
+        CrossEngineWorkload workload = plan.resolve(workloadId + "@" + variant.id()).workload();
+        var inputs = variant.prepareInputs(data, workload.inputKeys());
+        try (var compiled = variant.compile(workload.patterns().getFirst())) {
+          events.clear();
+          var matcher = compiled.matcher(inputs.getFirst());
+          int matches = 0;
+          while (matcher.find()) {
+            matches++;
+          }
+          assertThat(matches).as("%s@%s", workloadId, variant.id()).isEqualTo(expectedMatches);
+          assertThat(events).as("%s@%s", workloadId, variant.id()).hasSize(matches + 1);
+          assertThat(events.subList(0, matches))
+              .as("%s@%s", workloadId, variant.id())
+              .allSatisfy(
+                  event -> assertThat(event.boundaryStrategy()).isEqualTo(MatchStrategy.DFA));
         }
       }
     } finally {
