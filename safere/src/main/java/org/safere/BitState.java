@@ -1109,10 +1109,25 @@ final class BitState {
   /** Skips only exits that necessarily fail before any assertion or branch can be reached. */
   private int skipFailedLazyExits(LazyRuneLoop loop, int id, int pos) {
     int runeId = loop.runeId();
+    // The body is fixed for this ASCII scan. Decode its bounds or bitmaps once per entry.
+    boolean range = prog.opCode(runeId) == InstOp.OP_CHAR_RANGE;
+    int lo = range ? prog.charRangeLo(runeId) : 0;
+    int hi = range ? prog.charRangeHi(runeId) : 0;
+    boolean foldCase = range && prog.foldCase(runeId);
+    int classIdx = range ? 0 : prog.charClassIndex(runeId);
+    long bitmap0 = range ? 0 : prog.charClassBitmap0(classIdx);
+    long bitmap1 = range ? 0 : prog.charClassBitmap1(classIdx);
     int steps = 0;
     while (pos < endPos) {
       int cp = text.asciiAt(pos);
-      if (cp < 0 || cp == loop.exitChar() || !prog.matchesConsumer(runeId, cp)) {
+      if (cp < 0 || cp == loop.exitChar()) {
+        break;
+      }
+      boolean matches =
+          range
+              ? (cp >= lo && cp <= hi) || (foldCase && Inst.matchesCharFolded(lo, hi, cp))
+              : ((cp < 64 ? bitmap0 : bitmap1) & (1L << cp)) != 0;
+      if (!matches) {
         break;
       }
       if (steps == 0) {
