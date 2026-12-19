@@ -408,6 +408,24 @@ leak (so `[\u0100&&[a]&]` fails to match `\u0100`). SafeRE treats all Unicode co
 points uniformly according to boolean set algebra rather than reproducing JDK parser
 bugs and implementation accidents.
 
+## Class Negation after Ignored Text
+
+In [COMMENTS mode](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/regex/Pattern.html#COMMENTS),
+Java specifies that whitespace inside a character class is ignored and that
+a comment ends at the end of the line. SafeRE applies this rule before it
+checks for class negation. A raw `^` negates the class if it is the first token
+after `[`. This rule also applies to nested classes.
+
+SafeRE treats `(?x)[ ^a]` and `(?x)[^a]` alike. Both match any character except
+`a`. JDK 26.0.2 treats the caret in the spaced form as a literal, so that
+form matches only `^` and `a`. A line comment before the caret has the same
+effect. SafeRE rejects `(?x)[ ^]` because the first closing bracket after
+negation is literal and the class has no closing delimiter. The JDK accepts it.
+
+To match a literal caret in that position, use `\^` or `\Q^\E`. An escaped
+space or a quoted space (`\Q \E`) counts as a class item, so a caret after
+it remains literal.
+
 ## Bracket Roles after Ignored Range Trivia
 
 Issue reference: [#1070](https://github.com/safere/safere/issues/1070), which tracks

@@ -11,3 +11,5 @@ range-trivia-closing-bracket
 range-trivia-opening-bracket
 range-trivia-compile
 range-trivia-empty-quote-compile
+class-caret-membership
+class-caret-compile
