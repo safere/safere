@@ -193,11 +193,11 @@ public final class CharacterClassExpressionFuzzer {
         };
 
     FuzzSupport.assertFullMatchesJdk(regex, 0, INPUTS);
-    checkRangeTrivia(data, prefix, comments);
+    checkClassTrivia(data, prefix, comments);
     assertIntersectionMembership(data);
   }
 
-  private static void checkRangeTrivia(FuzzedDataProvider data, String prefix, boolean comments) {
+  private static void checkClassTrivia(FuzzedDataProvider data, String prefix, boolean comments) {
     // Append the range-shape axis so saved inputs retain their original expression.
     String before = prefix + data.pickValue(List.of("!", "A", "\\x41", "\\Q!\\E")) + "-";
     String gap = pickSeparator(data, comments);
