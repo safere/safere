@@ -1955,7 +1955,9 @@ final class Dfa {
    *
    * <p>For most of the text, transitions are cached normally. Only the last 1–3 character
    * transitions (near end-of-text) bypass the cache. The end-of-text sentinel ({@code cp < 0}) is
-   * always safe to cache because it always represents "at text end".
+   * safe to cache in forward search and on non-empty reverse inputs; on empty input in reverse
+   * search, position 0 is also end-of-text so {@code BEGIN_LINE}/{@code UNIX_BEGIN_LINE} (reversed
+   * {@code END_LINE}/{@code UNIX_END_LINE}) are absent and the sentinel must bypass the cache.
    */
   private int positionDependentThreshold(InputScanner text) {
     if (!hasPositionDependentTransitions) {
@@ -3311,12 +3313,15 @@ final class Dfa {
 
       // Bypass cache for position-dependent transitions (same invariant as doSearch). A code point
       // that only supplies context before startLimit still ends its transition at its own start:
-      // the transition is cached, so its destination must not depend on startLimit.
+      // the transition is cached, so its destination must not depend on startLimit. On empty
+      // input, the cp < 0 sentinel at pos == 0 omits BEGIN_LINE (reversed END_LINE), so bypass the
+      // cache to avoid poisoning the shared sentinel slot.
       int effectivePrevPos = cp < 0 ? startLimit : prevPos;
       State ns;
       if ((hasSurrogateWordContext(cp)
               && !(text.isCodePointBoundary(pos) && text.isCodePointBoundary(effectivePrevPos)))
-          || transitionDependsOnPosition(cp, effectivePrevPos, posDepThreshold)) {
+          || transitionDependsOnPosition(cp, effectivePrevPos, posDepThreshold)
+          || (cp < 0 && hasPositionDependentTransitions && text.length() == 0)) {
         ns = computeNextOrReset(s, cp, text, effectivePrevPos, pos);
         if (ns == null) {
           return completeSearch(null, pos); // budget exceeded

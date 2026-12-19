@@ -71,6 +71,47 @@ final class OracleDefectsTest {
   }
 
   @Test
+  void failedMatchesContinuationCanaryRequiresReviewWhenJdkIsFixed() {
+    // SafeRE #1165: failed matches() after a successful find() can overwrite the JDK's saved
+    // continuation position, causing an overlapping match or rediscovery after exhaustion.
+    var overlap = java.util.regex.Pattern.compile("a?a").matcher("aaa!");
+    assertThat(overlap.find()).isTrue();
+    assertThat(overlap.start()).isZero();
+    assertThat(overlap.end()).isEqualTo(2);
+    assertThat(overlap.matches()).isFalse();
+    assertThat(overlap.find()).isTrue();
+    assertThat(overlap.start())
+        .as("SafeRE #1165 overlap case changed: review failed-matches continuation divergence")
+        .isEqualTo(1);
+    assertThat(overlap.end()).isEqualTo(3);
+
+    var exhausted = java.util.regex.Pattern.compile("S(a?)*E").matcher("SaExSaE");
+    assertThat(exhausted.find()).isTrue();
+    assertThat(exhausted.find()).isTrue();
+    assertThat(exhausted.find()).isFalse();
+    assertThat(exhausted.matches()).isFalse();
+    assertThat(exhausted.find())
+        .as("SafeRE #1165 exhaustion case changed: review failed-matches continuation divergence")
+        .isTrue();
+    assertThat(exhausted.start()).isEqualTo(4);
+    assertThat(exhausted.end()).isEqualTo(7);
+  }
+
+  @Test
+  void countedGraphemeBoundaryCanaryRequiresReviewWhenJdkIsFixed() {
+    // OpenJDK fails to match a grapheme boundary immediately after a counted literal repetition
+    // (i{2}\b{g} on "ii_"), even though there is a grapheme cluster boundary between 'i' and '_'.
+    var jdk = java.util.regex.Pattern.compile("i{2}\\b{g}").matcher("ii_");
+    assertThat(jdk.find())
+        .as("OpenJDK counted-repetition \\b{g} defect changed: review grapheme oracle expectations")
+        .isFalse();
+    var safe = org.safere.Pattern.compile("i{2}\\b{g}").matcher("ii_");
+    assertThat(safe.find()).isTrue();
+    assertThat(safe.start()).isZero();
+    assertThat(safe.end()).isEqualTo(2);
+  }
+
+  @Test
   void stateSequencesCoverSurrogatesRegionsAndReplacement() {
     for (String regex : new String[] {".|", "a*", "(?:a|b)+", ".", "[^a]"}) {
       for (String input : new String[] {"", "a", "é中", "\udb7d\udf02A", "\ud800x\udc00"}) {

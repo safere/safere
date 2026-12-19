@@ -131,8 +131,9 @@ state left by the JDK's failed full-match attempt. Calling `reset()` before
 repeated captures, greedy and reluctant quantifiers, empty matches,
 supplementary characters, and nonzero region starts. These expectations are
 disabled only in generated JDK crosscheck tests because the difference is
-intentional. This policy concerns the initial search; it does not redefine
-continuation after an earlier successful match.
+intentional. This policy concerns the initial search; continuation after an
+earlier successful match is documented separately under
+[Continuation `find()` after a Failed Full Match](#continuation-find-after-a-failed-full-match).
 
 The same initial-state boundary also appears after failed `find(int)` and
 `lookingAt()` operations for some pattern shapes. For example, on `"ab"`,
@@ -188,6 +189,49 @@ further differential operations. Separate SafeRE model sequences retain failure
 history and check that the successful boundary survives. `OracleDefectsTest`
 pins the JDK observation so that the oracle-domain restriction is reviewed if
 that behavior changes.
+
+## Continuation `find()` after a Failed Full Match
+
+Issue reference: #1165.
+
+After one or more successful `find()` calls (including after `find()` has
+exhausted the region), a failed `matches()` invalidates the current match
+result without resetting the matcher or modifying the continuation position.
+A subsequent `find()` continues from the first character not matched by the
+previous match, and an exhausted matcher remains exhausted. This follows the
+[JDK 26 `Matcher.find()` specification](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/regex/Matcher.html#find()),
+which continues searching at the first character not matched by the previous
+match unless the matcher has been reset.
+
+Observed OpenJDK behavior can overwrite its saved continuation position during
+a failed `matches()` attempt, causing a subsequent `find()` to overlap an
+earlier match or rediscover an already-seen match after exhaustion:
+
+```java
+// Overlapping continuation after a failed full match
+var m = Pattern.compile("a?a").matcher("aaa!");
+m.find();    // true: [0, 2)
+m.matches(); // false
+m.find();    // SafeRE: true [2, 3); OpenJDK 26.0.2: true [1, 3)
+
+// Rediscovery after exhaustion
+var e = Pattern.compile("S(a?)*E").matcher("SaExSaE");
+while (e.find()) {} // matches [0, 3) and [4, 7), then returns false
+e.matches();        // false
+e.find();           // SafeRE: false; OpenJDK 26.0.2: true [4, 7)
+```
+
+In both cases, rewriting the pattern to an equivalent spelling (`(?:a|)a` and
+`Sa*E`) eliminates the discrepancy on the JDK, showing that the observed
+behavior depends on internal repetition bookkeeping rather than regex
+semantics. SafeRE intentionally preserves continuation independently of the
+invalidated match result rather than copying that temporary-state leakage.
+
+`FailedFullMatchFindTest` covers continuation, exhaustion, result invalidation,
+repeated failed full matches, equivalent pattern spellings, nonzero regions,
+supplementary Unicode characters, and both `String` and UTF-8 matchers.
+`OracleDefectsTest` pins both JDK observations so they can be reviewed if
+upstream behavior changes.
 
 ## Unsupported Backtracking Features
 
