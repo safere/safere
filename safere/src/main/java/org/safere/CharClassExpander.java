@@ -70,13 +70,14 @@ final class CharClassExpander {
       if (stripped.equalsIgnoreCase("Word")) {
         return new Group(UnicodeTables.unicodeWord(), CaseFoldPolicy.NONE);
       }
+      // Resolve binary names before building the much larger script and category index.
+      Group binary = BinaryProperties.BY_UPPERCASE.get(stripped.toUpperCase(Locale.ROOT));
+      if (binary != null) {
+        return binary;
+      }
       int[][] table = UnicodeProperties.lookupScriptOrCategory(stripped);
       if (table != null) {
         return new Group(table, scriptOrCategoryCaseFoldPolicy(stripped));
-      }
-      table = UnicodeProperties.lookupBinaryProperty(stripped);
-      if (table != null) {
-        return new Group(table, binaryPropertyCaseFoldPolicy(stripped));
       }
       Group property = lookupProperty(stripped, true);
       if (property != null) {
@@ -268,12 +269,27 @@ final class CharClassExpander {
     };
   }
 
-  private static CaseFoldPolicy binaryPropertyCaseFoldPolicy(String name) {
-    String normalized = normalizePropertyName(name);
-    return switch (normalized) {
-      case "UPPERCASE", "LOWERCASE", "TITLECASE" -> CaseFoldPolicy.JAVA_CASED_PROPERTY;
-      default -> CaseFoldPolicy.NONE;
-    };
+  private static final class BinaryProperties {
+    static final Map<String, Group> BY_UPPERCASE = buildIndex();
+
+    private static Map<String, Group> buildIndex() {
+      Map<String, Group> groups = new HashMap<>();
+      for (var entry : UnicodeGeneratedTables.BINARY_PROPERTIES.entrySet()) {
+        String name = entry.getKey();
+        CaseFoldPolicy policy =
+            switch (name) {
+              case "Uppercase", "Lowercase", "Titlecase" -> CaseFoldPolicy.JAVA_CASED_PROPERTY;
+              default -> CaseFoldPolicy.NONE;
+            };
+        groups.put(name.toUpperCase(Locale.ROOT), new Group(entry.getValue(), policy));
+      }
+      // OpenJDK accepts these four compact aliases. All other separators are significant.
+      groups.put("WHITESPACE", groups.get("WHITE_SPACE"));
+      groups.put("HEXDIGIT", groups.get("HEX_DIGIT"));
+      groups.put("JOINCONTROL", groups.get("JOIN_CONTROL"));
+      groups.put("NONCHARACTERCODEPOINT", groups.get("NONCHARACTER_CODE_POINT"));
+      return Map.copyOf(groups);
+    }
   }
 
   private static boolean isCasedLetterCategoryName(String name) {
