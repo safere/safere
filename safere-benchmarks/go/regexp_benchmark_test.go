@@ -6,6 +6,7 @@ package main
 import (
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -100,5 +101,16 @@ func TestRunnablePatternsCompileAndTimedOperationsPrepare(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Fatal("no runnable Go patterns in the materialized plan")
+	}
+}
+
+func TestValidationReportsWrongResultAndPreparationFailure(t *testing.T) {
+	entry := planEntry{WorkloadID: "Example.find", Operation: "find", Patterns: []string{"a"}, Expected: &expectedResult{Value: true}}
+	for _, pattern := range []string{"a", "("} {
+		entry.Patterns[0] = pattern
+		err := validateTrial(entry)
+		if err == nil || !strings.Contains(err.Error(), "Example.find@"+engineID) {
+			t.Fatalf("expected a trial-specific validation failure, got %v", err)
+		}
 	}
 }

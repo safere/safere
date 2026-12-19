@@ -579,6 +579,31 @@ fn matches_build_mode(entry: &Value, memory_tracking: bool) -> bool {
     memory == memory_tracking
 }
 
+fn prepare_checked(entry: &Value, corpus: &Corpus) -> Prepared {
+    let prepared = prepare(entry, corpus);
+    let actual = if prepared.operation == "utf8CaptureBounds" {
+        let mut observed = Vec::new();
+        let sum = capture_bounds(
+            &prepared.regexes[0],
+            &prepared.inputs[0],
+            &prepared.groups,
+            prepared.include_end,
+            Some(&mut observed),
+        );
+        assert_eq!(
+            json!(observed),
+            prepared.entry["arguments"]["expectedBounds"],
+            "{} capture bounds mismatch",
+            required_string(entry, "workloadId")
+        );
+        json!(sum)
+    } else {
+        execute(&prepared)
+    };
+    validate(entry, &actual);
+    prepared
+}
+
 fn main() {
     let arguments: Vec<String> = env::args().collect();
     if arguments.len() == 3 && arguments[1] == "--cold-child" {
@@ -594,6 +619,7 @@ fn main() {
     let mut manifest_path = PathBuf::from("../../target/benchmark-corpus/manifest.json");
     let mut filters = Vec::new();
     let mut smoke = false;
+    let mut validate_only = false;
     let mut list = false;
     let mut list_exclusions = false;
     let mut arguments = env::args().skip(1);
@@ -602,6 +628,7 @@ fn main() {
             "--manifest" => {
                 manifest_path = PathBuf::from(arguments.next().expect("--manifest needs a path"));
             }
+            "--validate" => validate_only = true,
             "--smoke" => smoke = true,
             "--list" => list = true,
             "--list-exclusions" => list_exclusions = true,
@@ -609,6 +636,11 @@ fn main() {
         }
     }
 
+    assert!(
+        !validate_only || !(smoke || list || list_exclusions),
+        "--validate cannot be combined with smoke or list modes"
+    );
+    let (mut checked, mut executed, mut failed) = (0, 0, 0);
     let corpus = Corpus::load(&manifest_path);
     for entry in corpus.entries() {
         if entry["engineId"].as_str() != Some(ENGINE_ID) {
@@ -635,7 +667,23 @@ fn main() {
             continue;
         }
         assert_eq!(entry["status"].as_str(), Some("runnable"));
-        if list {
+        if validate_only {
+            if !matches!(
+                entry["measurement"]["mode"].as_str(),
+                Some("averageTime" | "compileOnly")
+            ) {
+                continue;
+            }
+            // Existing setup checks use assertions. Keep validating independent trials.
+            if std::panic::catch_unwind(|| prepare_checked(entry, &corpus)).is_err() {
+                eprintln!("{id}@{ENGINE_ID} failed");
+                failed += 1;
+            } else if entry.get("expected").is_some() || entry["operation"] == "utf8CaptureBounds" {
+                checked += 1;
+            } else {
+                executed += 1;
+            }
+        } else if list {
             println!("{id}");
         } else if !list_exclusions {
             if entry["measurement"]["mode"].as_str() == Some("singleShotColdStart") {
@@ -656,26 +704,14 @@ fn main() {
                 );
                 continue;
             }
-            let prepared = prepare(entry, &corpus);
-            if prepared.operation == "utf8CaptureBounds" {
-                let mut observed = Vec::new();
-                capture_bounds(
-                    &prepared.regexes[0],
-                    &prepared.inputs[0],
-                    &prepared.groups,
-                    prepared.include_end,
-                    Some(&mut observed),
-                );
-                assert_eq!(
-                    json!(observed),
-                    prepared.entry["arguments"]["expectedBounds"],
-                    "{} capture bounds mismatch",
-                    required_string(entry, "workloadId")
-                );
-            }
-            let actual = execute(&prepared);
-            validate(entry, &actual);
+            let prepared = prepare_checked(entry, &corpus);
             println!("{}", measure(&prepared, smoke));
+        }
+    }
+    if validate_only {
+        println!("{ENGINE_ID} checked={checked} executed={executed} failed={failed}");
+        if failed != 0 || checked + executed == 0 {
+            std::process::exit(1);
         }
     }
 }

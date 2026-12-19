@@ -78,11 +78,12 @@ NO_FORK_SMOKE_OPTS="-f 0 -wi 1 -w 1 -i 1 -r 1"
 usage() {
   cat <<EOF
 Usage:
-  ./run-java-benchmarks.sh [--long|--smoke|--first-compile] [--declared] [--fastbuild] [JmhBenchmarkRegex ...] [-- JmhArg ...]
+  ./run-java-benchmarks.sh [--long|--smoke|--first-compile|--validate] [--declared] [--fastbuild] [JmhBenchmarkRegex ...] [-- JmhArg ...]
 
 Modes:
   default          Standard benchmark run.
   --long           Longer confirmation run for close or important comparisons.
+  --validate       Run all ordinary trials once without JMH or scores.
   --smoke          Minimal compile-and-run smoke test.
   --first-compile  Fresh-fork single-shot cold compile signal.
   --declared       Discover generic runners and trials from the benchmark plan.
@@ -97,6 +98,7 @@ EOF
 # Parse options and arguments.
 MODE="standard"
 FASTBUILD=false
+VALIDATE=false
 DECLARED=false
 SCAN_PROVIDER="default"
 PROVIDER_SELECTED=false
@@ -109,6 +111,10 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --long)
       MODE="long"
+      shift
+      ;;
+    --validate)
+      VALIDATE=true
       shift
       ;;
     --smoke)
@@ -165,6 +171,12 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [ "$VALIDATE" = true ] && { [ "$MODE" != standard ] || [ "$DECLARED" = true ] ||
+    [ ${#BENCHMARKS[@]} -gt 0 ] || [ ${#JMH_EXTRA_ARGS[@]} -gt 0 ]; }; then
+  echo "ERROR: --validate cannot be combined with measurement modes, filters, or JMH arguments" >&2
+  exit 2
+fi
+
 if [ -n "$INVESTIGATION" ]; then
   if [ "$DECLARED" = true ] || [ ${#BENCHMARKS[@]} -eq 0 ]; then
     echo "ERROR: investigations require an explicit benchmark filter and cannot use --declared" >&2
@@ -211,7 +223,9 @@ fi
 
 safere_reserve_machine
 
-if [ "$MODE" = "first-compile" ]; then
+if [ "$VALIDATE" = true ]; then
+  echo "=== Validating ordinary Java benchmark trials ==="
+elif [ "$MODE" = "first-compile" ]; then
   JMH_OPTS="$FIRST_COMPILE_OPTS"
   NO_FORK_JMH_OPTS="$FIRST_COMPILE_OPTS"
   COLD_START_JMH_OPTS="$FIRST_COMPILE_OPTS"
@@ -270,6 +284,17 @@ select_scan_provider() {
   fi
   java $JVM_ARGS -cp "$BENCHMARK_JAR" org.safere.benchmark.BenchmarkProviderCheck
 }
+if [ "$VALIDATE" = true ]; then
+  status=0
+  for provider in default vector; do
+    if [ "$PROVIDER_SELECTED" = true ] && [ "$provider" != "$SCAN_PROVIDER" ]; then
+      continue
+    fi
+    select_scan_provider "$provider"
+    java $JVM_ARGS -cp "$BENCHMARK_JAR" org.safere.benchmark.BenchmarkValidation || status=1
+  done
+  exit "$status"
+fi
 select_scan_provider "$SCAN_PROVIDER"
 GENERATED_JMH_ARGUMENT_FILE="$(mktemp "${TMPDIR:-/tmp}/safere-jmh-args.XXXXXX")"
 trap 'rm -f -- "$GENERATED_JMH_ARGUMENT_FILE"' EXIT
