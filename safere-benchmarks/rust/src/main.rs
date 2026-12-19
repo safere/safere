@@ -389,17 +389,11 @@ fn execute(prepared: &Prepared) -> Value {
             )
         }
         "findGroup" => {
-            json!(
-                regex
-                    .unwrap()
-                    .captures(text)
-                    .and_then(|captures| {
-                        captures
-                            .get(prepared.group)
-                            .map(|found| found.as_str().to_owned())
-                    })
-                    .unwrap_or_default()
-            )
+            json!(regex.unwrap().captures(text).and_then(|captures| {
+                captures
+                    .get(prepared.group)
+                    .map(|found| found.as_str().to_owned())
+            }))
         }
         other => panic!("unsupported runnable operation: {other}"),
     }
@@ -417,9 +411,14 @@ fn validate(entry: &Value, actual: &Value) {
         } else {
             actual
         };
+        let value = if expected["type"] == "absent" {
+            &Value::Null
+        } else {
+            &expected["value"]
+        };
         assert_eq!(
             actual,
-            &expected["value"],
+            value,
             "{} result mismatch",
             required_string(entry, "workloadId")
         );

@@ -66,12 +66,13 @@ class VerificationTest(unittest.TestCase):
             data = (self.root / manifest["inputs"][key]["file"]).read_bytes()
             self.assertEqual(row["expected"]["value"], data.decode() == "😀")
 
-    def test_absent_capture_is_distinct_from_empty_text(self):
+    def test_absent_capture_checks_the_measured_operation(self):
         self.row.update(operation="findGroup", resultConsumption="string", engineId="go_regexp")
         self.checks["Test"] = dict(type="absent", value=False)
         prepare(self.root, self.manifest)
-        self.assertEqual(self.row["operation"], "findGroupPresent")
-        self.assertEqual(self.row["expected"], dict(type="boolean", value=False))
+        self.assertEqual(self.row["operation"], "findGroup")
+        self.assertEqual(self.row["resultConsumption"], "string")
+        self.assertEqual(self.row["expected"], dict(type="absent", value=False))
 
     def test_duplicate_trial_id_rejected(self):
         self.plan["entries"].append(self.row.copy())
