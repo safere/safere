@@ -234,17 +234,16 @@ final class OnePass {
         }
         visitedEpoch[id] = currentEpoch;
 
-        Inst ip = prog.inst(id);
-        switch (ip.op) {
+        switch (prog.op(id)) {
           case FAIL -> {}
           case ALT, ALT_MATCH -> {
             if (stackTop + 6 > stack.length) {
               stack = Arrays.copyOf(stack, stack.length * 2);
             }
-            stack[stackTop++] = ip.out;
+            stack[stackTop++] = prog.out(id);
             stack[stackTop++] = capMask;
             stack[stackTop++] = emptyFlags;
-            stack[stackTop++] = ip.out1;
+            stack[stackTop++] = prog.out1(id);
             stack[stackTop++] = capMask;
             stack[stackTop++] = emptyFlags;
           }
@@ -252,7 +251,7 @@ final class OnePass {
             if (stackTop + 3 > stack.length) {
               stack = Arrays.copyOf(stack, stack.length * 2);
             }
-            stack[stackTop++] = ip.out;
+            stack[stackTop++] = prog.out(id);
             stack[stackTop++] = capMask;
             stack[stackTop++] = emptyFlags;
           }
@@ -260,10 +259,10 @@ final class OnePass {
             if (stackTop + 6 > stack.length) {
               stack = Arrays.copyOf(stack, stack.length * 2);
             }
-            stack[stackTop++] = ip.out;
+            stack[stackTop++] = prog.out(id);
             stack[stackTop++] = capMask;
             stack[stackTop++] = emptyFlags;
-            stack[stackTop++] = ip.out1;
+            stack[stackTop++] = prog.out1(id);
             stack[stackTop++] = capMask;
             stack[stackTop++] = emptyFlags;
           }
@@ -271,9 +270,9 @@ final class OnePass {
             if (stackTop + 3 > stack.length) {
               stack = Arrays.copyOf(stack, stack.length * 2);
             }
-            int reg = ip.arg;
+            int reg = prog.arg(id);
             int newCapMask = (reg < MAX_CAP_REGS) ? (capMask | (1 << reg)) : capMask;
-            stack[stackTop++] = ip.out;
+            stack[stackTop++] = prog.out(id);
             stack[stackTop++] = newCapMask;
             stack[stackTop++] = emptyFlags;
           }
@@ -281,28 +280,29 @@ final class OnePass {
             if (stackTop + 3 > stack.length) {
               stack = Arrays.copyOf(stack, stack.length * 2);
             }
-            int newEmpty = emptyFlags | ip.arg;
-            stack[stackTop++] = ip.out;
+            int newEmpty = emptyFlags | prog.arg(id);
+            stack[stackTop++] = prog.out(id);
             stack[stackTop++] = capMask;
             stack[stackTop++] = newEmpty;
           }
           case CHAR_RANGE -> {
+            int out = prog.out(id);
             // For each equivalence class this CHAR_RANGE covers, set transition.
             for (int cls = 0; cls < numClasses; cls++) {
               int classLo = boundaries[cls];
-              if (!ip.matchesChar(classLo)) {
+              if (!prog.matchesChar(id, classLo)) {
                 continue;
               }
 
-              // Get or create state for ip.out.
-              int nextState = nodeMap[ip.out];
+              // Get or create state for out.
+              int nextState = nodeMap[out];
               if (nextState == -1) {
                 if (tables.stateCount() >= maxStates) {
                   return null; // too many states
                 }
                 nextState = tables.addState();
-                nodeMap[ip.out] = nextState;
-                worklist[workTail++] = ip.out;
+                nodeMap[out] = nextState;
+                worklist[workTail++] = out;
               }
 
               if (nextStates[cls] != -1
@@ -318,25 +318,27 @@ final class OnePass {
             }
           }
           case CHAR_CLASS -> {
+            int out = prog.out(id);
+            int[] ranges = prog.charClassRanges(id);
             // Ranges are sorted and disjoint, and buildBoundaries includes every range start
             // and end + 1. Walk both ordered lists once: no equivalence class straddles a range
             // endpoint, so its lower bound determines membership.
             int cls = 0;
-            for (int ri = 0; ri < ip.ranges.length; ri += 2) {
-              int rLo = ip.ranges[ri];
-              int rHi = ip.ranges[ri + 1];
+            for (int ri = 0; ri < ranges.length; ri += 2) {
+              int rLo = ranges[ri];
+              int rHi = ranges[ri + 1];
               while (cls < numClasses && boundaries[cls] < rLo) {
                 cls++;
               }
               for (; cls < numClasses && boundaries[cls] <= rHi; cls++) {
-                int nextState = nodeMap[ip.out];
+                int nextState = nodeMap[out];
                 if (nextState == -1) {
                   if (tables.stateCount() >= maxStates) {
                     return null;
                   }
                   nextState = tables.addState();
-                  nodeMap[ip.out] = nextState;
-                  worklist[workTail++] = ip.out;
+                  nodeMap[out] = nextState;
+                  worklist[workTail++] = out;
                 }
 
                 if (nextStates[cls] != -1
@@ -405,8 +407,8 @@ final class OnePass {
   private static int maxOnePassStates(Prog prog) {
     int maxStates = 1; // start state
     for (int i = 0; i < prog.size(); i++) {
-      Inst inst = prog.inst(i);
-      if (inst.op == InstOp.CHAR_RANGE || inst.op == InstOp.CHAR_CLASS) {
+      int op = prog.opCode(i);
+      if (op == InstOp.OP_CHAR_RANGE || op == InstOp.OP_CHAR_CLASS) {
         maxStates++;
       }
     }
@@ -487,14 +489,16 @@ final class OnePass {
     IntArrayList bounds = new IntArrayList();
     bounds.add(0);
     for (int i = 0; i < prog.size(); i++) {
-      Inst inst = prog.inst(i);
-      if (inst.op == InstOp.CHAR_RANGE) {
-        bounds.add(inst.lo);
-        if (inst.hi < Utils.MAX_RUNE) {
-          bounds.add(inst.hi + 1);
+      int op = prog.opCode(i);
+      if (op == InstOp.OP_CHAR_RANGE) {
+        int lo = prog.charRangeLo(i);
+        int hi = prog.charRangeHi(i);
+        bounds.add(lo);
+        if (hi < Utils.MAX_RUNE) {
+          bounds.add(hi + 1);
         }
-        if (inst.foldCase) {
-          for (int r = inst.lo; r <= inst.hi; r++) {
+        if (prog.foldCase(i)) {
+          for (int r = lo; r <= hi; r++) {
             int folded = Inst.simpleFold(r);
             while (folded != r) {
               bounds.add(folded);
@@ -505,11 +509,12 @@ final class OnePass {
             }
           }
         }
-      } else if (inst.op == InstOp.CHAR_CLASS) {
-        for (int j = 0; j < inst.ranges.length; j += 2) {
-          bounds.add(inst.ranges[j]);
-          if (inst.ranges[j + 1] < Utils.MAX_RUNE) {
-            bounds.add(inst.ranges[j + 1] + 1);
+      } else if (op == InstOp.OP_CHAR_CLASS) {
+        int[] ranges = prog.charClassRanges(i);
+        for (int j = 0; j < ranges.length; j += 2) {
+          bounds.add(ranges[j]);
+          if (ranges[j + 1] < Utils.MAX_RUNE) {
+            bounds.add(ranges[j + 1] + 1);
           }
         }
       }
