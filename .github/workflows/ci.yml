@@ -620,7 +620,7 @@ jobs:
         if: runner.os == 'Linux' && runner.arch == 'X64'
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y libboost-dev ragel
+          sudo apt-get install --no-install-recommends -y libboost-dev libssl-dev ragel
 
       - name: Compile native C++ regex benchmarks
         run: |
@@ -663,7 +663,12 @@ jobs:
         run: |
           engine=safere-benchmarks/cpp/build/hyperscan_benchmark
           manifest=safere-benchmarks/target/benchmark-corpus/manifest.json
-          "$engine" --build-info
+          info=$("$engine" --build-info)
+          echo "$info"
+          revision=$(jq -er '.revision' <<< "$info")
+          source_dir="safere-benchmarks/cpp/build/_deps/hyperscan-$revision/source"
+          actual=$(git -C "$source_dir" rev-parse HEAD)
+          test "$actual" = "$revision"
           for workload in RegexBenchmark.emailFind CompileBenchmark.compileSimple PatternSetBenchmark.anchoredMatch.16 MemoryBenchmark.compileSimple MemoryBenchmark.working.simple.8; do
             result=$("$engine" --manifest "$manifest" --smoke "$workload")
             echo "$result"
@@ -777,10 +782,14 @@ jobs:
       - name: Set up .NET
         uses: actions/setup-dotnet@v6.1.0
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '11.0.x'
 
       - name: Smoke test .NET non-backtracking benchmarks
-        run: ./run-dotnet-benchmarks.sh --smoke RegexBenchmark.literalMatch MemoryBenchmark.
+        shell: bash
+        run: |
+          ./run-dotnet-benchmarks.sh --smoke RegexBenchmark.literalMatch MemoryBenchmark. 2>&1 |
+            tee "$RUNNER_TEMP/dotnet-smoke.txt"
+          grep -E '^\.NET runtime: 11\.0\.[0-9]+$' "$RUNNER_TEMP/dotnet-smoke.txt"
 
       - name: Check .NET planned exclusions
         run: ./run-dotnet-benchmarks.sh --list-exclusions UnicodeCompileBenchmark

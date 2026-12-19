@@ -295,6 +295,7 @@ cpp-results.jsonl
 go-results.jsonl
 rust-results.jsonl
 dotnet-results.jsonl
+dotnet-runtime.txt
 cross-runtime-tables.md
 ```
 
@@ -382,7 +383,7 @@ The benchmark suite includes C++ RE2, PCRE2 JIT, Hyperscan on Linux x86-64, Go `
 .NET non-backtracking harnesses for cross-language comparison. Each runner
 executes every workload implemented by its adapter when no filter is supplied.
 The C++ engines share one harness. On Linux x86-64, the full C++ runner
-requires [Boost headers and Ragel](CROSS_RUNTIME_ENGINES.md#hyperscan) to
+requires [Hyperscan build dependencies](CROSS_RUNTIME_ENGINES.md#hyperscan) to
 build Hyperscan from pinned source.
 Focused RE2 and PCRE2 runs do not require these dependencies.
 

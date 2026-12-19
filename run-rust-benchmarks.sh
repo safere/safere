@@ -22,6 +22,7 @@ echo "=== Materializing shared benchmark inputs ==="
 "$SCRIPT_DIR/materialize-benchmark-inputs.sh"
 
 echo "=== Building Rust regex benchmarks ==="
+rustc --version
 cargo build --release --locked --manifest-path "$RUST_DIR/Cargo.toml"
 "$RUST_DIR/target/release/safere-regex-benchmark" --cold-self-test
 
