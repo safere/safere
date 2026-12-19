@@ -26,6 +26,7 @@ Commands in these guides run from the repository root unless stated otherwise.
 | [Testing](TESTING.md) | Test organization, oracles, fuzzing, and validation commands |
 | [Architecture](ARCHITECTURE.md) | Compilation, execution, input representations, and design rationale |
 | [Semantic invariants](INVARIANTS.md) | Capture, engine, parser, and matcher state contracts |
+| [Character-class intersections](CHARACTER_CLASS_INTERSECTION_GRAMMAR.md) | Tokenization, ranges, and set operations |
 | [Graphemes and regions](GRAPHEME_REGIONS.md) | Consumption, boundary visibility, and Unicode coordinates |
 | [Opaque String region bounds](OPAQUE_REGION_BOUNDS.md) | Target contract for opaque regions with anchoring enabled or disabled |
 | [Releasing](RELEASING.md) | Maven Central releases and snapshot publication |
