@@ -209,15 +209,20 @@ final class ShiftDfa {
     boundary[0] = true;
     boundary[128] = true;
     for (int id = 1; id < prog.size(); id++) {
-      Inst ip = prog.inst(id);
-      if (ip.opCode == InstOp.OP_CHAR_RANGE) {
-        addAsciiBoundaries(boundary, ip.lo, ip.hi);
-        if (ip.foldCase && ip.hi < 128) {
-          addAsciiCaseFoldBoundaries(boundary, ip.lo, ip.hi);
+      int op = prog.opCode(id);
+      if (op == InstOp.OP_CHAR_RANGE) {
+        int lo = prog.charRangeLo(id);
+        int hi = prog.charRangeHi(id);
+        addAsciiBoundaries(boundary, lo, hi);
+        if (prog.foldCase(id) && hi < 128) {
+          addAsciiCaseFoldBoundaries(boundary, lo, hi);
         }
-      } else if (ip.opCode == InstOp.OP_CHAR_CLASS && ip.ranges != null) {
-        for (int i = 0; i < ip.ranges.length && ip.ranges[i] < 128; i += 2) {
-          addAsciiBoundaries(boundary, ip.ranges[i], ip.ranges[i + 1]);
+      } else if (op == InstOp.OP_CHAR_CLASS) {
+        int[] ranges = prog.charClassRanges(id);
+        if (ranges != null) {
+          for (int i = 0; i < ranges.length && ranges[i] < 128; i += 2) {
+            addAsciiBoundaries(boundary, ranges[i], ranges[i + 1]);
+          }
         }
       }
     }
@@ -248,13 +253,14 @@ final class ShiftDfa {
     }
   }
 
-  private static boolean hasNonAsciiMatch(Inst ip) {
-    if (ip.hi >= 128) {
+  private static boolean hasNonAsciiMatch(Prog prog, int id) {
+    int hi = prog.charRangeHi(id);
+    if (hi >= 128) {
       return true;
-    } else if (!ip.foldCase) {
+    } else if (!prog.foldCase(id)) {
       return false;
     }
-    for (int cp = Math.max(0, ip.lo); cp <= ip.hi; cp++) {
+    for (int cp = Math.max(0, prog.charRangeLo(id)); cp <= hi; cp++) {
       int folded = Inst.simpleFold(cp);
       while (folded != cp) {
         if (folded >= 128) {
@@ -268,7 +274,7 @@ final class ShiftDfa {
 
   private static boolean hasMatch(Prog prog, int[] insts) {
     for (int id : insts) {
-      if (prog.inst(id).opCode == InstOp.OP_MATCH) {
+      if (prog.opCode(id) == InstOp.OP_MATCH) {
         return true;
       }
     }
@@ -318,24 +324,23 @@ final class ShiftDfa {
         }
         visited[id] = generation;
 
-        Inst ip = prog.inst(id);
-        switch (ip.opCode) {
+        switch (prog.opCode(id)) {
           case InstOp.OP_FAIL -> {}
           case InstOp.OP_ALT, InstOp.OP_ALT_MATCH, InstOp.OP_PROGRESS_CHECK -> {
-            stack[stackTop++] = ip.out1;
-            stack[stackTop++] = ip.out;
+            stack[stackTop++] = prog.out1(id);
+            stack[stackTop++] = prog.out(id);
           }
-          case InstOp.OP_NOP, InstOp.OP_CAPTURE, InstOp.OP_LOOP_ENTER -> stack[stackTop++] = ip.out;
+          case InstOp.OP_NOP, InstOp.OP_CAPTURE, InstOp.OP_LOOP_ENTER ->
+              stack[stackTop++] = prog.out(id);
           case InstOp.OP_CHAR_RANGE -> {
-            if (hasNonAsciiMatch(ip)) {
+            if (hasNonAsciiMatch(prog, id)) {
               return false; // Non-ASCII range or fold closure not supported in ShiftDfa
             }
             frontier[frontierSize++] = id;
           }
           case InstOp.OP_CHAR_CLASS -> {
-            if (ip.ranges != null
-                && ip.ranges.length > 0
-                && ip.ranges[ip.ranges.length - 1] >= 128) {
+            int[] ranges = prog.charClassRanges(id);
+            if (ranges != null && ranges.length > 0 && ranges[ranges.length - 1] >= 128) {
               return false; // Non-ASCII character class not supported in ShiftDfa
             }
             frontier[frontierSize++] = id;
@@ -353,16 +358,10 @@ final class ShiftDfa {
     boolean step(int[] currentInsts, int c) {
       stackTop = 0;
       for (int id : currentInsts) {
-        Inst ip = prog.inst(id);
-        if (ip.opCode == InstOp.OP_CHAR_RANGE) {
-          if (ip.matchesChar(c)) {
-            stack[stackTop++] = ip.out;
-          }
-        } else if (ip.opCode == InstOp.OP_CHAR_CLASS) {
-          long bitmap = c < 64 ? ip.bitmap0 : ip.bitmap1;
-          if ((bitmap & (1L << (c & 63))) != 0) {
-            stack[stackTop++] = ip.out;
-          }
+        int op = prog.opCode(id);
+        if ((op == InstOp.OP_CHAR_RANGE && prog.matchesChar(id, c))
+            || (op == InstOp.OP_CHAR_CLASS && prog.matchesCharClass(id, c))) {
+          stack[stackTop++] = prog.out(id);
         }
       }
       return expand();

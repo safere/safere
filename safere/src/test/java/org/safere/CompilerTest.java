@@ -694,7 +694,7 @@ class CompilerTest {
   private static void assertHasInstOp(Prog prog, InstOp op) {
     boolean found = false;
     for (int i = 0; i < prog.size(); i++) {
-      if (prog.inst(i).op == op) {
+      if (prog.op(i) == op) {
         found = true;
         break;
       }
@@ -711,9 +711,8 @@ class CompilerTest {
         continue;
       }
       for (int i = 0; i < prog.size(); i++) {
-        Inst inst = prog.inst(i);
-        if (inst.op == InstOp.CHAR_CLASS) {
-          distinct.add(inst.ranges);
+        if (prog.op(i) == InstOp.CHAR_CLASS) {
+          distinct.add(prog.charClassRanges(i));
         }
       }
     }
@@ -731,7 +730,7 @@ class CompilerTest {
   private static int countInstOp(Prog prog, InstOp op) {
     int count = 0;
     for (int i = 0; i < prog.size(); i++) {
-      if (prog.inst(i).op == op) {
+      if (prog.op(i) == op) {
         count++;
       }
     }
@@ -741,8 +740,9 @@ class CompilerTest {
   private static void assertHasCharRange(Prog prog, int lo, int hi) {
     boolean found = false;
     for (int i = 0; i < prog.size(); i++) {
-      Inst inst = prog.inst(i);
-      if (inst.op == InstOp.CHAR_RANGE && inst.lo == lo && inst.hi == hi) {
+      if (prog.op(i) == InstOp.CHAR_RANGE
+          && prog.charRangeLo(i) == lo
+          && prog.charRangeHi(i) == hi) {
         found = true;
         break;
       }

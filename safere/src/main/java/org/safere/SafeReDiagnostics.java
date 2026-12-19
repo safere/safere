@@ -270,85 +270,84 @@ public final class SafeReDiagnostics {
       if (id > 0) {
         json.append(',');
       }
-      Inst inst = prog.inst(id);
+      InstOp op = prog.op(id);
       json.append('{');
       appendNumberField(json, "id", id);
       json.append(',');
-      appendStringField(json, "op", inst.op.name());
-      appendInstructionFields(json, inst);
+      appendStringField(json, "op", op.name());
+      appendInstructionFields(json, prog, id, op);
       json.append('}');
     }
     json.append(']');
   }
 
-  private static void appendInstructionFields(StringBuilder json, Inst inst) {
-    switch (inst.op) {
+  private static void appendInstructionFields(StringBuilder json, Prog prog, int id, InstOp op) {
+    switch (op) {
       case FAIL -> {}
       case MATCH -> {
         json.append(',');
-        appendNumberField(json, "arg", inst.arg);
+        appendNumberField(json, "arg", prog.arg(id));
       }
       case NOP, CAPTURE, LOOP_ENTER, EMPTY_WIDTH, PREVIOUS_MATCH_END, GRAPHEME_CLUSTER ->
-          appendArgOutFields(json, inst);
-      case ALT, ALT_MATCH -> appendOutOut1Fields(json, inst);
-      case CHAR_RANGE -> appendCharRangeFields(json, inst);
-      case CHAR_CLASS -> appendCharClassFields(json, inst);
-      case PROGRESS_CHECK -> appendProgressCheckFields(json, inst);
+          appendArgOutFields(json, prog, id, op);
+      case ALT, ALT_MATCH -> appendOutOut1Fields(json, prog, id);
+      case CHAR_RANGE -> appendCharRangeFields(json, prog, id);
+      case CHAR_CLASS -> appendCharClassFields(json, prog, id);
+      case PROGRESS_CHECK -> appendProgressCheckFields(json, prog, id);
     }
   }
 
-  private static void appendArgOutFields(StringBuilder json, Inst inst) {
-    if (inst.op == InstOp.CAPTURE
-        || inst.op == InstOp.LOOP_ENTER
-        || inst.op == InstOp.EMPTY_WIDTH) {
+  private static void appendArgOutFields(StringBuilder json, Prog prog, int id, InstOp op) {
+    if (op == InstOp.CAPTURE || op == InstOp.LOOP_ENTER || op == InstOp.EMPTY_WIDTH) {
       json.append(',');
-      appendNumberField(json, "arg", inst.arg);
+      appendNumberField(json, "arg", prog.arg(id));
     }
     json.append(',');
-    appendNumberField(json, "out", inst.out);
+    appendNumberField(json, "out", prog.out(id));
   }
 
-  private static void appendOutOut1Fields(StringBuilder json, Inst inst) {
+  private static void appendOutOut1Fields(StringBuilder json, Prog prog, int id) {
     json.append(',');
-    appendNumberField(json, "out", inst.out);
+    appendNumberField(json, "out", prog.out(id));
     json.append(',');
-    appendNumberField(json, "out1", inst.out1);
+    appendNumberField(json, "out1", prog.out1(id));
   }
 
-  private static void appendCharRangeFields(StringBuilder json, Inst inst) {
+  private static void appendCharRangeFields(StringBuilder json, Prog prog, int id) {
     json.append(',');
-    appendNumberField(json, "out", inst.out);
+    appendNumberField(json, "out", prog.out(id));
     json.append(',');
-    appendNumberField(json, "lo", inst.lo);
+    appendNumberField(json, "lo", prog.charRangeLo(id));
     json.append(',');
-    appendNumberField(json, "hi", inst.hi);
+    appendNumberField(json, "hi", prog.charRangeHi(id));
     json.append(',');
-    appendBooleanField(json, "foldCase", inst.foldCase);
+    appendBooleanField(json, "foldCase", prog.foldCase(id));
   }
 
-  private static void appendCharClassFields(StringBuilder json, Inst inst) {
+  private static void appendCharClassFields(StringBuilder json, Prog prog, int id) {
     json.append(',');
-    appendNumberField(json, "out", inst.out);
+    appendNumberField(json, "out", prog.out(id));
     json.append(',');
     json.append("\"ranges\":[");
-    for (int i = 0; i < inst.ranges.length; i += 2) {
+    int[] ranges = prog.charClassRanges(id);
+    for (int i = 0; i < ranges.length; i += 2) {
       if (i > 0) {
         json.append(',');
       }
-      json.append('[').append(inst.ranges[i]).append(',').append(inst.ranges[i + 1]).append(']');
+      json.append('[').append(ranges[i]).append(',').append(ranges[i + 1]).append(']');
     }
     json.append(']');
   }
 
-  private static void appendProgressCheckFields(StringBuilder json, Inst inst) {
+  private static void appendProgressCheckFields(StringBuilder json, Prog prog, int id) {
     json.append(',');
-    appendNumberField(json, "arg", inst.arg);
+    appendNumberField(json, "arg", prog.arg(id));
     json.append(',');
-    appendNumberField(json, "out", inst.out);
+    appendNumberField(json, "out", prog.out(id));
     json.append(',');
-    appendNumberField(json, "out1", inst.out1);
+    appendNumberField(json, "out1", prog.out1(id));
     json.append(',');
-    appendBooleanField(json, "nonGreedy", inst.foldCase);
+    appendBooleanField(json, "nonGreedy", prog.foldCase(id));
   }
 
   private static void appendStringField(StringBuilder json, String name, String value) {

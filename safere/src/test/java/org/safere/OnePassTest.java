@@ -463,14 +463,14 @@ class OnePassTest {
         probes.add(0);
         probes.add(Character.MAX_CODE_POINT);
         for (int id = 0; id < prog.size(); id++) {
-          Inst inst = prog.inst(id);
-          if (inst.op == InstOp.CHAR_CLASS) {
-            for (int endpoint : inst.ranges) {
+          int op = prog.opCode(id);
+          if (op == InstOp.OP_CHAR_CLASS) {
+            for (int endpoint : prog.charClassRanges(id)) {
               addEndpointProbes(probes, endpoint);
             }
-          } else if (inst.op == InstOp.CHAR_RANGE) {
-            addEndpointProbes(probes, inst.lo);
-            addEndpointProbes(probes, inst.hi);
+          } else if (op == InstOp.OP_CHAR_RANGE) {
+            addEndpointProbes(probes, prog.charRangeLo(id));
+            addEndpointProbes(probes, prog.charRangeHi(id));
           }
         }
         for (int cp : probes) {
