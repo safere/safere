@@ -834,6 +834,26 @@ class StartRegisterSearchTest {
     }
   }
 
+  @Test
+  void maximumPrescaledRowOffsetFitsBelowFlagBits() {
+    assertThat((long) StartRegisterSearch.MAX_STATES * StartRegisterSearch.MAX_ROW)
+        .isLessThan(StartRegisterSearch.START_ENTRY);
+  }
+
+  @Test
+  void prescaledRowOffsetsMatchAcrossRestartSelfLoopAndNonAsciiPaths() {
+    Tally tally = new Tally();
+    // Covers plain transitions, restart (candidate > pos and candidate == pos), self-loop escape
+    // acceleration, MATCH0/MATCH1/START_ENTRY flag decoding, and non-ASCII column transitions.
+    String longFiller = ".".repeat(256);
+    assertAgrees("<<tag.*?>>", 0, longFiller + "<<tag one>>" + longFiller + "<<tag two>>", tally);
+    assertAgrees("<<tag.*?>>", 0, "<<tag start>>" + " ".repeat(64) + "<<tag next>>", tally);
+    assertAgrees("[^ ]+", 0, "   alpha beta   gamma   ", tally);
+    assertAgrees("(?:ab|a)+c|a+", 0, "   aaaa ababc aaba  ", tally);
+    assertAgrees("\\b(?:é+|café|ü|alpha)\\b", 0, "café " + " ".repeat(64) + "ééé alpha ü", tally);
+    assertThat(tally.answered).isGreaterThan(0);
+  }
+
   private static List<Long> matches(Matcher matcher) {
     List<Long> matches = new ArrayList<>();
     while (matcher.find()) {
