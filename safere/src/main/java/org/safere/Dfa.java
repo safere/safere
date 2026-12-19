@@ -2560,7 +2560,7 @@ final class Dfa {
   }
 
   @MaxBytecodeSize(
-      value = 2700,
+      value = 2500,
       reason =
           "Loop root: the forward DFA search loop, compiled on its own. Its compiled layout is"
               + " tuned, so this cap leaves about 3% of headroom. A/B DFA find rows, with clean and"
@@ -2756,13 +2756,13 @@ final class Dfa {
           if (ch < 0) {
             break;
           }
-          if (WorkCounterConfig.ENABLED) {
-            WorkCounter.recordForwardDfaStep();
-          }
           int cls = lowClassMap[ch];
           int nsId = transitions[sId + cls];
           if (nsId == 0) {
             break;
+          }
+          if (WorkCounterConfig.ENABLED) {
+            WorkCounter.recordForwardDfaStep();
           }
           if (nsId < 0) {
             if (nsId == DEAD_TAG) {
@@ -2802,36 +2802,51 @@ final class Dfa {
           pos++;
         }
       } else {
-        while (pos < limit) {
-          int ch = lowAt(stringText, text, pos);
-          if (ch < 0) {
-            break;
+        // Nest a tight positive-transition loop so C2 can unroll it without spilling pos or the
+        // lookup tables. Keep nsId == 0 separate from nsId < 0 (breaking plainLoop directly) so a
+        // cache miss does not make the match/dead path reachable on no-match profiles.
+        plainLoop:
+        while (true) {
+          int nsId;
+          while (true) {
+            if (pos >= limit) {
+              break plainLoop;
+            }
+            int ch = lowAt(stringText, text, pos);
+            if (ch < 0) {
+              break plainLoop;
+            }
+            nsId = transitions[sId + lowClassMap[ch]];
+            if (nsId == 0) {
+              break plainLoop;
+            }
+            if (nsId < 0) {
+              break;
+            }
+            if (WorkCounterConfig.ENABLED) {
+              WorkCounter.recordForwardDfaStep();
+            }
+            sId = nsId;
+            pos++;
           }
           if (WorkCounterConfig.ENABLED) {
             WorkCounter.recordForwardDfaStep();
           }
-          int cls = lowClassMap[ch];
-          int nsId = transitions[sId + cls];
-          if (nsId == 0) {
+          if (nsId == DEAD_TAG) {
+            sId = 0;
             break;
           }
-          if (nsId < 0) {
-            if (nsId == DEAD_TAG) {
-              sId = 0;
-              break;
+          nsId = -nsId;
+          State ns = statesById[stateId(nsId)];
+          if (ns.isMatch() && !needEndMatch) {
+            boolean useBefore =
+                (ns.flags & (FLAG_MATCH_BEFORE | FLAG_MATCH_AFTER_DEFERRED)) == FLAG_MATCH_BEFORE;
+            int endPos = useBefore ? pos : pos + 1;
+            if (!longest && ns.isHighestPriorityMatch) {
+              return completeForwardSearch(new SearchResult(true, endPos), pos, backoff);
             }
-            nsId = -nsId;
-            State ns = statesById[stateId(nsId)];
-            if (ns.isMatch() && !needEndMatch) {
-              boolean useBefore =
-                  (ns.flags & (FLAG_MATCH_BEFORE | FLAG_MATCH_AFTER_DEFERRED)) == FLAG_MATCH_BEFORE;
-              int endPos = useBefore ? pos : pos + 1;
-              if (!longest && ns.isHighestPriorityMatch) {
-                return completeForwardSearch(new SearchResult(true, endPos), pos, backoff);
-              }
-              matched = true;
-              matchEnd = endPos;
-            }
+            matched = true;
+            matchEnd = endPos;
           }
           sId = nsId;
           pos++;
@@ -2844,56 +2859,22 @@ final class Dfa {
         pendingFailureTransitionIndex = -1;
       }
 
-      if (pos >= textLen) {
+      if (pos >= textLen || sId == 0) {
         break;
       }
       if (hitAcceleratedState) {
         continue;
       }
-      if (sId == 0) {
-        // A cached transition to the dead state (DEAD_TAG) ended the fast loop. The general loop
-        // below does not run on the dead state, so this leaves through the final return.
-        break;
-      }
       if (hasPositionDependentTransitions && pos + 1 >= posDepThreshold) {
-        break; // fall back to general loop for position-dependent flags
-      }
-
-      int ch = lowAt(stringText, text, pos);
-      if (ch < 0) {
-        break; // fall back to general loop
-      }
-      int cls = lowClassMap[ch];
-      State ns = s.next[cls];
-      if (ns == null) {
-        int effectiveNextPos = pos + 1;
-        ns = transitionOrReset(s, cls, ch, text, effectiveNextPos, pos);
-        if (ns == null) {
-          return completeForwardSearch(null, pos, backoff); // budget exceeded
-        }
-        // computeNext can grow the flat arrays and a cache reset replaces their contents. Either
-        // way s is no longer usable, but the loop reloads sId from ns on the next iteration.
-        transitions = this.transitions;
-        statesById = this.statesById;
-        isAcceleratedState = this.isAcceleratedState;
-      }
-      s = ns;
-      if (s == deadState) {
         break;
       }
-      if (s.isMatch()) {
-        boolean useBefore =
-            (s.flags & (FLAG_MATCH_BEFORE | FLAG_MATCH_AFTER_DEFERRED)) == FLAG_MATCH_BEFORE;
-        int endPos = useBefore ? pos : pos + 1;
-        if (isRequiredEndMatch(endPos, needEndMatch, textLen, trailingTermStart)) {
-          matched = true;
-          matchEnd = endPos;
-          if (!longest && canStopAtFirstMatch(s, text, endPos, needEndMatch)) {
-            return completeForwardSearch(new SearchResult(true, matchEnd), pos, backoff);
-          }
-        }
+      if (innerProbeState == INNER_PROBE_WAITING && pos >= innerProbeResumePos) {
+        continue;
       }
-      pos++;
+      // Leave the fast loop for the general loop on non-ASCII or uncached transitions (nsId == 0).
+      // Avoiding a transitionOrReset call on the outer fast-loop backedge keeps C2 from spilling
+      // inner-loop state once any transition is built under Tier-3 profiling.
+      break;
     }
 
     // General loop handles other code points, position-dependent checks, and trailing end-of-text
