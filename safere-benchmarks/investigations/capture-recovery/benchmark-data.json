@@ -132,19 +132,7 @@
       },
       "operation": "matches",
       "patterns": [
-        {
-          "java": "^\\s+at\\s+([A-Za-z0-9_.$]+)\\.([A-Za-z0-9_$<>]+)\\(([^:()]+):(\\d+)\\)",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "^(?-u:\\s)+at(?-u:\\s)+([A-Za-z0-9_.$]+)\\.([A-Za-z0-9_$<>]+)\\(([^:()]+):([0-9]+)\\)",
-              "reason": "Rust regex gives \\d and \\s Unicode semantics"
-            },
-            "dotnet": {
-              "pattern": "^[ \\t\\n\\x0B\\f\\r]+at[ \\t\\n\\x0B\\f\\r]+([A-Za-z0-9_.$]+)\\.([A-Za-z0-9_$<>]+)\\(([^:()]+):([0-9]+)\\)",
-              "reason": ".NET gives \\d and \\s Unicode semantics while Java defaults to ASCII"
-            }
-          }
-        }
+        "^\\s+at\\s+([A-Za-z0-9_.$]+)\\.([A-Za-z0-9_$<>]+)\\(([^:()]+):(\\d+)\\)"
       ],
       "inputs": [
         "stack.hit.{size}",

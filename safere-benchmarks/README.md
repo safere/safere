@@ -14,7 +14,7 @@ The suite includes focused microbenchmarks, data-driven application workloads,
 scaling/pathological cases, replacement, memory, and `PatternSet` benchmarks.
 RE2-FFM matcher coverage and conversion timing boundaries are documented in the
 [wrapper guide](../safere-ffm-re2/README.md). Competitor coverage is best effort;
-incompatible semantics remain explicit trial exclusions. See the
+the plan records a reason for each exclusion. See the
 [cross-engine benchmark policy](PERFORMANCE_GUIDE.md#cross-engine-benchmark-policy).
 
 Benchmark recipes and configuration live in
@@ -391,12 +391,9 @@ Toolchain requirements, installation links, per-engine commands, JIT
 requirements, memory-platform limits, and smoke-test instructions are in
 [`safere-benchmarks/CROSS_RUNTIME_ENGINES.md`](CROSS_RUNTIME_ENGINES.md).
 
-Benchmark patterns and replacement templates are written in Java syntax. A
-value that needs different syntax in another regex dialect declares exact
-alternatives beside its Java-canonical definition in
-`safere-benchmarks/benchmark-data.json`; a missing alternate means that the Java
-value is used unchanged. Harnesses do not translate syntax or infer replacement
-templates from operation names. See the
+Write patterns and replacement templates in Java syntax. The materializer
+automatically applies shared dialect rules. Declare incompatible syntax
+with a specific exclusion reason. See the
 [syntax-profile schema](DECLARATIVE_BENCHMARK_PLAN.md#pattern-profiles)
 for profile mappings and validation rules.
 
@@ -426,12 +423,9 @@ for profile mappings and validation rules.
 ```
 
 The .NET harness uses `RegexOptions.NonBacktracking` and
-`RegexOptions.CultureInvariant`. It decodes the shared UTF-8 corpus and
-selects exact `dotnet` pattern- and replacement-profile alternatives before
-timing. Unicode scalar ranges use equivalent UTF-16 regex expressions,
-including surrogate-pair alternatives where needed. This setup work is
-excluded from execution and compilation measurements. The runner consumes the
-fully expanded workload plan and executes every compatible workload.
+`RegexOptions.CultureInvariant`. It decodes the shared UTF-8 corpus before
+timing and executes the resolved plan. The plan excludes supplementary
+character ranges that require a surrogate-pair rewrite.
 `--list-exclusions` emits a reason for every excluded workload.
 
 ### Comparing Results Manually

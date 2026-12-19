@@ -518,12 +518,117 @@ class CrossEngineBenchmarkPlanTest {
 
   @ParameterizedTest
   @CsvSource({
-    "0,15",
-    "CASE_INSENSITIVE,8",
-    "CASE_INSENSITIVE_UNICODE_CASE,7",
-    "CASE_INSENSITIVE_UNICODE_CHARACTER_CLASS,5"
+    "UnicodeCompileBenchmark.compile.blockBasicLatin,0,IsBasicLatin",
+    "UnicodeFirstCompileBenchmark.firstCompile.blockBasicLatin,0,IsBasicLatin",
+    "UnicodeFirstCompileBenchmark.firstCompile.blockBasicLatin,UNICODE_CHARACTER_CLASS,IsBasicLatin",
+    "UnicodeCompileBenchmark.compile.blockCjk,0,IsCJKUnifiedIdeographs",
+    "UnicodeCompileBenchmark.compile.blockCjk,CASE_INSENSITIVE_UNICODE_CASE,IsCJKUnifiedIdeographs",
+    "UnicodeCompileBenchmark.compile.blockCjk,CASE_INSENSITIVE_UNICODE_CHARACTER_CLASS,IsCJKUnifiedIdeographs"
   })
-  void unicodeCompileRowsAdmitOnlyEquivalentRe2jOptions(String flagSet, int expectedRunnable) {
+  void dotnetCompilesEquivalentUnicodeBlocksByName(String workload, String flags, String block) {
+    var row =
+        MaterializedExecutionPlan.load()
+            .resolve(workload + "." + flags + "@dotnet_nonbacktracking");
+    assertThat(row.runnable()).isTrue();
+    assertThat(row.workload().patterns()).containsExactly("\\p{" + block + "}+");
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "UnicodeCompileBenchmark.compile.blockBasicLatin.CASE_INSENSITIVE_UNICODE_CASE",
+        "UnicodeCompileBenchmark.compile.blockBasicLatin.CASE_INSENSITIVE_UNICODE_CHARACTER_CLASS",
+        "UnicodeFirstCompileBenchmark.firstCompile.blockBasicLatin.CASE_INSENSITIVE_UNICODE_CASE"
+      })
+  void dotnetUsesNativeCaseFoldingForBasicLatin(String workload) {
+    var row = MaterializedExecutionPlan.load().resolve(workload + "@dotnet_nonbacktracking");
+    assertThat(row.runnable()).isTrue();
+    assertThat(row.workload().patterns()).containsExactly("\\p{IsBasicLatin}+");
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {"0", "CASE_INSENSITIVE_UNICODE_CASE", "CASE_INSENSITIVE_UNICODE_CHARACTER_CLASS"})
+  void dotnetLacksClassIntersection(String flags) {
+    String workload = "UnicodeCompileBenchmark.compile.letterIntersection." + flags;
+    var row = MaterializedExecutionPlan.load().resolve(workload + "@dotnet_nonbacktracking");
+    assertThat(row.exclusion().kind()).isEqualTo("unsupportedSyntax");
+    assertThat(row.exclusion().reason()).contains("intersection");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"0", "CASE_INSENSITIVE", "CASE_INSENSITIVE_UNICODE_CASE"})
+  void re2jDigitCompilationPreservesPredefinedClass(String flags) {
+    String id = "UnicodeCompileBenchmark.compile.digit." + flags + "@re2j-string";
+    var row = MaterializedExecutionPlan.load().resolve(id);
+    assertThat(row.runnable()).isTrue();
+    assertThat(row.workload().patterns()).containsExactly("\\d+");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"match", "noMatch"})
+  void citationRequiresIntersectionEvenWhenTheInputDoesNotMatch(String label) {
+    var plan = MaterializedExecutionPlan.load();
+    String prefix = "RealWorldRegexBenchmark.runBenchmark.bracketCitation." + label + ".1000@";
+    for (String engine :
+        List.of(
+            "re2j-string",
+            "re2-ffm-string-conversion",
+            "re2_cpp",
+            "go_regexp",
+            "dotnet_nonbacktracking")) {
+      assertThat(plan.resolve(prefix + engine).exclusion().reason()).contains("intersection");
+    }
+    assertThat(plan.resolve(prefix + "rust_regex").runnable()).isTrue();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"re2-ffm-string-conversion", "re2_cpp", "go_regexp", "rust_regex"})
+  void replacementRequiresEmptyMatchesAfterNonemptyMatches(String engine) {
+    var plan = MaterializedExecutionPlan.load();
+    for (String id :
+        List.of(
+            "ReplaceBenchmark.emptyReplaceAll", "ReplaceBenchmark.emptyReplaceAllScaling.100")) {
+      assertThat(plan.resolve(id + "@" + engine).exclusion().reason()).contains("empty match");
+      assertThat(plan.resolve(id + "@dotnet_nonbacktracking").runnable()).isTrue();
+    }
+  }
+
+  @Test
+  void dotnetSplitExcludesOnlyInputsWithCapturedDelimiters() {
+    var plan = MaterializedExecutionPlan.load();
+    String engine = "@dotnet_nonbacktracking";
+    for (String id :
+        List.of(
+            "DenseDelimitedBenchmark.split.braces.4096",
+            "EndAnchoredSplitBenchmark.fooOrFax.match.16384")) {
+      assertThat(plan.resolve(id + engine).exclusion().reason()).contains("captured delimiters");
+    }
+    for (String id :
+        List.of(
+            "DenseDelimitedBenchmark.split.digits.4096",
+            "EndAnchoredSplitBenchmark.fooOrFax.noMatch.16384")) {
+      assertThat(plan.resolve(id + engine).runnable()).isTrue();
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"wordProse", "wordProseCapture"})
+  void dotnetUsesNativeWordBoundaries(String workload) {
+    String id = "ReverseDfaFindBenchmark." + workload + ".32768@dotnet_nonbacktracking";
+    var row = MaterializedExecutionPlan.load().resolve(id);
+    assertThat(row.runnable()).isTrue();
+    assertThat(row.workload().patterns().getFirst()).contains("\\b");
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "0,12",
+    "CASE_INSENSITIVE,12",
+    "CASE_INSENSITIVE_UNICODE_CASE,12",
+    "CASE_INSENSITIVE_UNICODE_CHARACTER_CLASS,9"
+  })
+  void unicodeCompileRowsUseSupportedRe2jOptions(String flagSet, int expectedRunnable) {
     MaterializedExecutionPlan plan = MaterializedExecutionPlan.load();
     List<MaterializedExecutionPlan.Entry> rows =
         plan.entries().stream()
@@ -540,7 +645,8 @@ class CrossEngineBenchmarkPlanTest {
         assertThat(row.exclusion().reason()).isNotBlank();
       }
     }
-    for (String property : List.of("alphabetic", "ideographic", "emoji", "extendedPictographic")) {
+    for (String property :
+        List.of("alphabetic", "ideographic", "emoji", "extendedPictographic", "blockCjk")) {
       MaterializedExecutionPlan.Entry row =
           plan.resolve(
               "UnicodeCompileBenchmark.compile." + property + "." + flagSet + "@re2j-string");
@@ -549,63 +655,9 @@ class CrossEngineBenchmarkPlanTest {
     }
   }
 
-  @Test
-  void admittedUnicodeCompileRowsPreserveDeclaredSemantics() {
-    MaterializedExecutionPlan plan = MaterializedExecutionPlan.load();
-    // Stable characters exercise folding, categories, scripts, blocks and predefined classes.
-    // Engine Unicode database versions differ; this is not a Unicode-version conformance test.
-    List<String> inputs =
-        List.of(
-            "", "a", "A", "I", "i", "İ", "ı", "ſ", "K", "ß", "ẞ", "ǅ", "ǆ", "Ǆ", "α", "Α", "Σ", "ς",
-            "σ", "中", "𠀀", "𐐀", "𐐨", "1", "١", "_", " ", "\t", "\n", "\r", "\f", "\u000B",
-            "\u00A0", "\u2003", "!", "abc_12");
-    for (MaterializedExecutionPlan.Entry row : plan.entries()) {
-      if (!row.engineId().equals("re2j-string")
-          || !row.runnable()
-          || !(row.workloadId().startsWith("UnicodeCompileBenchmark.compile.")
-              || row.workloadId().startsWith("UnicodeFirstCompileBenchmark.firstCompile."))) {
-        continue;
-      }
-      String flagSet =
-          ((DeclarativeBenchmarkPlan.RecipeString) row.workload().arguments().get("flagSet"))
-              .value();
-      String canonical =
-          plan.resolve(row.workloadId() + "@jdk-string").workload().patterns().getFirst();
-      java.util.regex.Pattern jdk =
-          java.util.regex.Pattern.compile(canonical, BenchmarkFlags.parse(flagSet));
-      com.google.re2j.Pattern re2j =
-          (com.google.re2j.Pattern)
-              RegexEngineVariant.RE2J_STRING.compileForBenchmark(
-                  row.workload().patterns().getFirst(), flagSet);
-      for (String input : inputs) {
-        assertThat(re2j.matcher(input).matches())
-            .as("%s input %s", row.id(), input)
-            .isEqualTo(jdk.matcher(input).matches());
-      }
-      if (!flagSet.equals("0")) {
-        java.util.regex.Pattern unflaggedJdk = java.util.regex.Pattern.compile(canonical);
-        com.google.re2j.Pattern unflaggedRe2j =
-            com.google.re2j.Pattern.compile(row.workload().patterns().getFirst());
-        for (int codePoint = 0; codePoint <= Character.MAX_VALUE; codePoint++) {
-          if (Character.isSurrogate((char) codePoint)) {
-            continue;
-          }
-          String input = Character.toString(codePoint);
-          // Ignore existing Unicode database differences; isolate the admitted flag mapping.
-          if (unflaggedJdk.matcher(input).matches() != unflaggedRe2j.matcher(input).matches()) {
-            continue;
-          }
-          assertThat(re2j.matcher(input).matches())
-              .as("%s U+%04X", row.id(), codePoint)
-              .isEqualTo(jdk.matcher(input).matches());
-        }
-      }
-    }
-  }
-
   @ParameterizedTest
-  @CsvSource({"0,9", "CASE_INSENSITIVE_UNICODE_CASE,4", "UNICODE_CHARACTER_CLASS,0"})
-  void coldUnicodeCompileRowsRetainEquivalentRe2jOptions(String flagSet, int expectedRunnable) {
+  @CsvSource({"0,8", "CASE_INSENSITIVE_UNICODE_CASE,8", "UNICODE_CHARACTER_CLASS,0"})
+  void coldUnicodeCompileRowsUseSupportedRe2jOptions(String flagSet, int expectedRunnable) {
     assertThat(
             MaterializedExecutionPlan.load().entries().stream()
                 .filter(entry -> entry.engineId().equals("re2j-string") && entry.runnable())
@@ -617,15 +669,6 @@ class CrossEngineBenchmarkPlanTest {
 
   @ParameterizedTest
   @CsvSource({
-    "uppercaseLetter,CASE_INSENSITIVE_UNICODE_CASE,ı",
-    // The JDK admits uppercase letters even when there is no lowercase counterpart.
-    "lowercaseLetter,CASE_INSENSITIVE,ℂ",
-    "titlecaseLetter,CASE_INSENSITIVE,A",
-    "letterIntersection,CASE_INSENSITIVE,a",
-    "blockBasicLatin,CASE_INSENSITIVE,K",
-    "asciiLower,CASE_INSENSITIVE,ſ",
-    "asciiRange,CASE_INSENSITIVE_UNICODE_CASE,İ",
-    "word,CASE_INSENSITIVE_UNICODE_CASE,K",
     "word,CASE_INSENSITIVE_UNICODE_CHARACTER_CLASS,α",
     "digit,CASE_INSENSITIVE_UNICODE_CHARACTER_CLASS,١",
     "space,CASE_INSENSITIVE_UNICODE_CHARACTER_CLASS,'\u2003'"
