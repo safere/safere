@@ -8,6 +8,7 @@ package org.safere;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.lang.ref.SoftReference;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
@@ -110,11 +111,16 @@ class CompilerPreparationTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"([0-9]{4})-[0-9]{2}", "(foo)|(bar)|baz|quux", "((a)+){2}b"})
-  void findAndCaptureProgramsAndSetupsAreReadyWhenCompileReturns(String regex)
+  void forwardDfaSetupIsEagerAndOnePassIsDeferred(String regex)
       throws ReflectiveOperationException {
     Pattern pattern = Pattern.compile(regex);
-    for (String name : new String[] {"onePassAnalysis", "forwardDfaSetup"}) {
-      assertThat(field(pattern, name)).as("%s for %s", name, regex).isNotNull();
+    assertThat(field(pattern, "forwardDfaSetup")).as("forwardDfaSetup for %s", regex).isNotNull();
+    assertThat(pattern.onePassAnalyzed()).as("onePassAnalyzed for %s", regex).isFalse();
+    assertThat(field(pattern, "onePassRef")).as("onePassRef for %s", regex).isNull();
+    OnePass onePass = pattern.onePass();
+    assertThat(pattern.onePassAnalyzed()).isTrue();
+    if (onePass != null) {
+      assertThat(field(pattern, "onePassRef")).isSameAs(onePass);
     }
   }
 
@@ -149,7 +155,7 @@ class CompilerPreparationTest {
     assertThat(matcher.end()).isEqualTo(text.length());
     assertThat(field(pattern, "forwardDfaSetup")).isNull();
     assertThat(field(pattern, "flatProg")).isNull();
-    assertThat(field(pattern, "reverseDfaSetup")).isNull();
+    assertThat(field(pattern, "reverseDfaRef")).isNull();
   }
 
   @ParameterizedTest
@@ -171,8 +177,12 @@ class CompilerPreparationTest {
     Pattern pattern = Pattern.compile(regex);
     assertThat(pattern.prog().numLoopRegs()).isPositive();
     assertThat(field(pattern, "forwardDfaSetup")).isNotNull();
-    // OnePass does not execute progress checks; only the supported DFA rejection setup is eager.
-    assertThat(field(pattern, "onePassAnalysis")).isNull();
+    // OnePass does not execute progress checks and is neither analyzed eagerly nor cached.
+    assertThat(pattern.onePassAnalyzed()).isFalse();
+    assertThat(field(pattern, "onePassRef")).isNull();
+    assertThat(pattern.onePass()).isNull();
+    assertThat(pattern.onePassAnalyzed()).isTrue();
+    assertThat(field(pattern, "onePassRef")).isNull();
   }
 
   @ParameterizedTest
@@ -303,16 +313,17 @@ class CompilerPreparationTest {
 
   private static void assertReverseDfaPrepared(Pattern pattern, String regex, boolean prepared)
       throws ReflectiveOperationException {
-    for (String name : new String[] {"flatReverseDfaProg", "reverseDfaSetup"}) {
-      assertThat(field(pattern, name) != null).as("%s for %s", name, regex).isEqualTo(prepared);
-    }
+    assertThat(field(pattern, "reverseDfaRef") != null)
+        .as("reverseDfaRef for %s", regex)
+        .isEqualTo(prepared);
   }
 
   private static Object field(Pattern pattern, String name) throws ReflectiveOperationException {
     // Inspect fields directly: accessors would build deferred artifacts.
     Field field = Pattern.class.getDeclaredField(name);
     field.setAccessible(true);
-    return field.get(pattern);
+    Object value = field.get(pattern);
+    return value instanceof SoftReference<?> ref ? ref.get() : value;
   }
 
   @Test
