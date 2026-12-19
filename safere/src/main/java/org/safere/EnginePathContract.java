@@ -23,8 +23,7 @@ record EnginePathContract(
           // they require no user groups, or groups that are all fixed offsets from group zero in
           // both representations; those captures are deferred and derived on demand. Literal
           // replace and split read only group zero and leave group resolution to the deferred
-          // path. The
-          // same EnginePathOptions.literalFastPaths() switch also gates literal-based
+          // path. The same EnginePathOptions.literalFastPaths() switch also gates literal-based
           // RejectPrefilter variants (Literal, DisjointLiterals, EndAnchoredSuffix) and
           // InnerLiteralSearch narrowing in the forward DFA, which act as filters and apply to
           // capturing patterns as well.
@@ -35,7 +34,8 @@ record EnginePathContract(
                   ResultAuthority.NO_MATCH,
                   ResultAuthority.GROUP_ZERO,
                   ResultAuthority.DEFERRED_CAPTURES,
-                  ResultAuthority.SEARCH_CURSOR),
+                  ResultAuthority.SEARCH_CURSOR,
+                  ResultAuthority.REPLACEMENT_RESULT),
               EnumSet.of(SemanticGuard.FIXED_OFFSET_CAPTURES)),
           new EnginePathContract(
               EnginePath.CHAR_CLASS_MATCH_FAST_PATHS,
@@ -46,20 +46,7 @@ record EnginePathContract(
               EnginePath.CHAR_CLASS_REPLACEMENT_FAST_PATH,
               EnginePathRole.AUTHORITATIVE_PRODUCER,
               EnumSet.of(ResultAuthority.REPLACEMENT_RESULT),
-              EnumSet.of(
-                  SemanticGuard.NON_NULLABLE_PATTERN,
-                  SemanticGuard.SIMPLE_REPLACEMENT,
-                  SemanticGuard.WHOLE_PATTERN_SHAPE)),
-          new EnginePathContract(
-              EnginePath.KEYWORD_ALTERNATION_FAST_PATH,
-              EnginePathRole.GUARDED_OPTIMIZATION,
-              EnumSet.of(
-                  ResultAuthority.NO_MATCH,
-                  ResultAuthority.GROUP_ZERO,
-                  ResultAuthority.CAPTURES,
-                  ResultAuthority.SEARCH_CURSOR),
-              EnumSet.of(
-                  SemanticGuard.WHOLE_PATTERN_SHAPE, SemanticGuard.LEFTMOST_FIRST_EQUIVALENT)),
+              EnumSet.of(SemanticGuard.SIMPLE_REPLACEMENT, SemanticGuard.WHOLE_PATTERN_SHAPE)),
           new EnginePathContract(
               EnginePath.START_ACCELERATION,
               EnginePathRole.FILTER,

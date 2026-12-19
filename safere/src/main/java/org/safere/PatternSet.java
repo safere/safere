@@ -303,6 +303,14 @@ public final class PatternSet {
   }
 
   /**
+   * Returns whether any member requires exact-only evaluation outside the shared DFA.
+   * Package-private for testing.
+   */
+  boolean hasExactMembers() {
+    return exactIndices != null;
+  }
+
+  /**
    * Returns the cached fallback pattern at {@code index} without compiling it. Package-private for
    * testing.
    */

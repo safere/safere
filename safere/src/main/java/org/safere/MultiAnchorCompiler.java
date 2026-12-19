@@ -1188,6 +1188,22 @@ final class MultiAnchorCompiler {
 
   // --- Helper methods for chain, gap, and anchor extraction ---
 
+  private static final int CASE_FOLD_FLAGS = ParseFlags.FOLD_CASE | ParseFlags.UNICODE_CASE;
+
+  private static int effectiveCaseFoldFlags(int flags) {
+    return (flags & ParseFlags.FOLD_CASE) == 0 ? 0 : (flags & CASE_FOLD_FLAGS);
+  }
+
+  /**
+   * Factors common literal prefixes inside alternations solely for language-shape metadata (such as
+   * extracting a start accelerator for the inner expression of {@code (?s).*R.*}). Unlike {@link
+   * #factorAlternations(Regexp)}, captures and assertions elsewhere in the tree do not suppress
+   * factoring because the returned AST is never compiled into a {@link Prog}.
+   */
+  static Regexp factorAlternationsForLanguage(Regexp re) {
+    return re == null ? null : factorAlternations(re, 0);
+  }
+
   static Regexp factorAlternations(Regexp re) {
     // These are whole-tree properties. Factoring introduces only literals and structural nodes,
     // so descendants and newly factored nodes cannot acquire captures or assertions.
@@ -1249,7 +1265,7 @@ final class MultiAnchorCompiler {
       int[] currRunes = extractRunes(node);
       if (prevRunes != null
           && currRunes != null
-          && (prev.flags & ParseFlags.FOLD_CASE) == (node.flags & ParseFlags.FOLD_CASE)) {
+          && effectiveCaseFoldFlags(prev.flags) == effectiveCaseFoldFlags(node.flags)) {
         int[] merged = new int[prevRunes.length + currRunes.length];
         System.arraycopy(prevRunes, 0, merged, 0, prevRunes.length);
         System.arraycopy(currRunes, 0, merged, prevRunes.length, currRunes.length);
@@ -1336,7 +1352,7 @@ final class MultiAnchorCompiler {
       }
       if (commonFlags == null) {
         commonFlags = flags;
-      } else if (((commonFlags ^ flags) & ParseFlags.FOLD_CASE) != 0) {
+      } else if (effectiveCaseFoldFlags(commonFlags) != effectiveCaseFoldFlags(flags)) {
         return null;
       }
     }
@@ -1354,7 +1370,7 @@ final class MultiAnchorCompiler {
       }
       if (commonFlags == null) {
         commonFlags = node.flags;
-      } else if (((commonFlags ^ node.flags) & ParseFlags.FOLD_CASE) != 0) {
+      } else if (effectiveCaseFoldFlags(commonFlags) != effectiveCaseFoldFlags(node.flags)) {
         return null;
       }
       remaining -= Math.min(remaining, nodeLength);

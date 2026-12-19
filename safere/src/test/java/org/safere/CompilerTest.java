@@ -8,6 +8,11 @@ package org.safere;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Set;
 import java.util.regex.PatternSyntaxException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -218,6 +223,193 @@ class CompilerTest {
       Prog prog = compile(".", DEFAULT_FLAGS | ParseFlags.DOT_NL);
       assertThat(prog).isNotNull();
       assertHasInstOp(prog, InstOp.CHAR_RANGE);
+    }
+
+    @Test
+    void compileCharClassSharesCharClassFlatRangesAndBuilderRemainsIsolated() {
+      CharClassBuilder builder = new CharClassBuilder().addRange('0', '9').addRange('a', 'f');
+      CharClass cc = builder.build();
+      int[] expected = cc.flatRanges().clone();
+      Prog prog = Compiler.compile(Regexp.charClass(cc, 0));
+
+      assertThat(prog).isNotNull();
+      Set<int[]> distinct = distinctCharClassRanges(prog);
+      assertThat(distinct).hasSize(1);
+      int[] compiled = distinct.iterator().next();
+      assertThat(compiled).isSameAs(cc.flatRanges());
+
+      // Mutating the builder after build() must not affect the compiled program's range array.
+      builder.addRange('g', 'z');
+      CharClass extended = builder.build();
+      assertThat(extended.flatRanges()).isNotSameAs(compiled);
+      assertThat(compiled).containsExactly(expected);
+      assertThat(fullMatch(prog, "a")).isTrue();
+      assertThat(fullMatch(prog, "z")).isFalse();
+    }
+
+    @Test
+    void repeatedAndDuplicateCharClassesDeduplicateAndShareAcrossPrograms() {
+      Pattern repeated = Pattern.compile("(?U)\\b\\w{12,}\\b");
+      Prog prog = repeated.prog();
+      Prog flat = repeated.flatProg();
+      assertThat(countInstOp(prog, InstOp.CHAR_CLASS)).isEqualTo(12);
+      Set<int[]> repeatedRanges = distinctCharClassRanges(prog, flat);
+      assertThat(repeatedRanges).hasSize(1);
+      int[] single = repeatedRanges.iterator().next();
+      assertThat(totalRangeInts(repeatedRanges)).isEqualTo(single.length);
+      assertThat(distinctCharClassRanges(repeated.flatReverseDfaProg())).hasSize(1);
+
+      // Two separate equal classes (including repetition of the second) avoid duplicate arrays.
+      assertThat(distinctCharClassRanges(Pattern.compile("(?U)\\w+-\\w+").prog())).hasSize(1);
+      assertThat(distinctCharClassRanges(Pattern.compile("(?U)\\w-(?:\\w){4}").prog())).hasSize(1);
+
+      // Three or more separate equal classes and mixed repeated classes promote to map dedup.
+      Prog three = Pattern.compile("(?U)\\w+-\\w+-\\w+").prog();
+      assertThat(countInstOp(three, InstOp.CHAR_CLASS)).isEqualTo(3);
+      assertThat(distinctCharClassRanges(three)).hasSize(1);
+
+      Prog dots = Pattern.compile("a.b.c.d").prog();
+      assertThat(countInstOp(dots, InstOp.CHAR_CLASS)).isEqualTo(3);
+      assertThat(distinctCharClassRanges(dots)).hasSize(1);
+
+      Pattern mixed = Pattern.compile("(?U)(?:\\w|\\p{L}|\\w|\\p{L}){3}");
+      assertThat(countInstOp(mixed.prog(), InstOp.CHAR_CLASS)).isEqualTo(12);
+      assertThat(distinctCharClassRanges(mixed.prog(), mixed.flatProg())).hasSize(2);
+      assertThat(mixed.matcher("1aé").matches()).isTrue();
+      assertThat(mixed.matcher("1a_").matches()).isTrue();
+      assertThat(mixed.matcher("1a_é").matches()).isFalse();
+      assertThat(mixed.matcher("---").matches()).isFalse();
+
+      // Promoting after caching a single equal duplicate keeps the duplicate mapped properly.
+      Pattern dupThenDistinct = Pattern.compile("(?U)\\w-\\w-\\p{L}-\\w");
+      assertThat(countInstOp(dupThenDistinct.prog(), InstOp.CHAR_CLASS)).isEqualTo(4);
+      assertThat(distinctCharClassRanges(dupThenDistinct.prog())).hasSize(2);
+      assertThat(dupThenDistinct.matcher("1-2-a-3").matches()).isTrue();
+      assertThat(dupThenDistinct.matcher("1-2-9-3").matches()).isFalse();
+
+      // Loop-register compilation compiles prog and flatDfaProg from one Prepared AST.
+      Pattern nullable = Pattern.compile("(?U)(?:\\w?a?\\w?)+");
+      assertThat(nullable.prog().numLoopRegs()).isPositive();
+      assertThat(nullable.flatDfaProg()).isNotNull();
+      assertThat(distinctCharClassRanges(nullable.prog(), nullable.flatDfaProg())).hasSize(1);
+
+      // Distinct classes (same length or prefix) stay distinct.
+      Prog sameLen = Pattern.compile("[a-cm-o][a-cm-p]").prog();
+      assertThat(distinctCharClassRanges(sameLen)).hasSize(2);
+      assertThat(Pattern.compile("[a-cm-o][a-cm-p]").matcher("ap").matches()).isTrue();
+      assertThat(Pattern.compile("[a-cm-o][a-cm-p]").matcher("pa").matches()).isFalse();
+
+      Prog prefix = Pattern.compile("[a-cm-o][a-cm-ox-z]").prog();
+      assertThat(distinctCharClassRanges(prefix)).hasSize(2);
+      assertThat(Pattern.compile("[a-cm-o][a-cm-ox-z]").matcher("ax").matches()).isTrue();
+      assertThat(Pattern.compile("[a-cm-o][a-cm-ox-z]").matcher("xa").matches()).isFalse();
+    }
+
+    @Test
+    void asciiFoldedRangesShareStaticTablesWithoutConflatingNeighbors() {
+      for (char lower = 'a'; lower <= 'z'; lower++) {
+        char upper = (char) (lower - ('a' - 'A'));
+        Pattern pLower = Pattern.compile(String.valueOf(lower), Pattern.CASE_INSENSITIVE);
+        Pattern pUpper = Pattern.compile(String.valueOf(upper), Pattern.CASE_INSENSITIVE);
+        Pattern pBracket = Pattern.compile("[" + upper + lower + "]");
+        Set<int[]> shared =
+            distinctCharClassRanges(
+                pLower.prog(),
+                pLower.flatProg(),
+                pUpper.prog(),
+                pBracket.prog(),
+                Pattern.compile(lower + "[" + lower + upper + "]", Pattern.CASE_INSENSITIVE)
+                    .prog());
+        assertThat(shared).as("letter %s", lower).hasSize(1);
+        int[] table = shared.iterator().next();
+        assertThat(table).containsExactly(upper, upper, lower, lower);
+
+        Pattern pUnicode =
+            Pattern.compile(String.valueOf(lower), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+        Set<int[]> unicodeRanges = distinctCharClassRanges(pUnicode.prog());
+        if (lower == 'i' || lower == 'k' || lower == 's') {
+          assertThat(unicodeRanges).hasSize(1);
+          assertThat(unicodeRanges.iterator().next()).isNotSameAs(table).hasSize(6);
+        } else {
+          assertThat(unicodeRanges).hasSize(1);
+          assertThat(unicodeRanges.iterator().next()).isSameAs(table);
+        }
+      }
+
+      // Unicode-folded 'i', 'k', and 's' still deduplicate within a program and match full orbits.
+      Pattern iks = Pattern.compile("iikkss", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+      assertThat(distinctCharClassRanges(iks.prog(), iks.flatProg())).hasSize(3);
+      assertThat(iks.matcher("\u0130\u0131k\u212As\u017F").matches()).isTrue();
+
+      // Adjacent non-letter pairs and mismatched shapes must not reuse ASCII letter fold tables.
+      int[] tableA =
+          distinctCharClassRanges(Pattern.compile("a", Pattern.CASE_INSENSITIVE).prog())
+              .iterator()
+              .next();
+      for (String regex : List.of("[@`]", "[\\[{]", "[A-Ba-a]", "[Ab]", "[Aa-b]")) {
+        Set<int[]> ranges = distinctCharClassRanges(Pattern.compile(regex).prog());
+        assertThat(ranges).as(regex).hasSize(1);
+        assertThat(ranges.iterator().next()).isNotSameAs(tableA);
+      }
+      assertThat(Pattern.compile("[@`]").matcher("@").matches()).isTrue();
+      assertThat(Pattern.compile("[@`]").matcher("A").matches()).isFalse();
+      assertThat(Pattern.compile("[\\[{]").matcher("{").matches()).isTrue();
+      assertThat(Pattern.compile("[\\[{]").matcher("z").matches()).isFalse();
+      assertThat(Pattern.compile("[A-Ba-a]").matcher("b").matches()).isFalse();
+      assertThat(Pattern.compile("[Ab]").matcher("a").matches()).isFalse();
+      assertThat(Pattern.compile("[Aa-b]").matcher("B").matches()).isFalse();
+
+      // Independent case-insensitive alternations share every ASCII-folded range array.
+      StringBuilder alt = new StringBuilder();
+      String[] stems = {"alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel"};
+      for (int i = 0; i < 50; i++) {
+        if (i > 0) {
+          alt.append('|');
+        }
+        alt.append((char) ('a' + (i % 26))).append(stems[i % stems.length]).append(i);
+      }
+      Pattern altA = Pattern.compile(alt.toString(), Pattern.CASE_INSENSITIVE);
+      Pattern altB = Pattern.compile(alt.toString(), Pattern.CASE_INSENSITIVE);
+      Set<int[]> rangesA = distinctCharClassRanges(altA.prog(), altA.flatProg());
+      Set<int[]> rangesB =
+          distinctCharClassRanges(altB.prog(), altB.flatProg(), altB.flatReverseDfaProg());
+      assertThat(countInstOp(altA.prog(), InstOp.CHAR_CLASS)).isGreaterThan(100);
+      assertThat(rangesA).hasSizeBetween(1, 26);
+      assertThat(rangesB).hasSameSizeAs(rangesA).allMatch(rangesA::contains);
+    }
+
+    @Test
+    void enginesDoNotMutateSharedCharClassRanges() {
+      Pattern pattern = Pattern.compile("(?U)\\b\\w{3,}\\b");
+      int[] shared = distinctCharClassRanges(pattern.prog()).iterator().next();
+      int[] snapshot = Arrays.copyOf(shared, shared.length);
+
+      assertThat(pattern.matcher("abc_é").matches()).isTrue();
+      assertThat(pattern.matcher("--- αβγ ---").find()).isTrue();
+      assertThat(pattern.matcher("a").matches()).isFalse();
+      assertThat(fullMatch(pattern.prog(), "abc_é")).isTrue();
+      assertThat(
+              BitState.search(
+                  pattern.prog(), "abc_é", true, false, true, pattern.prog().numCaptures()))
+          .isNotNull();
+      assertThat(pattern.flatReverseDfaProg()).isNotNull();
+      assertThat(pattern.descriptor()).isNotNull();
+      assertThat(shared).containsExactly(snapshot);
+
+      Pattern asciiCi = Pattern.compile("abc", Pattern.CASE_INSENSITIVE);
+      List<int[]> refs = List.copyOf(distinctCharClassRanges(asciiCi.prog()));
+      List<int[]> snapshots = refs.stream().map(int[]::clone).toList();
+      assertThat(asciiCi.matcher("AbC").matches()).isTrue();
+      assertThat(asciiCi.matcher("xxABCyy").find()).isTrue();
+      assertThat(fullMatch(asciiCi.prog(), "AbC")).isTrue();
+      assertThat(
+              BitState.search(
+                  asciiCi.prog(), "AbC", true, false, true, asciiCi.prog().numCaptures()))
+          .isNotNull();
+      assertThat(asciiCi.flatReverseDfaProg()).isNotNull();
+      for (int i = 0; i < refs.size(); i++) {
+        assertThat(refs.get(i)).containsExactly(snapshots.get(i));
+      }
     }
   }
 
@@ -510,6 +702,30 @@ class CompilerTest {
     assertThat(found)
         .withFailMessage("Expected instruction op %s not found in prog:\n%s", op, prog.dump())
         .isTrue();
+  }
+
+  private static Set<int[]> distinctCharClassRanges(Prog... progs) {
+    Set<int[]> distinct = Collections.newSetFromMap(new IdentityHashMap<>());
+    for (Prog prog : progs) {
+      if (prog == null) {
+        continue;
+      }
+      for (int i = 0; i < prog.size(); i++) {
+        Inst inst = prog.inst(i);
+        if (inst.op == InstOp.CHAR_CLASS) {
+          distinct.add(inst.ranges);
+        }
+      }
+    }
+    return distinct;
+  }
+
+  private static int totalRangeInts(Set<int[]> arrays) {
+    int total = 0;
+    for (int[] array : arrays) {
+      total += array.length;
+    }
+    return total;
   }
 
   private static int countInstOp(Prog prog, InstOp op) {

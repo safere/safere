@@ -259,6 +259,7 @@ final class ReverseInnerSearch {
    * @param startPlan the pattern's start plan
    * @param patternRejection the first failing pattern-level gate, or null when all pass
    */
+  @ColdPath("Compile time.")
   static Analysis analyze(
       Regexp simplified, MultiAnchorDescriptor.StartPlan startPlan, Rejection patternRejection) {
     StartPlanKind startPlanKind = startPlanKind(startPlan);
@@ -793,6 +794,7 @@ final class ReverseInnerSearch {
    * whose prefix satisfies the leftmost-first condition. Sets {@code sawCandidate[0]} when some run
    * was considered.
    */
+  @ColdPath("Compile time.")
   private static Pivot choosePivot(
       List<Regexp> elements, String planLiteral, boolean[] sawCandidate) {
     if (elements.size() < 2) {
@@ -1129,6 +1131,7 @@ final class ReverseInnerSearch {
    * Returns {@code {min, max}} ({@code max} is {@link Integer#MAX_VALUE} when unbounded) when the
    * prefix is a repetition of one leaf, or null.
    */
+  @ColdPath("Compile time.")
   private static int[] walkBounds(List<Regexp> prefix) {
     if (prefix.size() == 1) {
       Regexp e = unwrap(prefix.getFirst());

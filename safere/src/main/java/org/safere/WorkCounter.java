@@ -16,6 +16,7 @@ final class WorkCounter {
     private long programPreparationUnits;
     private long captureMaskEdges;
     private long forwardDfaSteps;
+    private long reverseDfaSteps;
     private long innerLiteralProbes;
     private long startScanCalls;
     private long startSkippedUnits;
@@ -41,12 +42,14 @@ final class WorkCounter {
    * Deterministic DFA construction, cache-reset, and uncached-transition work in a task. {@code
    * dfaUncachedSteps} counts position-dependent transitions routed through {@code
    * Dfa.computeNextOrReset} (not cache misses that populate the transition table). {@code
-   * totalWork()} sums general work units, cached forward DFA steps, state build units, and cleared
-   * flat-table cells (excluding {@code analyzeStateAcceleration} probe passes).
+   * totalWork()} sums general work units, forward DFA steps, unbounded reverse DFA steps, state
+   * build units, and cleared flat-table cells (excluding {@code analyzeStateAcceleration} probe
+   * passes).
    */
   record DfaWork(
       long units,
       long forwardDfaSteps,
+      long reverseDfaSteps,
       long dfaStateBuilds,
       long dfaBuildUnits,
       long dfaResets,
@@ -55,7 +58,7 @@ final class WorkCounter {
       long dfaClearCells,
       long dfaUncachedSteps) {
     long totalWork() {
-      return units + forwardDfaSteps + dfaBuildUnits + dfaClearCells;
+      return units + forwardDfaSteps + reverseDfaSteps + dfaBuildUnits + dfaClearCells;
     }
   }
 
@@ -69,6 +72,26 @@ final class WorkCounter {
 
   record StartAccelerationWork(
       long calls, long skippedUnits, long quarantines, int largestQuarantine) {}
+
+  /**
+   * Deterministic counter snapshot for a single task, used for bound and charge checks. On
+   * multibyte UTF-8 inputs, {@code Utf8InputScanner.decodeForward} and {@code decodeBackward} also
+   * record into {@code units}, so {@link #total()} includes scanner decode work alongside DFA
+   * steps.
+   */
+  record Breakdown(
+      long units,
+      long forwardDfaSteps,
+      long reverseDfaSteps,
+      long innerLiteralProbes,
+      long startScanCalls,
+      long startSkippedUnits,
+      long reverseInnerUnits) {
+    /** Returns the combined per-step work metric across general units and DFA steps. */
+    long total() {
+      return units + forwardDfaSteps + reverseDfaSteps;
+    }
+  }
 
   static long countCaptureMaskEdgesForTesting(Runnable task) {
     return count(task).captureMaskEdges;
@@ -102,6 +125,18 @@ final class WorkCounter {
     return counter.units + counter.forwardDfaSteps;
   }
 
+  static Breakdown countAllForTesting(Runnable task) {
+    Counter counter = count(task);
+    return new Breakdown(
+        counter.units,
+        counter.forwardDfaSteps,
+        counter.reverseDfaSteps,
+        counter.innerLiteralProbes,
+        counter.startScanCalls,
+        counter.startSkippedUnits,
+        counter.reverseInnerUnits);
+  }
+
   static long countForwardDfaStepsForTesting(Runnable task) {
     return count(task).forwardDfaSteps;
   }
@@ -110,6 +145,17 @@ final class WorkCounter {
     Counter counter = COUNTER.get();
     if (counter != null) {
       counter.forwardDfaSteps++;
+    }
+  }
+
+  static long countReverseDfaStepsForTesting(Runnable task) {
+    return count(task).reverseDfaSteps;
+  }
+
+  static void recordReverseDfaStep() {
+    Counter counter = COUNTER.get();
+    if (counter != null) {
+      counter.reverseDfaSteps++;
     }
   }
 
@@ -190,6 +236,7 @@ final class WorkCounter {
     return new DfaWork(
         counter.units,
         counter.forwardDfaSteps,
+        counter.reverseDfaSteps,
         counter.dfaStateBuilds,
         counter.dfaBuildUnits,
         counter.dfaResets,

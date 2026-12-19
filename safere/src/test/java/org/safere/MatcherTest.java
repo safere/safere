@@ -672,8 +672,8 @@ class MatcherTest {
     }
 
     @Test
-    @DisplayName("find() keyword alternation fast path matches JDK across case and punctuation")
-    void findKeywordAlternationFastPathMatchesJdk() {
+    @DisplayName("find() keyword alternation matches JDK across case and punctuation")
+    void findKeywordAlternationMatchesJdk() {
       assertAllFindsMatchJdk(
           "(?i)\\b(error|warning|timeout|failed)\\b",
           "Info: Warning, request failed after TIMEOUT; ERROR-rate ignored");

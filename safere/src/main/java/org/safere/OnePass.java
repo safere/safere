@@ -161,6 +161,7 @@ final class OnePass {
    * pattern is not one-pass, exceeds the capture group limit, or exceeds the transition-table
    * memory budget.
    */
+  @ColdPath("Compile time.")
   static OnePass build(Prog prog) {
     // Packed actions carry text predicates only; matcher-history assertions use exact engines.
     if (prog.start() == 0 || prog.hasPreviousMatchEnd()) {
@@ -586,6 +587,12 @@ final class OnePass {
         text, startPos, endPos, endMatch, nsubmatch, reuseGroups, scratchCap, graphemeContext);
   }
 
+  @MaxBytecodeSize(
+      value = 840,
+      reason =
+          "Loop root: the one-pass search loop, compiled on its own. Its compiled layout is tuned,"
+              + " so this cap leaves about 3% of headroom. A/B OnePass matches() and capture rows"
+              + " before raising this.")
   private int[] search(
       InputScanner text,
       int startPos,
@@ -616,6 +623,9 @@ final class OnePass {
     // Main loop: process characters from startPos to endPos-1.  The match check at endPos is
     // handled after the loop to avoid a redundant pos >= endPos comparison on every iteration.
     while (pos < endPos) {
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record();
+      }
       // Check match condition at current state BEFORE consuming next character.
       boolean shouldCopy = false;
       if (!endMatch && (!anchorEnd || pos == dollarPos)) {
@@ -790,6 +800,9 @@ final class OnePass {
     int stateOffset = 0;
     int pos = startPos;
     while (pos < endPos) {
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record();
+      }
       char ch = text.charAt(pos);
       int nextPos = pos + 1;
       int cls;
@@ -838,39 +851,6 @@ final class OnePass {
   /** Returns flags exact on every bit some action tests; see {@link #build(Prog)}. */
   private int emptyFlags(InputScanner text, int pos, GraphemeSupport.Context context) {
     return Nfa.emptyFlags(text, pos, hasGraphemeSemantics, context, testsWordFlags, testsTextFlags);
-  }
-
-  /**
-   * Unanchored search: scans from {@code startPos} through the text, trying an anchored OnePass
-   * match at each position. Returns the first (leftmost) match found, with longest-match (greedy)
-   * semantics at that position.
-   *
-   * @param text the full input text
-   * @param startPos first position to try
-   * @param searchLimit upper bound on start positions to try
-   * @param nsubmatch number of submatch groups to track (including group 0)
-   * @return submatch positions relative to {@code text}, or null if no match
-   */
-  int[] searchUnanchored(String text, int startPos, int searchLimit, int nsubmatch) {
-    return searchUnanchored(new StringInputScanner(text), startPos, searchLimit, nsubmatch);
-  }
-
-  int[] searchUnanchored(InputScanner text, int startPos, int searchLimit, int nsubmatch) {
-    int textLen = text.length();
-    int limit = Math.min(searchLimit, textLen) + 1;
-    GraphemeSupport.Context graphemeContext =
-        GraphemeSupport.Context.create(text, hasGraphemeSemantics);
-    for (int start = startPos; start < limit; start++) {
-      int[] result = search(text, start, textLen, false, nsubmatch, null, null, graphemeContext);
-      if (result != null) {
-        return result;
-      }
-      // Advance to next code point boundary.
-      if (start < textLen) {
-        start = InputScanner.position(text.decodeForward(start)) - 1;
-      }
-    }
-    return null;
   }
 
   /** Maps a code point to its equivalence class index. */

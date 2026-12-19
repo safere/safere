@@ -13,10 +13,8 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MutableCallSite;
 import java.lang.ref.SoftReference;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Deque;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
@@ -52,6 +50,8 @@ public final class Pattern implements Serializable {
   private static final int END_ANCHORED_SEARCH_FALLBACK = -2;
   static final int END_ANCHORED_SEARCH_DEFERRED = -3;
   private static final int MIN_END_ANCHORED_PROBE_UNITS = 64;
+  // Cap reverse tail probes for (?s).*R.* so large patterns stay bounded on non-tail matches.
+  private static final int MAX_WHOLE_INPUT_PROBE_UNITS = 256;
   // Short inputs retain the forward path to avoid reverse-search setup overhead.
   private static final int MIN_REVERSE_FIRST_LEN = 1024;
 
@@ -204,6 +204,34 @@ public final class Pattern implements Serializable {
   private final transient FindPlan findPlan;
 
   /**
+   * True when the pattern has top-level shape {@code (?s).*R.*} (greedy or lazy leading {@code .*},
+   * greedy trailing {@code .*}) and supports the forward DFA, so any unanchored match from {@code
+   * searchFrom} spans {@code [searchFrom, length)} and only existence needs to be decided.
+   */
+  private final transient boolean wholeInputOnMatch;
+
+  /**
+   * True when {@link #wholeInputOnMatch} is set and the leading {@code (?s).*} is greedy and
+   * uncaptured, so inner captures can be resolved from the rightmost start of {@code R.*}.
+   */
+  private final transient boolean wholeInputGreedyLeading;
+
+  /** Start accelerator derived from the inner {@code R} of a {@code (?s).*R.*} existence search. */
+  private final transient StringStartAccelerator existenceStringAccelerator;
+
+  /** UTF-8 counterpart of {@link #existenceStringAccelerator}. */
+  private final transient Utf8StartAccelerator existenceUtf8Accelerator;
+
+  /**
+   * {@code findPlan.stringReject()} with filters already covered by {@link
+   * #existenceStringAccelerator} removed, used when that accelerator runs.
+   */
+  private final transient RejectPrefilter existenceStringReject;
+
+  /** UTF-8 counterpart of {@link #existenceStringReject}. */
+  private final transient RejectPrefilter existenceUtf8Reject;
+
+  /**
    * OnePass analysis results, computed during construction when eligible analysis can support
    * {@code find()} or capture extraction, otherwise on first request. Holds the OnePass automaton
    * and derived flags ({@code canOnePassFind}, {@code canOnePassSubmatch}).
@@ -347,6 +375,7 @@ public final class Pattern implements Serializable {
     static final ShiftDfaAnalysis DISABLED = new ShiftDfaAnalysis(null);
   }
 
+  @ColdPath("Compile time.")
   private Pattern(
       String pattern,
       int flags,
@@ -528,6 +557,47 @@ public final class Pattern implements Serializable {
                 && !prog.anchorStart()
                 && stringStartAccelerator != null
                 && utf8StartAccelerator != null);
+    Regexp wholeInner = extractWholeInputInner(prepared.simplifiedSource());
+    this.wholeInputOnMatch =
+        wholeInner != null
+            && forwardDfaSupported
+            && !prog.hasPreviousMatchEnd()
+            && !prog.anchorStart()
+            && !prog.anchorEnd()
+            && !prog.hasGraphemeSemantics()
+            && !prog.searchesEveryUtf16Unit()
+            && prog.numLoopRegs() == 0;
+    this.wholeInputGreedyLeading =
+        this.wholeInputOnMatch && isWholeInputGreedyLeading(prepared.simplifiedSource());
+    StringStartAccelerator existenceStrAcc = null;
+    Utf8StartAccelerator existenceUtf8Acc = null;
+    RejectPrefilter existenceStrRej = this.findPlan.stringReject();
+    RejectPrefilter existenceUtf8Rej = this.findPlan.utf8Reject();
+    if (this.wholeInputOnMatch
+        && (this.stringStartAccelerator == null || this.utf8StartAccelerator == null)) {
+      Regexp factoredInner = MultiAnchorCompiler.factorAlternationsForLanguage(wholeInner);
+      MultiAnchorDescriptor innerDesc =
+          MultiAnchorCompiler.compile(factoredInner, flags, prog.hasWordBoundary());
+      if (innerDesc != null && !FindPlan.isWideLeadingExpansion(innerDesc.startPlan())) {
+        if (this.stringStartAccelerator == null) {
+          existenceStrAcc =
+              StringStartAccelerator.create(
+                  innerDesc, prog.hasWordBoundary(), false, MatchDescriptor.NONE);
+          existenceStrRej = filterExistenceStringReject(existenceStrRej, existenceStrAcc);
+        }
+        if (this.utf8StartAccelerator == null) {
+          existenceUtf8Acc =
+              Utf8StartAccelerator.create(
+                  innerDesc, prog.hasWordBoundary(), prog.lineStartUnixLines());
+          existenceUtf8Rej =
+              filterExistenceUtf8Reject(existenceUtf8Rej, existenceUtf8Acc, innerDesc);
+        }
+      }
+    }
+    this.existenceStringAccelerator = existenceStrAcc;
+    this.existenceUtf8Accelerator = existenceUtf8Acc;
+    this.existenceStringReject = existenceStrRej;
+    this.existenceUtf8Reject = existenceUtf8Rej;
     this.reverseInnerSearch =
         ReverseInnerSearch.compile(
             prepared.simplifiedSource(),
@@ -586,7 +656,7 @@ public final class Pattern implements Serializable {
    * needs them.
    *
    * <ul>
-   *   <li>Literal, literal-alternation and keyword runners can search without it. A dense literal
+   *   <li>Literal and literal-alternation runners can search without it. A dense literal
    *       alternation can build it on demand when the search hands off to the DFA.
    *   <li>The single-class runner searches without it when the pattern is a single character class.
    *   <li>The start-anchored OnePass runner runs OnePass on inputs up to {@link
@@ -595,9 +665,9 @@ public final class Pattern implements Serializable {
    * </ul>
    *
    * <p>Operations that build the forward DFA on first use for these patterns include region
-   * searches, {@code matches()} and {@code lookingAt()} on keyword patterns, {@code asPredicate()}
-   * and {@code find(Utf8Input)} on single-class and OnePass patterns, {@code replaceAll()} and
-   * {@code split()} on OnePass patterns, and OnePass searches over longer inputs.
+   * searches, {@code asPredicate()} and {@code find(Utf8Input)} on single-class and OnePass
+   * patterns, {@code replaceAll()} and {@code split()} on OnePass patterns, and OnePass searches
+   * over longer inputs.
    *
    * <p>This runs before the default runner is wrapped for the reverse-inner search, which uses the
    * forward DFA. That search never applies to these runners: it requires an unaccelerated start
@@ -610,8 +680,7 @@ public final class Pattern implements Serializable {
       runner = lazyShiftDfa.fallback();
     }
     if (runner instanceof Matcher.LiteralPreparedRunner
-        || runner instanceof Matcher.LiteralAlternationPreparedRunner
-        || runner instanceof Matcher.KeywordAlternationPreparedRunner) {
+        || runner instanceof Matcher.LiteralAlternationPreparedRunner) {
       return false;
     }
     if (runner instanceof Matcher.SingleCharClassPreparedRunner) {
@@ -636,7 +705,7 @@ public final class Pattern implements Serializable {
    * class scan table, if any; a single-class fast path for the same class shares its tables.
    */
   private static MatchDescriptor extractMatchDescriptor(
-      Regexp metadataAst, AstAnalysis astAnalysis, int flags, CharClassScanInfo leadingClass) {
+      Regexp metadataAst, AstAnalysis astAnalysis, CharClassScanInfo leadingClass) {
     LiteralResult literalMatchResult = extractLiteralMatch(metadataAst);
     String literalMatch = literalMatchResult.literal();
     boolean literalFoldCase = literalMatchResult.foldCase();
@@ -644,14 +713,9 @@ public final class Pattern implements Serializable {
     boolean hasUserCaptures = astAnalysis.hasUserCaptures();
     CharClassScanInfo singleCharClass =
         extractSingleCharClass(metadataAst, hasUserCaptures, leadingClass);
-    KeywordAlternation keywordAlternation = extractKeywordAlternation(metadataAst, flags);
     CharClassMatchInfo ccMatch = extractCharClassMatch(metadataAst, hasUserCaptures, leadingClass);
     int minMatchLength = astAnalysis.minMatchLength();
-    if (literalMatch == null
-        && singleCharClass == null
-        && keywordAlternation == null
-        && ccMatch == null
-        && minMatchLength <= 0) {
+    if (literalMatch == null && singleCharClass == null && ccMatch == null && minMatchLength <= 0) {
       return MatchDescriptor.NONE;
     }
     return new MatchDescriptor(
@@ -659,7 +723,6 @@ public final class Pattern implements Serializable {
         literalFoldCase,
         literalUnicodeFold,
         singleCharClass,
-        keywordAlternation,
         ccMatch,
         minMatchLength);
   }
@@ -749,7 +812,6 @@ public final class Pattern implements Serializable {
     return compileInternal(
         regex,
         effectiveFlags,
-        effectiveFlags,
         parseFlags,
         maxInst,
         false,
@@ -766,7 +828,6 @@ public final class Pattern implements Serializable {
     Pattern result =
         compileInternal(
             regex,
-            flags,
             effectiveFlags,
             parseFlags,
             Compiler.DEFAULT_MAX_INST,
@@ -779,7 +840,6 @@ public final class Pattern implements Serializable {
 
   private static Pattern compileInternal(
       String regex,
-      int flags,
       int effectiveFlags,
       int parseFlags,
       int maxInst,
@@ -807,10 +867,7 @@ public final class Pattern implements Serializable {
         MultiAnchorCompiler.compile(metadataAst, effectiveFlags, compiled.hasWordBoundary());
     MatchDescriptor matchDescriptor =
         extractMatchDescriptor(
-            metadataAst,
-            astAnalysis,
-            flags,
-            multiAnchor != null ? multiAnchor.charClassPrefix() : null);
+            metadataAst, astAnalysis, multiAnchor != null ? multiAnchor.charClassPrefix() : null);
     boolean startsWithGcb =
         compiled.hasGraphemeSemantics() && startsWithGraphemeClusterBoundary(metadataAst);
     if (compiled.hasGraphemeSemantics()) {
@@ -1016,6 +1073,12 @@ public final class Pattern implements Serializable {
         >= 0;
   }
 
+  @MaxBytecodeSize(
+      value = 424,
+      reason =
+          "Entry: find(Utf8Input) without diagnostics, once per call. Its compiled code is"
+              + " sensitive to its bytecode size, so the cap is its current size. A/B UTF-8 find"
+              + " rows before raising this.")
   boolean findWithoutDiagnostics(Utf8InputScanner scanner) {
     int length = scanner.length();
     if (matchDescriptor.minMatchLength() > 0 && length < matchDescriptor.minMatchLength()) {
@@ -1023,10 +1086,6 @@ public final class Pattern implements Serializable {
     }
     if (literalMatchUtf8 != null && !literalFoldCase()) {
       return findLiteralMatch(scanner);
-    }
-    if (enginePathOptions.keywordAlternationFastPath()
-        && matchDescriptor.keywordAlternation() != null) {
-      return matchDescriptor.keywordAlternation().find(scanner, 0) >= 0;
     }
     if (prog.anchorStart()) {
       if (anchoredPrefixUtf8 != null) {
@@ -1049,6 +1108,9 @@ public final class Pattern implements Serializable {
     }
     if (endAnchoredStart >= 0 && findAt(scanner, endAnchoredStart)) {
       return true;
+    }
+    if (wholeInputOnMatch) {
+      return findWholeInputWithoutDiagnostics(scanner, length);
     }
     RejectPrefilter findRejectPrefilter = findPlan.utf8Reject();
     int rejectMode = findPlan.rejectMode(findRejectPrefilter, length, true);
@@ -1106,6 +1168,58 @@ public final class Pattern implements Serializable {
         != null;
   }
 
+  private boolean findWholeInputWithoutDiagnostics(Utf8InputScanner scanner, int length) {
+    RejectPrefilter findRejectPrefilter = findPlan.utf8Reject();
+    if (probeWholeInputTail(scanner, null, 0, findRejectPrefilter, null)) {
+      return true;
+    }
+    boolean useStartAcceleration = enginePathOptions.startAcceleration();
+    if (useStartAcceleration && existenceUtf8Accelerator != null) {
+      findRejectPrefilter = existenceUtf8Reject;
+    }
+    int rejectMode = findPlan.rejectMode(findRejectPrefilter, length, true);
+    if (rejectMode == FindPlan.REJECT_FIRST
+        && findRejectPrefilter.canReject(null, scanner, 0, enginePathOptions)) {
+      return false;
+    }
+    int searchStart = 0;
+    boolean startPositionPreselected = false;
+    if (useStartAcceleration && utf8StartAccelerator != null) {
+      searchStart = findNextUtf8StartCandidate(scanner, null);
+      startPositionPreselected = true;
+    } else if (useStartAcceleration && existenceUtf8Accelerator != null) {
+      searchStart = findExistenceUtf8Candidate(scanner, 0, null);
+      startPositionPreselected = true;
+    }
+    if (startPositionPreselected
+        && (searchStart < 0
+            || (FindPlan.rejectsTail(rejectMode, length - searchStart)
+                && findRejectPrefilter.canRejectTail(
+                    null, scanner, searchStart, enginePathOptions)))) {
+      return false;
+    }
+    Dfa.SearchResult result =
+        forwardExistenceDfa()
+            .searchExists(
+                scanner, searchStart, false, startPositionPreselected, AdaptiveBackoff.NEUTRAL);
+    if (result != null) {
+      return result.matched();
+    }
+    return Nfa.search(
+            nfaProg(prog),
+            scanner,
+            searchStart,
+            length,
+            length,
+            0,
+            Nfa.Anchor.UNANCHORED,
+            Nfa.MatchKind.FIRST_MATCH,
+            0,
+            null)
+        != null;
+  }
+
+  @ColdPath("Runs only with diagnostics enabled.")
   private boolean findWithDiagnostics(Utf8InputScanner scanner, DiagnosticAccumulator diagnostics) {
     int length = scanner.length();
     if (matchDescriptor.minMatchLength() > 0 && length < matchDescriptor.minMatchLength()) {
@@ -1115,12 +1229,6 @@ public final class Pattern implements Serializable {
     if (literalMatchUtf8 != null && !literalFoldCase()) {
       boolean matched = findLiteralMatch(scanner);
       diagnostics.boundary(MatchStrategy.LITERAL);
-      return matched;
-    }
-    if (enginePathOptions.keywordAlternationFastPath()
-        && matchDescriptor.keywordAlternation() != null) {
-      boolean matched = matchDescriptor.keywordAlternation().find(scanner, 0) >= 0;
-      diagnostics.boundary(MatchStrategy.KEYWORD);
       return matched;
     }
     if (literalAlternation != null && enginePathOptions.literalFastPaths()) {
@@ -1163,6 +1271,15 @@ public final class Pattern implements Serializable {
       return true;
     }
     RejectPrefilter findRejectPrefilter = findPlan.utf8Reject();
+    if (wholeInputOnMatch) {
+      if (probeWholeInputTail(scanner, null, 0, findRejectPrefilter, diagnostics)) {
+        diagnostics.boundary(MatchStrategy.DFA);
+        return true;
+      }
+      if (enginePathOptions.startAcceleration() && existenceUtf8Accelerator != null) {
+        findRejectPrefilter = existenceUtf8Reject;
+      }
+    }
     int rejectMode = findPlan.rejectMode(findRejectPrefilter, length, true);
     if (rejectMode == FindPlan.REJECT_FIRST
         && rejectsWithDiagnostics(findRejectPrefilter, scanner, 0, diagnostics)) {
@@ -1174,6 +1291,17 @@ public final class Pattern implements Serializable {
         && utf8StartAccelerator != null
         && !prog.anchorStart()) {
       searchStart = findNextUtf8StartCandidate(scanner, diagnostics);
+      if (searchStart < 0
+          || (FindPlan.rejectsTail(rejectMode, length - searchStart)
+              && rejectsTailWithDiagnostics(
+                  findRejectPrefilter, scanner, searchStart, diagnostics))) {
+        return false;
+      }
+      startPositionPreselected = true;
+    } else if (wholeInputOnMatch
+        && enginePathOptions.startAcceleration()
+        && existenceUtf8Accelerator != null) {
+      searchStart = findExistenceUtf8Candidate(scanner, 0, diagnostics);
       if (searchStart < 0
           || (FindPlan.rejectsTail(rejectMode, length - searchStart)
               && rejectsTailWithDiagnostics(
@@ -1316,6 +1444,7 @@ public final class Pattern implements Serializable {
         speculative ? probeUnits : Integer.MAX_VALUE);
   }
 
+  @MaxBytecodeSize(value = 430, reason = "Entry: end-anchored start search, once per find().")
   private int searchEndAnchoredStart(
       Dfa reverse,
       InputScanner scanner,
@@ -1392,6 +1521,9 @@ public final class Pattern implements Serializable {
     return findAt(scanner, start, null);
   }
 
+  @MaxBytecodeSize(
+      value = 390,
+      reason = "Entry: find() dispatch from a start position, once per call.")
   private boolean findAt(InputScanner scanner, int start, DiagnosticAccumulator diagnostics) {
     int length = scanner.length();
     if (endAnchoredStartHasExactEnd(scanner)) {
@@ -1726,6 +1858,9 @@ public final class Pattern implements Serializable {
    * String literal, prefix and start-accelerator data. With diagnostics enabled, delegates to a
    * matcher so the reported operation is unchanged.
    */
+  @MaxBytecodeSize(
+      value = 580,
+      reason = "Entry: find() over a String without a Matcher, for asPredicate(), once per call.")
   private boolean findInString(String input) {
     if (!canFindWithoutMatcher() || SafeReMatchDiagnostics.isEnabled(diagnostics())) {
       return matcher(input).find();
@@ -1741,10 +1876,6 @@ public final class Pattern implements Serializable {
           : literalSearchPlan.indexOf(input, 0) >= 0;
     }
     StringInputScanner scanner = new StringInputScanner(input);
-    if (enginePathOptions.keywordAlternationFastPath()
-        && matchDescriptor.keywordAlternation() != null) {
-      return matchDescriptor.keywordAlternation().find(scanner, 0) >= 0;
-    }
     if (prog.anchorStart()) {
       if (anchoredPrefixUtf8 != null) {
         if (!input.startsWith(anchoredPrefix)) {
@@ -1762,6 +1893,9 @@ public final class Pattern implements Serializable {
     }
     if (endAnchoredStart >= 0 && findAt(scanner, endAnchoredStart)) {
       return true;
+    }
+    if (wholeInputOnMatch) {
+      return findWholeInputInString(scanner, input, length);
     }
     RejectPrefilter findRejectPrefilter = findPlan.stringReject();
     int rejectMode = findPlan.rejectMode(findRejectPrefilter, length, true);
@@ -1801,6 +1935,61 @@ public final class Pattern implements Serializable {
                 prog.anchorStart(),
                 startPositionPreselected,
                 AdaptiveBackoff.NEUTRAL);
+    if (result != null) {
+      return result.matched();
+    }
+    long literalMatch = findLiteralAlternationAfterDfa(scanner, searchStart);
+    if (literalMatch != LiteralAlternation.FALLBACK) {
+      return literalMatch != LiteralAlternation.NO_MATCH;
+    }
+    return Nfa.search(
+            nfaProg(prog),
+            scanner,
+            searchStart,
+            length,
+            length,
+            0,
+            Nfa.Anchor.UNANCHORED,
+            Nfa.MatchKind.FIRST_MATCH,
+            0,
+            null)
+        != null;
+  }
+
+  private boolean findWholeInputInString(StringInputScanner scanner, String input, int length) {
+    RejectPrefilter findRejectPrefilter = findPlan.stringReject();
+    if (probeWholeInputTail(scanner, input, 0, findRejectPrefilter, null)) {
+      return true;
+    }
+    boolean useStartAcceleration = enginePathOptions.startAcceleration();
+    if (useStartAcceleration && existenceStringAccelerator != null) {
+      findRejectPrefilter = existenceStringReject;
+    }
+    int rejectMode = findPlan.rejectMode(findRejectPrefilter, length, true);
+    if (rejectMode == FindPlan.REJECT_FIRST
+        && findRejectPrefilter.canReject(input, null, 0, enginePathOptions)) {
+      return false;
+    }
+    int searchStart = 0;
+    boolean startPositionPreselected = false;
+    if (useStartAcceleration && stringStartAccelerator != null) {
+      searchStart = findNextStringStartCandidate(scanner, input);
+      startPositionPreselected = true;
+    } else if (useStartAcceleration && existenceStringAccelerator != null) {
+      searchStart = findExistenceStringCandidate(scanner, input, 0, null);
+      startPositionPreselected = true;
+    }
+    if (startPositionPreselected
+        && (searchStart < 0
+            || (FindPlan.rejectsTail(rejectMode, length - searchStart)
+                && findRejectPrefilter.canRejectTail(
+                    input, null, searchStart, enginePathOptions)))) {
+      return false;
+    }
+    Dfa.SearchResult result =
+        forwardExistenceDfa()
+            .searchExists(
+                scanner, searchStart, false, startPositionPreselected, AdaptiveBackoff.NEUTRAL);
     if (result != null) {
       return result.matched();
     }
@@ -1942,12 +2131,6 @@ public final class Pattern implements Serializable {
 
     if (regionActive) {
       return Matcher.FallbackPreparedRunner.INSTANCE;
-    }
-
-    Pattern.KeywordAlternation keywordAlternation = matchDescriptor.keywordAlternation();
-    if (enginePathOptions.keywordAlternationFastPath() && keywordAlternation != null) {
-      return new Matcher.KeywordAlternationPreparedRunner(
-          keywordAlternation, prog.numCaptures(), prog.anchorStart());
     }
 
     Matcher.PreparedMatchRunner fallback =
@@ -2156,8 +2339,12 @@ public final class Pattern implements Serializable {
               MAX_DFA_STATES,
               forwardDfaSetup(),
               false,
-              dfaStartAcceleration() ? utf8StartAccelerator : null,
-              dfaStartAcceleration() ? stringStartAccelerator : null,
+              existenceUtf8Accelerator != null && enginePathOptions.startAcceleration()
+                  ? existenceUtf8Accelerator
+                  : (dfaStartAcceleration() ? utf8StartAccelerator : null),
+              existenceStringAccelerator != null && enginePathOptions.startAcceleration()
+                  ? existenceStringAccelerator
+                  : (dfaStartAcceleration() ? stringStartAccelerator : null),
               innerLiteralSearch,
               true);
       cache.forwardExistenceDfa = dfa;
@@ -2521,11 +2708,6 @@ public final class Pattern implements Serializable {
     return matchDescriptor;
   }
 
-  /** Returns case-insensitive keyword-alternation fast-path data, or {@code null}. */
-  KeywordAlternation keywordAlternation() {
-    return matchDescriptor.keywordAlternation();
-  }
-
   /** Returns AST metadata for whole-input rejection. */
   MultiAnchorDescriptor.RejectPlan rejectPlan() {
     return multiAnchor.rejectPlan();
@@ -2702,6 +2884,233 @@ public final class Pattern implements Serializable {
    */
   RejectPrefilter findRejectPrefilter() {
     return findPlan.stringReject();
+  }
+
+  boolean wholeInputOnMatch() {
+    return wholeInputOnMatch;
+  }
+
+  boolean wholeInputGreedyLeading() {
+    return wholeInputGreedyLeading;
+  }
+
+  StringStartAccelerator existenceStringAccelerator() {
+    return existenceStringAccelerator;
+  }
+
+  Utf8StartAccelerator existenceUtf8Accelerator() {
+    return existenceUtf8Accelerator;
+  }
+
+  RejectPrefilter existenceReject(boolean utf8) {
+    return utf8 ? existenceUtf8Reject : existenceStringReject;
+  }
+
+  private static RejectPrefilter filterExistenceStringReject(
+      RejectPrefilter reject, StringStartAccelerator accelerator) {
+    if (accelerator instanceof StringStartAccelerator.Literal literal) {
+      return RejectPrefilter.withoutCoveredByLiteral(reject, literal.prefix(), false);
+    }
+    if (accelerator instanceof StringStartAccelerator.CaseInsensitiveLiteral literal) {
+      return RejectPrefilter.withoutCoveredByLiteral(reject, literal.prefix(), true);
+    }
+    return reject;
+  }
+
+  private static RejectPrefilter filterExistenceUtf8Reject(
+      RejectPrefilter reject,
+      Utf8StartAccelerator accelerator,
+      MultiAnchorDescriptor innerDescriptor) {
+    if (accelerator instanceof Utf8StartAccelerator.Literal
+        && innerDescriptor.startPlan() instanceof MultiAnchorDescriptor.StartPlan.Literal literal
+        && !literal.foldCase()) {
+      return RejectPrefilter.withoutCoveredByLiteral(reject, literal.prefix(), false);
+    }
+    if (accelerator instanceof Utf8StartAccelerator.CaseInsensitiveLiteral literal) {
+      return RejectPrefilter.withoutCoveredByLiteral(reject, literal.prefix(), true);
+    }
+    return reject;
+  }
+
+  private static Regexp unwrapNonCap(Regexp re) {
+    Regexp node = re;
+    while (node != null
+        && (node.op == RegexpOp.NON_CAPTURE || (node.op == RegexpOp.CAPTURE && node.cap == 0))) {
+      node = node.sub();
+    }
+    return node;
+  }
+
+  private static boolean isAnyCharStar(Regexp re, boolean requireGreedy) {
+    Regexp node = unwrapNonCap(re);
+    if (node == null || node.op != RegexpOp.STAR || (requireGreedy && node.nonGreedy())) {
+      return false;
+    }
+    Regexp sub = unwrapNonCap(node.sub());
+    return sub != null && sub.op == RegexpOp.ANY_CHAR;
+  }
+
+  private static Regexp extractWholeInputInner(Regexp re) {
+    Regexp node = unwrapNonCap(re);
+    if (node == null || node.op != RegexpOp.CONCAT || node.nsub() < 2) {
+      return null;
+    }
+    if (!isAnyCharStar(node.subs.getFirst(), false) || !isAnyCharStar(node.subs.getLast(), true)) {
+      return null;
+    }
+    if (node.nsub() == 2) {
+      return Regexp.emptyMatch(node.flags);
+    }
+    if (node.nsub() == 3) {
+      return node.subs.get(1);
+    }
+    return Regexp.concat(node.subs.subList(1, node.nsub() - 1), node.flags);
+  }
+
+  private static boolean isWholeInputGreedyLeading(Regexp re) {
+    Regexp node = unwrapNonCap(re);
+    return node != null
+        && node.op == RegexpOp.CONCAT
+        && node.nsub() >= 2
+        && isAnyCharStar(node.subs.getFirst(), true)
+        && isAnyCharStar(node.subs.getLast(), true);
+  }
+
+  /**
+   * Finds the next UTF-8 candidate for {@link #existenceUtf8Accelerator} starting at {@code
+   * searchFrom}, skipping any non-boundary offset.
+   */
+  int findExistenceUtf8Candidate(
+      Utf8InputScanner scanner, int searchFrom, DiagnosticAccumulator diagnostics) {
+    MatchStrategy strategy =
+        diagnostics != null ? existenceUtf8Accelerator.policy().strategy() : null;
+    if (strategy != null) {
+      diagnostics.participate(strategy, StrategyRole.START_ACCELERATION);
+    }
+    int candidate =
+        Utf8StartAccelerator.findNextCandidate(existenceUtf8Accelerator, scanner, searchFrom);
+    while (candidate > searchFrom && !scanner.isCodePointBoundary(candidate)) {
+      candidate =
+          Utf8StartAccelerator.findNextCandidate(existenceUtf8Accelerator, scanner, candidate + 1);
+    }
+    if (candidate < 0 && strategy != null) {
+      diagnostics.boundary(strategy);
+    }
+    return candidate;
+  }
+
+  /**
+   * Finds the next UTF-16 candidate for {@link #existenceStringAccelerator} starting at {@code
+   * searchFrom}, skipping any interior surrogate offset.
+   */
+  int findExistenceStringCandidate(
+      InputScanner scanner, CharSequence text, int searchFrom, DiagnosticAccumulator diagnostics) {
+    MatchStrategy strategy =
+        diagnostics != null ? existenceStringAccelerator.policy().strategy() : null;
+    if (strategy != null) {
+      diagnostics.participate(strategy, StrategyRole.START_ACCELERATION);
+    }
+    boolean unixLines = prog.lineStartUnixLines();
+    int candidate =
+        StringStartAccelerator.findNextCandidate(
+            existenceStringAccelerator, text, searchFrom, unixLines);
+    while (candidate > searchFrom && !scanner.isCodePointBoundary(candidate)) {
+      candidate =
+          StringStartAccelerator.findNextCandidate(
+              existenceStringAccelerator, text, candidate + 1, unixLines);
+    }
+    if (candidate < 0 && strategy != null) {
+      diagnostics.boundary(strategy);
+    }
+    return candidate;
+  }
+
+  /**
+   * Runs a bounded reverse-DFA probe from the end of {@code scanner} for a {@code (?s).*R.*}
+   * pattern. Returns {@code true} only when a match starting at or after {@code searchFrom} is
+   * confirmed (verifying with the anchored forward existence DFA when the reverse language is not
+   * context-free); returns {@code false} to fall through to the full-input search.
+   */
+  @MaxBytecodeSize(
+      value = 450,
+      reason = "Entry: bounded reverse-DFA tail probe for (?s).*R.* patterns, once per find().")
+  boolean probeWholeInputTail(
+      InputScanner scanner,
+      String text,
+      int searchFrom,
+      RejectPrefilter reject,
+      DiagnosticAccumulator diagnostics) {
+    int length = scanner.length();
+    int remaining = length - searchFrom;
+    if (!wholeInputOnMatch
+        || remaining < MIN_REVERSE_FIRST_LEN
+        || !enginePathOptions.dfa()
+        || !enginePathOptions.reverseDfa()
+        || !canUseReverseDfa()
+        || !scanner.isCodePointBoundary(searchFrom)) {
+      return false;
+    }
+    Prog reverseProgram = flatReverseDfaProg();
+    if (reverseProgram == null
+        || reverseProgram.hasGraphemeSemantics()
+        || reverseProgram.numLoopRegs() != 0) {
+      return false;
+    }
+    int probeUnits =
+        (int)
+            Math.min(
+                remaining,
+                Math.min(
+                    MAX_WHOLE_INPUT_PROBE_UNITS,
+                    Math.max(MIN_END_ANCHORED_PROBE_UNITS, 4L * reverseProgram.size())));
+    if (reject != null) {
+      int tailStart = length - probeUnits;
+      while (tailStart > searchFrom && !scanner.isCodePointBoundary(tailStart)) {
+        tailStart--;
+      }
+      if (tailStart > searchFrom
+          && reject.canRejectBoundedSuffix(text, scanner, tailStart, enginePathOptions)) {
+        return false;
+      }
+    }
+    Dfa reverse = reverseDfa();
+    if (reverse == null) {
+      return false;
+    }
+    if (diagnostics != null) {
+      diagnostics.participate(MatchStrategy.DFA, StrategyRole.REJECT_PREFILTER);
+      diagnostics.incrementReverseDfaSearchCount();
+    }
+    Dfa.SearchResult rev =
+        reverse.doSearchReverse(scanner, length, searchFrom, true, false, probeUnits);
+    if (rev == null) {
+      if (diagnostics != null) {
+        diagnostics.decision(
+            MatchStrategy.DFA, StrategyDisposition.FALLBACK, StrategyReason.DFA_BUDGET_EXCEEDED);
+      }
+      return false;
+    }
+    if (!rev.matched()
+        || rev.ambiguous()
+        || rev.pos() < searchFrom
+        || (rev.pos() > searchFrom && !scanner.isCodePointBoundary(rev.pos()))) {
+      if (diagnostics != null && rev.scanLimitReached()) {
+        diagnostics.decision(
+            MatchStrategy.DFA, StrategyDisposition.FALLBACK, StrategyReason.WORK_BUDGET_EXCEEDED);
+      }
+      return false;
+    }
+    if (contextFreeReverseLanguage) {
+      return true;
+    }
+    if (diagnostics != null) {
+      diagnostics.participate(MatchStrategy.DFA, StrategyRole.CANDIDATE_VERIFICATION);
+      diagnostics.incrementForwardDfaSearchCount();
+    }
+    Dfa.SearchResult fwd =
+        forwardExistenceDfa()
+            .searchExists(scanner, rev.pos(), true, false, AdaptiveBackoff.NEUTRAL);
+    return fwd != null && fwd.matched();
   }
 
   /** Returns the find decisions shared by every find entry point. */
@@ -2902,6 +3311,7 @@ public final class Pattern implements Serializable {
     return result;
   }
 
+  @ColdPath("Compile time.")
   private PatternAnalysis buildPatternAnalysis() {
     EnumSet<PatternFeature> features = EnumSet.noneOf(PatternFeature.class);
     EnumSet<PatternCapability> capabilities = EnumSet.noneOf(PatternCapability.class);
@@ -2960,9 +3370,6 @@ public final class Pattern implements Serializable {
 
     if (matchDescriptor.charClassMatch() != null || matchDescriptor.singleCharClass() != null) {
       capabilities.add(PatternCapability.CHARACTER_CLASS_MATCH);
-    }
-    if (matchDescriptor.keywordAlternation() != null) {
-      capabilities.add(PatternCapability.KEYWORD_MATCH);
     }
     if (canOnePassPrimary()) {
       capabilities.add(PatternCapability.ONE_PASS_PRIMARY);
@@ -3170,288 +3577,6 @@ public final class Pattern implements Serializable {
     }
   }
 
-  /** Fast-path data for {@code (?i)\b(keyword|...)\b} and its greedy whole-input form. */
-  static final class KeywordAlternation {
-    final String[] keywords;
-    final AsciiBitmap firstAscii;
-    final boolean[] firstAsciiTable;
-    final int captureGroup;
-    final boolean unicodeWordBoundary;
-    final boolean greedyWholeInput;
-
-    KeywordAlternation(
-        String[] keywords,
-        AsciiBitmap firstAscii,
-        int captureGroup,
-        boolean unicodeWordBoundary,
-        boolean greedyWholeInput) {
-      this.keywords = keywords;
-      this.firstAscii = firstAscii;
-      this.firstAsciiTable = firstAscii.toBooleanArray();
-      this.captureGroup = captureGroup;
-      this.unicodeWordBoundary = unicodeWordBoundary;
-      this.greedyWholeInput = greedyWholeInput;
-    }
-
-    long find(InputScanner scanner, int startPos) {
-      int matchStart = Math.max(0, startPos);
-      if (greedyWholeInput) {
-        for (int position = scanner.length() - 1; position >= matchStart; position--) {
-          long match = matchAt(scanner, position);
-          if (match >= 0) {
-            return match;
-          }
-        }
-        return -1;
-      }
-      int position = matchStart;
-      while (position < scanner.length()) {
-        long match = matchAt(scanner, position);
-        if (match >= 0) {
-          return match;
-        }
-        int ascii = scanner.asciiAt(position);
-        position =
-            ascii >= 0 ? position + 1 : InputScanner.position(scanner.decodeForward(position));
-      }
-      return -1;
-    }
-
-    long matchAt(InputScanner scanner, int position) {
-      if (WorkCounterConfig.ENABLED) {
-        WorkCounter.record();
-      }
-      int first = scanner.asciiAt(position);
-      if (first < 0
-          || !firstAsciiTable[Ascii.toLowerCase(first)]
-          || !isWordBoundaryAt(scanner, position)) {
-        return -1;
-      }
-      for (String keyword : keywords) {
-        int end = position + keyword.length();
-        if (end <= scanner.length()
-            && matchesAsciiIgnoreCase(scanner, position, keyword)
-            && isWordBoundaryAt(scanner, end)) {
-          return ((long) position << 32) | (end & 0xFFFF_FFFFL);
-        }
-      }
-      return -1;
-    }
-
-    private boolean isWordBoundaryAt(InputScanner scanner, int position) {
-      boolean previousWord =
-          position > 0
-              && isBoundaryWordChar(scanner.codePointBefore(position), unicodeWordBoundary);
-      boolean nextWord =
-          position < scanner.length()
-              && isBoundaryWordChar(scanner.codePointAt(position), unicodeWordBoundary);
-      return previousWord != nextWord;
-    }
-
-    private static boolean matchesAsciiIgnoreCase(
-        InputScanner scanner, int position, String keyword) {
-      for (int index = 0; index < keyword.length(); index++) {
-        int input = scanner.asciiAt(position + index);
-        if (input < 0 || Ascii.toLowerCase(input) != keyword.charAt(index)) {
-          return false;
-        }
-      }
-      return true;
-    }
-
-    private static boolean isBoundaryWordChar(int codePoint, boolean unicodeWordBoundary) {
-      return unicodeWordBoundary ? Nfa.isUnicodeWordChar(codePoint) : Nfa.isWordChar(codePoint);
-    }
-
-    static int matchStart(long match) {
-      return (int) (match >>> 32);
-    }
-
-    static int matchEnd(long match) {
-      return (int) match;
-    }
-  }
-
-  private static KeywordAlternation extractKeywordAlternation(Regexp re, int patternFlags) {
-    if ((patternFlags & UNICODE_CASE) != 0) {
-      return null;
-    }
-
-    Regexp node = unwrapImplicitCapture(re);
-    if (node == null || node.op != RegexpOp.CONCAT) {
-      return null;
-    }
-    boolean greedyWholeInput = false;
-    int coreOffset = 0;
-    if (node.nsub() == 5
-        && isGreedyAnyCharStar(node.subs.getFirst())
-        && isGreedyAnyCharStar(node.subs.getLast())) {
-      greedyWholeInput = true;
-      coreOffset = 1;
-    } else if (node.nsub() != 3) {
-      return null;
-    }
-    Regexp before = unwrapImplicitCapture(node.subs.get(coreOffset));
-    Regexp middle = unwrapImplicitCapture(node.subs.get(coreOffset + 1));
-    Regexp after = unwrapImplicitCapture(node.subs.get(coreOffset + 2));
-    if (before == null
-        || before.op != RegexpOp.WORD_BOUNDARY
-        || after == null
-        || after.op != RegexpOp.WORD_BOUNDARY) {
-      return null;
-    }
-
-    int captureGroup = -1;
-    if (middle != null && middle.op == RegexpOp.CAPTURE && middle.cap > 0) {
-      captureGroup = middle.cap;
-      middle = unwrapImplicitCapture(middle.sub());
-    }
-    if (middle == null
-        || middle.op != RegexpOp.ALTERNATE
-        || middle.subs == null
-        || middle.subs.isEmpty()) {
-      return null;
-    }
-    if (hasOtherUserCaptures(middle, captureGroup)) {
-      return null;
-    }
-
-    String[] keywords = new String[middle.subs.size()];
-    AsciiBitmap.Builder firstAscii = new AsciiBitmap.Builder();
-    for (int i = 0; i < middle.subs.size(); i++) {
-      String keyword = extractAsciiCaseInsensitiveLiteral(middle.subs.get(i));
-      if (keyword == null || keyword.isEmpty()) {
-        return null;
-      }
-      keywords[i] = keyword;
-      firstAscii.add(keyword.charAt(0));
-    }
-
-    boolean beforeUnicodeWordBoundary = (before.flags & ParseFlags.UNICODE_CHAR_CLASS) != 0;
-    boolean afterUnicodeWordBoundary = (after.flags & ParseFlags.UNICODE_CHAR_CLASS) != 0;
-    if (beforeUnicodeWordBoundary != afterUnicodeWordBoundary) {
-      return null;
-    }
-    return new KeywordAlternation(
-        keywords, firstAscii.build(), captureGroup, beforeUnicodeWordBoundary, greedyWholeInput);
-  }
-
-  private static boolean isGreedyAnyCharStar(Regexp re) {
-    Regexp node = unwrapImplicitCapture(re);
-    return node != null
-        && node.op == RegexpOp.STAR
-        && !node.nonGreedy()
-        && node.sub().op == RegexpOp.ANY_CHAR;
-  }
-
-  private static boolean hasOtherUserCaptures(Regexp re, int allowedCapture) {
-    Deque<Regexp> stack = new ArrayDeque<>();
-    stack.push(re);
-    while (!stack.isEmpty()) {
-      Regexp node = stack.pop();
-      if (node.op == RegexpOp.CAPTURE && node.cap > 0 && node.cap != allowedCapture) {
-        return true;
-      }
-      if (node.subs != null) {
-        for (Regexp sub : node.subs) {
-          stack.push(sub);
-        }
-      }
-    }
-    return false;
-  }
-
-  private static Regexp unwrapImplicitCapture(Regexp re) {
-    Regexp node = re;
-    while (node != null && node.op == RegexpOp.CAPTURE && node.cap == 0) {
-      node = node.sub();
-    }
-    return node;
-  }
-
-  private static String extractAsciiCaseInsensitiveLiteral(Regexp re) {
-    Regexp node = unwrapImplicitCapture(re);
-    if (node == null) {
-      return null;
-    }
-    StringBuilder sb = new StringBuilder();
-    if (!appendAsciiCaseInsensitiveLiteral(node, sb)) {
-      return null;
-    }
-    return sb.toString();
-  }
-
-  private static boolean appendAsciiCaseInsensitiveLiteral(Regexp node, StringBuilder sb) {
-    node = unwrapImplicitCapture(node);
-    if (node == null) {
-      return false;
-    }
-    return switch (node.op) {
-      case CONCAT -> {
-        if (node.subs == null || node.subs.isEmpty()) {
-          yield false;
-        }
-        for (Regexp sub : node.subs) {
-          if (!appendAsciiCaseInsensitiveLiteral(sub, sb)) {
-            yield false;
-          }
-        }
-        yield true;
-      }
-      case LITERAL -> {
-        int cp = node.rune;
-        if (cp < 0 || cp >= 128 || !isAsciiLiteralKeywordChar(cp)) {
-          yield false;
-        }
-        if ((node.flags & ParseFlags.FOLD_CASE) == 0) {
-          yield false;
-        }
-        sb.append((char) Ascii.toLowerCase(cp));
-        yield true;
-      }
-      case LITERAL_STRING -> {
-        if (node.runes == null || node.runes.length == 0) {
-          yield false;
-        }
-        if ((node.flags & ParseFlags.FOLD_CASE) == 0) {
-          yield false;
-        }
-        for (int cp : node.runes) {
-          if (cp < 0 || cp >= 128 || !isAsciiLiteralKeywordChar(cp)) {
-            yield false;
-          }
-          sb.append((char) Ascii.toLowerCase(cp));
-        }
-        yield true;
-      }
-      case CHAR_CLASS -> {
-        int cp = asciiFoldedLiteralChar(node.charClass);
-        if (cp < 0) {
-          yield false;
-        }
-        sb.append((char) cp);
-        yield true;
-      }
-      default -> false;
-    };
-  }
-
-  private static boolean isAsciiLiteralKeywordChar(int cp) {
-    return Ascii.isWordChar(cp);
-  }
-
-  private static int asciiFoldedLiteralChar(CharClass cc) {
-    if (cc == null || cc.numRunes() != 2) {
-      return -1;
-    }
-    for (int cp = 'a'; cp <= 'z'; cp++) {
-      if (cc.contains(cp) && cc.contains(Ascii.toUpperCase(cp))) {
-        return cp;
-      }
-    }
-    return -1;
-  }
-
   private static Regexp firstMeaningfulNode(Regexp re) {
     Regexp node = unwrapCaptures(re);
     if (node == null) {
@@ -3488,6 +3613,7 @@ public final class Pattern implements Serializable {
    * <p>Sees through the implicit group-0 CAPTURE wrapper. Returns {@code null} if the pattern has
    * any user capture groups (the fast path only produces group 0).
    */
+  @ColdPath("Compile time.")
   private static CharClassMatchInfo extractCharClassMatch(
       Regexp re, boolean hasUserCaptures, CharClassScanInfo leadingClass) {
     Regexp node = re;
@@ -3627,6 +3753,7 @@ public final class Pattern implements Serializable {
    * patterns, returns the normalized lowercase version with {@code foldCase=true}, and sets {@code
    * unicodeFold=true} when Unicode simple-fold matching is required.
    */
+  @ColdPath("Compile time.")
   private static LiteralResult extractLiteralMatch(Regexp re) {
     Regexp node = re;
 

@@ -731,14 +731,45 @@ class SearchScalingRegressionTest {
   }
 
   @Test
-  void greedyKeywordAlternationSuccessNearEndIsConstantWorkForUtf8Input() {
+  void wholeInputKeywordAlternationSuccessNearEndAndEarlyIsConstantWorkAcrossRepresentations() {
     Pattern pattern = Pattern.compile("(?is).*\\b(you|your)\\b.*");
+    assertConstantWork(
+        size -> pattern.matcher("a".repeat(size) + " YOUR tail").find(),
+        "String whole-input near-end");
     assertConstantWork(
         size ->
             pattern
                 .matcher(Utf8Input.trusted(("a".repeat(size) + " YOUR tail").getBytes(UTF_8)))
                 .find(),
-        "UTF-8 keyword search");
+        "UTF-8 whole-input near-end");
+    assertConstantWork(
+        size -> pattern.find(Utf8Input.trusted(("a".repeat(size) + " YOUR tail").getBytes(UTF_8))),
+        "UTF-8 boolean whole-input near-end");
+    assertConstantWork(
+        size -> pattern.asPredicate().test("a".repeat(size) + " YOUR tail"),
+        "String predicate whole-input near-end");
+    assertConstantWork(
+        size -> pattern.matcher("YOUR " + "a".repeat(size)).find(), "String whole-input early");
+    assertConstantWork(
+        size ->
+            pattern.matcher(Utf8Input.trusted(("YOUR " + "a".repeat(size)).getBytes(UTF_8))).find(),
+        "UTF-8 whole-input early");
+    assertConstantWork(
+        size -> {
+          Matcher m = pattern.matcher("a".repeat(size) + " YOUR tail");
+          return m.find() && m.group(1).equals("YOUR");
+        },
+        "String whole-input near-end capture");
+  }
+
+  @Test
+  void wholeInputKeywordAlternationMissRemainsLinearAcrossRepresentations() {
+    Pattern pattern = Pattern.compile("(?is).*\\b(you|your)\\b.*");
+    assertFindAllWorkIsLinear(
+        size -> pattern.matcher("a ".repeat(size))::find, "String whole-input miss");
+    assertFindAllWorkIsLinear(
+        size -> pattern.matcher(Utf8Input.trusted("a ".repeat(size).getBytes(UTF_8)))::find,
+        "UTF-8 whole-input miss");
   }
 
   @Test
@@ -1564,11 +1595,11 @@ class SearchScalingRegressionTest {
     long work2000 = WorkCounter.countForTesting(() -> assertThat(find.test(2_000)).isTrue());
     long work10000 = WorkCounter.countForTesting(() -> assertThat(find.test(10_000)).isTrue());
 
-    assertThat(work2000).as("%s on short input", description).isPositive().isLessThan(200);
-    assertThat(work10000).as("%s on long input", description).isPositive().isLessThan(200);
+    assertThat(work2000).as("%s on short input", description).isPositive().isLessThan(1_000);
+    assertThat(work10000).as("%s on long input", description).isPositive().isLessThan(1_000);
     assertThat(work10000)
         .as("%s should not scale with the prefix", description)
-        .isLessThan(work2000 * 2);
+        .isLessThanOrEqualTo(work2000 * 2);
   }
 
   @Test

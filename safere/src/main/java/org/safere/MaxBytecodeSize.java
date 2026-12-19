@@ -25,6 +25,14 @@ import java.lang.annotation.Target;
  *
  * <p>Annotate only methods where inlining has been shown to matter, and give the evidence in {@link
  * #reason()}.
+ *
+ * <p>{@code BytecodeBudgetTest} requires the methods of its hot classes to stay at or below C2's
+ * {@code FreqInlineSize} (325 bytes). There, a {@link #value()} above 325 declares a method that is
+ * meant to be compiled on its own, such as a loop root or a once-per-operation entry; start its
+ * reason with {@code "Loop root: "} or {@code "Entry: "}. Set {@link #min()} to 326 for a method
+ * that must also stay above 325 bytes so that C2 keeps it out of line. A reason starting with
+ * {@code "Known FreqInlineSize cliff"} marks a method that should be inlined but is still too
+ * large; its budget is its current size and should only go down.
  */
 @Retention(RetentionPolicy.CLASS)
 @Target({ElementType.METHOD, ElementType.CONSTRUCTOR})

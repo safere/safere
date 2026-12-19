@@ -542,21 +542,6 @@ class PatternInternalTest {
   }
 
   @Test
-  void transparentGroupsPreserveKeywordAlternationAccelerator() {
-    Pattern p = Pattern.compile("(?i)\\b(?:error|warning)\\b");
-
-    assertThat(p.keywordAlternation()).isNotNull();
-  }
-
-  @Test
-  void greedyDotAllWrappersPreserveKeywordAlternationAccelerator() {
-    Pattern p = Pattern.compile("(?is).*\\b(you|your)\\b.*");
-
-    assertThat(p.keywordAlternation()).isNotNull();
-    assertThat(p.keywordAlternation().greedyWholeInput).isTrue();
-  }
-
-  @Test
   void replacementGroupConsumptionRecordsCaptureDemand() {
     Pattern pattern = Pattern.compile("(qu|[b-df-hj-np-tv-z]*)([a-z]+)");
 
@@ -1180,6 +1165,62 @@ class PatternInternalTest {
       assertThat(matcher.start()).isEqualTo(text.substring(0, at).getBytes(UTF_8).length);
     }
     assertThat(matcher.find()).isFalse();
+  }
+
+  /**
+   * find() of a literal pattern takes a different search for start-anchored, case-insensitive,
+   * Unicode case-insensitive, region and UTF-8 input; repeated find() must agree with the JDK on
+   * every one of them.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"needle", "^needle", "(?i)needle", "(?iu)sherlock", "\u00e9mile"})
+  void literalFindAgreesWithJdkOnEveryInputKind(String regex) {
+    Pattern pattern = Pattern.compile(regex);
+    assertThat(pattern.preparedMatchRunner(false))
+        .isInstanceOf(Matcher.LiteralPreparedRunner.class);
+    // s folds to U+017F, so (?iu)sherlock takes the Unicode case-folding search.
+    assertThat(pattern.matchDescriptor().literalUnicodeFold()).isEqualTo(regex.startsWith("(?iu)"));
+    java.util.regex.Pattern jdk = java.util.regex.Pattern.compile(regex);
+    String text =
+        "needle xNEEDLE \u017fherlock \u00c9MILE needl\u00e9 SHERLOCK \u00e9mile Needle needle"
+            + " \u00e9mil sherlock";
+    for (int[] region : new int[][] {{0, text.length()}, {1, text.length()}, {7, 41}}) {
+      int start = region[0];
+      int end = region[1];
+      List<Integer> expected = new ArrayList<>();
+      java.util.regex.Matcher jdkMatcher = jdk.matcher(text).region(start, end);
+      while (jdkMatcher.find()) {
+        expected.add(jdkMatcher.start());
+        expected.add(jdkMatcher.end());
+      }
+      List<Integer> actual = new ArrayList<>();
+      Matcher matcher = pattern.matcher(text);
+      if (start != 0 || end != text.length()) {
+        matcher.region(start, end);
+      }
+      while (matcher.find()) {
+        actual.add(matcher.start());
+        actual.add(matcher.end());
+      }
+      assertThat(actual).as("%s in region [%d, %d)", regex, start, end).isEqualTo(expected);
+
+      List<Integer> expectedBytes =
+          expected.stream().map(i -> text.substring(0, i).getBytes(UTF_8).length).toList();
+      List<Integer> actualBytes = new ArrayList<>();
+      Utf8Matcher utf8Matcher = pattern.matcher(Utf8Input.trusted(text.getBytes(UTF_8)));
+      if (start != 0 || end != text.length()) {
+        utf8Matcher.region(
+            text.substring(0, start).getBytes(UTF_8).length,
+            text.substring(0, end).getBytes(UTF_8).length);
+      }
+      while (utf8Matcher.find()) {
+        actualBytes.add(utf8Matcher.start());
+        actualBytes.add(utf8Matcher.end());
+      }
+      assertThat(actualBytes)
+          .as("%s over UTF-8 in region [%d, %d)", regex, start, end)
+          .isEqualTo(expectedBytes);
+    }
   }
 
   @Test

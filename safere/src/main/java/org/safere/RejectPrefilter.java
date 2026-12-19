@@ -61,6 +61,17 @@ sealed interface RejectPrefilter
     return canRejectTail(text, scanner, searchFrom, options) ? strategy() : null;
   }
 
+  /**
+   * Like {@link #canReject}, for a bounded suffix probe near the end of an input (where the caller
+   * caps {@code length - tailStart} to a small window). Unlike {@link #canReject}, small
+   * character-class sets still run when {@code tailStart > 0} because the scanned window is
+   * bounded.
+   */
+  default boolean canRejectBoundedSuffix(
+      String text, InputScanner scanner, int tailStart, EnginePathOptions options) {
+    return canReject(text, scanner, tailStart, options);
+  }
+
   MatchStrategy strategy();
 
   /** Restores scalar rejection that can suppress low-half starts in independent String input. */
@@ -173,6 +184,57 @@ sealed interface RejectPrefilter
     return filter;
   }
 
+  /**
+   * Drops any {@link Literal} or {@link CharClass} satisfied by every occurrence of {@code
+   * coveredLiteral} (under ASCII case folding when {@code foldCase} is true), without consulting or
+   * recording runtime search work.
+   */
+  static RejectPrefilter withoutCoveredByLiteral(
+      RejectPrefilter filter, String coveredLiteral, boolean foldCase) {
+    if (filter == null || coveredLiteral == null || coveredLiteral.isEmpty()) {
+      return filter;
+    }
+    if (isCoveredByLiteral(filter, coveredLiteral, foldCase)) {
+      return null;
+    }
+    if (filter instanceof Composite(RejectPrefilter[] filters)) {
+      List<RejectPrefilter> kept = null;
+      for (int i = 0; i < filters.length; i++) {
+        if (isCoveredByLiteral(filters[i], coveredLiteral, foldCase)) {
+          if (kept == null) {
+            kept = new ArrayList<>(filters.length - 1);
+            for (int j = 0; j < i; j++) {
+              kept.add(filters[j]);
+            }
+          }
+        } else if (kept != null) {
+          kept.add(filters[i]);
+        }
+      }
+      if (kept == null) {
+        return filter;
+      }
+      if (kept.isEmpty()) {
+        return null;
+      }
+      return kept.size() == 1
+          ? kept.getFirst()
+          : new Composite(kept.toArray(RejectPrefilter[]::new));
+    }
+    return filter;
+  }
+
+  private static boolean isCoveredByLiteral(
+      RejectPrefilter filter, String coveredLiteral, boolean foldCase) {
+    if (filter instanceof Literal lit) {
+      return !foldCase && coveredLiteral.contains(lit.literal());
+    }
+    if (filter instanceof CharClass cc) {
+      return !cc.utf16CodeUnitScan() && cc.isCoveredByLiteral(coveredLiteral, foldCase);
+    }
+    return false;
+  }
+
   static RejectPrefilter create(MultiAnchorDescriptor descriptor) {
     return create(descriptor, false);
   }
@@ -188,6 +250,7 @@ sealed interface RejectPrefilter
     return create(plan, false);
   }
 
+  @ColdPath("Compile time.")
   static RejectPrefilter create(
       MultiAnchorDescriptor.RejectPlan plan, boolean searchesEveryUtf16Unit) {
     if (plan == null || plan instanceof MultiAnchorDescriptor.RejectPlan.None) {
@@ -507,6 +570,64 @@ sealed interface RejectPrefilter
       // UTF-16 candidate policy. Leave unrelated classes on the existing engine path.
       if (overlapsLowSurrogate(ranges)) {
         return !searches.contains(this, scanner, start, end);
+      }
+      return false;
+    }
+
+    @Override
+    public boolean canRejectBoundedSuffix(
+        String text, InputScanner scanner, int tailStart, EnginePathOptions options) {
+      if (!options.charClassMatchFastPaths()) {
+        return false;
+      }
+      if (text != null && smallChars != null) {
+        int length = text.length();
+        for (char member : smallChars) {
+          int index = text.indexOf(member, tailStart);
+          if (WorkCounterConfig.ENABLED) {
+            WorkCounter.record(index >= 0 ? index - tailStart + 1 : length - tailStart);
+          }
+          if (index >= 0) {
+            return false;
+          }
+        }
+        return true;
+      }
+      return canReject(text, scanner, tailStart, options);
+    }
+
+    private boolean isCoveredByLiteral(String literal, boolean foldCase) {
+      int length = literal.length();
+      for (int i = 0; i < length; ) {
+        int cp = literal.codePointAt(i);
+        i += Character.charCount(cp);
+        if (foldCase) {
+          if (cp < 128
+              && containsCodePoint(Ascii.toLowerCase((char) cp))
+              && containsCodePoint(Ascii.toUpperCase((char) cp))) {
+            return true;
+          }
+        } else if (containsCodePoint(cp)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    private boolean containsCodePoint(int cp) {
+      if (cp < 64) {
+        return cp >= 0 && (bitmap0 & (1L << cp)) != 0;
+      }
+      if (cp < 128) {
+        return (bitmap1 & (1L << (cp - 64))) != 0;
+      }
+      for (int i = 0; i < ranges.length; i += 2) {
+        if (cp < ranges[i]) {
+          return false;
+        }
+        if (cp <= ranges[i + 1]) {
+          return true;
+        }
       }
       return false;
     }
@@ -942,6 +1063,17 @@ sealed interface RejectPrefilter
         }
       }
       return null;
+    }
+
+    @Override
+    public boolean canRejectBoundedSuffix(
+        String text, InputScanner scanner, int tailStart, EnginePathOptions options) {
+      for (RejectPrefilter filter : filters) {
+        if (filter.canRejectBoundedSuffix(text, scanner, tailStart, options)) {
+          return true;
+        }
+      }
+      return false;
     }
 
     @Override

@@ -23,10 +23,10 @@ import org.junit.jupiter.api.Test;
 class EnginePathEquivalenceTest {
 
   private static final int SMALL_DFA_MAX_STATES = 3;
-  private static final Field INNER_LITERAL_SEARCH_FIELD =
-      declaredField(Pattern.class, "innerLiteralSearch");
-  private static final Field DEFERRED_FIND_FIELD = declaredField(Matcher.class, "deferredFind");
-  private static final Field DFA_STATES_BY_ID_FIELD = declaredField(Dfa.class, "statesById");
+  private static final Field DEFERRED_FIND_FIELD =
+      EnginePathTestSupport.declaredField(Matcher.class, "deferredFind");
+  private static final Field DFA_STATES_BY_ID_FIELD =
+      EnginePathTestSupport.declaredField(Dfa.class, "statesById");
 
   @Test
   @DisplayName("every forced engine path has a machine-readable contract")
@@ -103,22 +103,7 @@ class EnginePathEquivalenceTest {
   @Test
   @DisplayName("grapheme NFA agrees with default prefilter on surrogate pairs")
   void graphemeNfaAgreesWithDefaultPrefilterOnSurrogatePairs() {
-    EnginePathOptions nfaOnly =
-        EnginePathOptions.builder()
-            .literalFastPaths(false)
-            .charClassMatchFastPaths(false)
-            .charClassReplacementFastPath(false)
-            .keywordAlternationFastPath(false)
-            .startAcceleration(false)
-            .shiftDfa(false)
-            .onePass(false)
-            .dfa(false)
-            .reverseDfa(false)
-            .startRegister(false)
-            .bitState(false)
-            .lazyCaptureExtraction(false)
-            .fixedOffsetCaptures(false)
-            .build();
+    EnginePathOptions nfaOnly = EnginePathTestSupport.ALL_OFF;
     for (String regex :
         List.of(
             "\\X?[\\uDC00]",
@@ -614,38 +599,7 @@ class EnginePathEquivalenceTest {
   }
 
   private static Pattern withSmallDfaCacheBudget(Pattern pattern, int maxStates) {
-    EnginePathOptions options = pattern.enginePathOptions();
-    if (!options.dfa() || !pattern.forwardDfaSupported()) {
-      return pattern;
-    }
-    Pattern.ThreadCache cache = pattern.getOrCreateThreadCache();
-    Prog flatDfaProg = pattern.flatDfaProg();
-    Dfa.Setup forwardSetup = pattern.forwardDfaSetup();
-    boolean accel = options.startAcceleration() && pattern.findPlan().dfaStartAcceleration();
-    Utf8StartAccelerator utf8Accel = accel ? pattern.utf8StartAccelerator() : null;
-    StringStartAccelerator stringAccel = accel ? pattern.stringStartAccelerator() : null;
-    InnerLiteralSearch ils = innerLiteralSearch(pattern);
-    cache.forwardExistenceDfa =
-        new Dfa(flatDfaProg, maxStates, forwardSetup, false, utf8Accel, stringAccel, ils, true);
-    cache.forwardFirstMatchDfa =
-        new Dfa(flatDfaProg, maxStates, forwardSetup, false, utf8Accel, stringAccel, ils);
-    cache.forwardLongestMatchDfa =
-        new Dfa(flatDfaProg, maxStates, forwardSetup, true, utf8Accel, stringAccel);
-    if (options.reverseDfa()) {
-      Prog reverseProg = pattern.flatReverseDfaProg();
-      if (reverseProg != null) {
-        cache.reverseDfa = new Dfa(reverseProg, maxStates, pattern.reverseDfaSetup(), true);
-      }
-    }
-    return pattern;
-  }
-
-  private static InnerLiteralSearch innerLiteralSearch(Pattern pattern) {
-    try {
-      return (InnerLiteralSearch) INNER_LITERAL_SEARCH_FIELD.get(pattern);
-    } catch (IllegalAccessException e) {
-      throw new AssertionError(e);
-    }
+    return EnginePathTestSupport.withSmallDfaCacheBudget(pattern, maxStates);
   }
 
   private static boolean isDeferredFind(Matcher matcher) {
@@ -662,16 +616,6 @@ class EnginePathEquivalenceTest {
       return states.length > 1 ? states[1] : null;
     } catch (IllegalAccessException e) {
       throw new AssertionError(e);
-    }
-  }
-
-  private static Field declaredField(Class<?> owner, String name) {
-    try {
-      Field field = owner.getDeclaredField(name);
-      field.setAccessible(true);
-      return field;
-    } catch (NoSuchFieldException e) {
-      throw new ExceptionInInitializerError(e);
     }
   }
 
