@@ -27,6 +27,18 @@ class CompileInitializationTest {
   private static final String PROBE_CLASS_NAME = "org.safere.CompileInitializationProbe";
 
   @ParameterizedTest
+  @ValueSource(strings = {"\\p{IsWhite_Space}", "\\p{IsWhiteSpace}", "(?i)\\p{IsLowercase}"})
+  void binaryPropertiesSkipScriptAndCategoryLookup(String regex)
+      throws IOException, InterruptedException, URISyntaxException {
+    assertThat(runFreshProcess(regex))
+        .as("binary property initialization for %s", regex)
+        .contains("Initializing 'org/safere/CharClassExpander$BinaryProperties'")
+        .doesNotContain(
+            "Initializing 'org/safere/UnicodeProperties$ScriptOrCategoryNormalizedHolder'",
+            "Initializing 'org/safere/UnicodeTables$UnicodeGroupsHolder'");
+  }
+
+  @ParameterizedTest
   @ValueSource(strings = {"hello", "\\w+", "\\p{L}+", "(foo|bar)+"})
   void ordinaryCompilationDoesNotInitializeForcedEngineMetadata(String regex)
       throws IOException, InterruptedException, URISyntaxException {
@@ -114,7 +126,7 @@ class CompileInitializationTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"(\\w+)\\X", "(\\w+)\\b{g}", "(?iu)([A-Z]+)"})
+  @ValueSource(strings = {"(\\w+)\\X", "(\\w+)\\b{g}", "(?iu)([A-Z]+)", "(\\p{IsAlphabetic})"})
   void concurrentCompilationsAndFirstSearchesReturnExpectedCaptures(String regex)
       throws IOException, InterruptedException, URISyntaxException {
     runFreshProcess(regex, "", "concurrent");

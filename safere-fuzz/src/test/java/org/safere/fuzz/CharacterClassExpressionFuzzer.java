@@ -131,8 +131,6 @@ public final class CharacterClassExpressionFuzzer {
     "[a-z&&[^bc]]",
     "[a-z&&d-f&&e]",
     "[!-&&]",
-    "(?x)[ ^a]",
-    "(?x)[#c\n^a]",
     "[&-&&]",
     "[\\Q&\\E-&&]",
     "[a&&-a]",
@@ -146,12 +144,14 @@ public final class CharacterClassExpressionFuzzer {
   }
 
   public static void fuzzerTestOneInput(FuzzedDataProvider data) {
-    // #1070: model checks use unspaced references, not the JDK's trivia-sensitive parsing.
-    assertRangeTriviaIgnored("(?x)[!-", " ", "]]");
-    assertRangeTriviaIgnored("(?x)[!-", " ", "]a]");
-    assertRangeTriviaIgnored("(?x)[!-", " #c\n", "]]");
-    assertRangeTriviaIgnored("(?x)[!-", " ", "[A]]");
-    assertRangeTriviaIgnored("(?x)[a-", " #c\n", "]");
+    // Compare against unspaced references for intentional COMMENTS differences.
+    assertClassTriviaIgnored("(?x)[", " ", "^a]");
+    assertClassTriviaIgnored("(?x)[", "#c\n", "^a]");
+    assertClassTriviaIgnored("(?x)[!-", " ", "]]");
+    assertClassTriviaIgnored("(?x)[!-", " ", "]a]");
+    assertClassTriviaIgnored("(?x)[!-", " #c\n", "]]");
+    assertClassTriviaIgnored("(?x)[!-", " ", "[A]]");
+    assertClassTriviaIgnored("(?x)[a-", " #c\n", "]");
     for (String regex : REGRESSION_REGEXES) {
       FuzzSupport.assertFullMatchesJdk(regex, 0, INPUTS);
     }
@@ -203,19 +203,24 @@ public final class CharacterClassExpressionFuzzer {
     String gap = pickSeparator(data, comments);
     String after =
         data.pickValue(List.of("[", "]")) + data.pickValue(List.of("", "a", "\\d", "[A-Z]")) + "]";
-    assertRangeTriviaIgnored(before, gap, after);
+    assertClassTriviaIgnored(before, gap, after);
     // Broad differential discovery still reports intentional differences; never waive them.
     FuzzSupport.assertFullMatchesJdk(before + gap + after, 0, INPUTS);
+
+    String leading = pickSeparator(data, true);
+    String tail = data.pickValue(List.of("^a]", "^]]", "^]", "^Ā]", "^a&&[ab]]"));
+    assertClassTriviaIgnored("(?x)[", leading, tail);
+    FuzzSupport.assertFullMatchesJdk("(?x)[" + leading + tail, 0, INPUTS);
   }
 
-  private static void assertRangeTriviaIgnored(String before, String gap, String after) {
+  private static void assertClassTriviaIgnored(String before, String gap, String after) {
     String regex = before + gap + after;
     java.util.regex.Pattern reference;
     try {
       reference = java.util.regex.Pattern.compile(before + after);
     } catch (PatternSyntaxException e) {
       assertThatThrownBy(() -> org.safere.Pattern.compile(regex))
-          .as("range trivia preserves rejection of /%s/ in /%s/", before + after, regex)
+          .as("class trivia preserves rejection of /%s/ in /%s/", before + after, regex)
           .isInstanceOf(PatternSyntaxException.class);
       return;
     }

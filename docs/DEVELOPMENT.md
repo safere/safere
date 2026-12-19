@@ -30,7 +30,7 @@ On a shared development machine, prefix Maven commands with
 
 See the [native benchmark prerequisites](../safere-benchmarks/CROSS_RUNTIME_ENGINES.md#shared-prerequisites)
 before running cross-language benchmarks. On Linux x86-64, the full C++ suite
-also needs [Boost headers and Ragel to build Hyperscan](../safere-benchmarks/CROSS_RUNTIME_ENGINES.md#hyperscan).
+also needs [Hyperscan build dependencies](../safere-benchmarks/CROSS_RUNTIME_ENGINES.md#hyperscan).
 Java-only benchmarks and focused RE2 or PCRE2 runs can skip those packages.
 
 ## Docker development environment
@@ -79,10 +79,16 @@ The first build needs network access to fetch project dependencies.
 The base image includes [Maven](https://github.com/apache/maven) and Eclipse
 Temurin. See `/usr/share/maven/{LICENSE,NOTICE}` and `$JAVA_HOME/legal/` for
 license terms. `$JAVA_HOME/release` identifies the JDK source revisions.
-Ubuntu supplies the C++, Go, Rust, and .NET toolchains, plus Boost headers
-and Ragel for Hyperscan on Linux x86-64. See `/usr/share/doc/<package>/copyright`
-for license terms. Find Ubuntu source packages on Launchpad, for example
+
+Ubuntu supplies the C++, Go, and Rust toolchains, plus Boost and OpenSSL
+headers and Ragel for Hyperscan on Linux x86-64. See
+`/usr/share/doc/<package>/copyright` for license terms. Find Ubuntu source
+packages on Launchpad, for example
 [Git](https://launchpad.net/ubuntu/+source/git).
+
+Docker copies the [.NET 11 SDK and runtime](https://github.com/dotnet/dotnet)
+from Microsoft's `mcr.microsoft.com/dotnet/sdk:11.0` image into
+`/usr/share/dotnet`. Look there for the .NET license and third-party notices.
 
 The MIT license for [uv](https://github.com/astral-sh/uv) is at
 `/usr/local/share/doc/uv/LICENSE-MIT`. The image includes Ubuntu's `python3`

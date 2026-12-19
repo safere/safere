@@ -990,8 +990,7 @@ final class Parser {
   }
 
   private ClassExpressionFrame newClassFrame(int start) {
-    RegexLexer.Token first = lexer.peekClass();
-    boolean negated = first.kind == RegexLexer.Kind.CARET && !first.leadingTrivia;
+    boolean negated = lexer.peekClass().kind == RegexLexer.Kind.CARET;
     if (negated) {
       lexer.takeClass();
       hasSupplementary |= trackGraphemeSearchPolicy;
