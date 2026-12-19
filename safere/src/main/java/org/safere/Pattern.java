@@ -231,12 +231,22 @@ public final class Pattern implements Serializable {
   /** UTF-8 counterpart of {@link #existenceStringReject}. */
   private final transient RejectPrefilter existenceUtf8Reject;
 
+  private static final byte ONE_PASS_ANALYZED = 1;
+  private static final byte ONE_PASS_AVAILABLE = 1 << 1;
+  private static final byte ONE_PASS_CAN_PRIMARY = 1 << 2;
+  private static final byte ONE_PASS_CAN_FIND = 1 << 3;
+  private static final byte ONE_PASS_CAN_SUBMATCH = 1 << 4;
+
   /**
-   * OnePass analysis results, computed during construction when eligible analysis can support
-   * {@code find()} or capture extraction, otherwise on first request. Holds the OnePass automaton
-   * and derived flags ({@code canOnePassFind}, {@code canOnePassSubmatch}).
+   * Memoized OnePass eligibility flags (0 before first analysis). Kept strongly so ineligible
+   * patterns never allocate a {@link SoftReference} or re-run {@link OnePass#build(Prog)}, and so
+   * boolean capability checks do not rebuild a reclaimed automaton. Written after {@link
+   * #onePassRef} on initial analysis.
    */
-  private transient volatile OnePassAnalysis onePassAnalysis;
+  private transient volatile byte onePassFlags;
+
+  /** Softly held OnePass automaton, built on first relevant use when eligible. */
+  private transient volatile SoftReference<OnePass> onePassRef;
 
   /**
    * Whether a matcher has consumed inner captures, including already resolved captures and
@@ -254,28 +264,26 @@ public final class Pattern implements Serializable {
    */
   private transient volatile Dfa.Setup forwardDfaSetup;
 
-  /**
-   * Flattened program for backward DFA matching. Computed on first use: only unanchored {@code
-   * find()} operations whose forward DFA search finds a match, and end-anchored searches over long
-   * inputs, need it.
-   */
-  private transient volatile Prog flatReverseDfaProg;
+  private static final byte REVERSE_DFA_UNPREPARED = 0;
+  private static final byte REVERSE_DFA_UNSUPPORTED = 1;
+  private static final byte REVERSE_DFA_SUPPORTED = 2;
+  private static final byte REVERSE_DFA_CONTEXT_FREE = 3;
 
   /**
-   * Whether reverse DFA compilation has been attempted, including failed compilations. Written last
-   * inside {@link #prepareReverseDfaProg} so a {@code true} read publishes {@link
-   * #flatReverseDfaProg}, {@link #reverseDfaSetup}, and {@link #contextFreeReverseLanguage}.
+   * Memoized reverse DFA preparation outcome. Written after {@link #reverseDfaRef} on initial
+   * preparation so a live bundle and the context-free language proof are published together, and
+   * failed compilations are not retried.
    */
-  private transient volatile boolean reverseDfaPrepared;
+  private transient volatile byte reverseDfaState;
 
   /**
-   * Set before publishing the volatile reverse DFA program. Readers that have not acquired the
-   * program may observe false and conservatively use forward verification.
+   * Flattened backward DFA program and its matching setup, published as one softly held bundle so
+   * GC cannot reclaim one without the other. Computed on first use and rebuilt together if cleared.
    */
-  private transient boolean contextFreeReverseLanguage;
+  private transient volatile SoftReference<ReverseDfa> reverseDfaRef;
 
-  /** DFA setup built once alongside the final {@link #flatReverseDfaProg}. */
-  private transient volatile Dfa.Setup reverseDfaSetup;
+  /** Paired reverse DFA program and the setup built from it. */
+  private record ReverseDfa(Prog prog, Dfa.Setup setup) {}
 
   /**
    * Per-thread cached execution state. Shared across all Matchers created from this Pattern within
@@ -351,12 +359,6 @@ public final class Pattern implements Serializable {
 
   // Cache initialization must not compete with callers holding the Pattern monitor.
   private final transient Object threadCacheLock = new Object();
-
-  /** Holder for OnePass analysis results. */
-  private record OnePassAnalysis(
-      OnePass onePass, boolean canPrimary, boolean canFind, boolean canSubmatch) {
-    static final OnePassAnalysis DISABLED = new OnePassAnalysis(null, false, false, false);
-  }
 
   /**
    * ShiftDfa analysis result, computed on first {@code matches()} request for eligible group-0
@@ -520,11 +522,8 @@ public final class Pattern implements Serializable {
                     ? charClass
                     : null)
             : null;
-    // Eagerly prepare the artifacts that find() and group() may need, to avoid latency spikes on
-    // first use. Artifacts that only specific operations can use are built on first use instead.
-    if (shouldEagerlyBuildOnePass()) {
-      onePassAnalysis();
-    }
+    // OnePass and the reverse DFA bundle are built lazily on first relevant use and held via
+    // SoftReference; forwardDfaSetup remains eager when the default find() runner usually uses it.
     this.defaultPreparedMatchRunner = createPreparedRunner(false);
     this.regionPreparedMatchRunner = createPreparedRunner(true);
     this.forwardDfaSupported = computeForwardDfaSupport();
@@ -687,10 +686,11 @@ public final class Pattern implements Serializable {
       return matchDescriptor.singleCharClass() == null;
     }
     if (runner instanceof Matcher.OnePassAnchoredPreparedRunner) {
-      // Inspect the field: the accessor would build OnePass.
-      OnePassAnalysis analysis = onePassAnalysis;
-      // canFind() implies a start-anchored program.
-      return analysis == null || !analysis.canFind() || numGroups() == 0;
+      // OnePass is built lazily, so use cheap static checks here to keep forwardDfaSetup eager
+      // when find() will usually fall back to the forward DFA (no captures, unanchored, or
+      // nullable). Start-anchored capturing patterns that pass these checks but turn out not to be
+      // OnePass (e.g. ^(.*):(.*)$) defer flatProg/forwardDfaSetup until first find().
+      return numGroups() == 0 || !prog.anchorStart() || matchDescriptor.minMatchLength() == 0;
     }
     return true;
   }
@@ -1610,7 +1610,7 @@ public final class Pattern implements Serializable {
    * verification. The reverse program's volatile publication makes its language proof visible.
    */
   boolean endAnchoredStartHasExactEnd(InputScanner scanner) {
-    return contextFreeReverseLanguage && hasUniqueEndAnchoredEndpoint(scanner);
+    return reverseDfaState == REVERSE_DFA_CONTEXT_FREE && hasUniqueEndAnchoredEndpoint(scanner);
   }
 
   /** Returns whether the end anchor has only one eligible endpoint on this input. */
@@ -2404,9 +2404,9 @@ public final class Pattern implements Serializable {
   Dfa reverseDfa(ThreadCache cache) {
     Dfa dfa = cache.reverseDfa;
     if (dfa == null) {
-      Prog rp = flatReverseDfaProg();
-      if (rp != null) {
-        dfa = new Dfa(rp, MAX_DFA_STATES, reverseDfaSetup(), true);
+      ReverseDfa reverse = reverseDfaBundle(null);
+      if (reverse != null) {
+        dfa = new Dfa(reverse.prog(), MAX_DFA_STATES, reverse.setup(), true);
         cache.reverseDfa = dfa;
       }
     }
@@ -2443,40 +2443,107 @@ public final class Pattern implements Serializable {
   }
 
   /**
-   * Returns the lazily computed OnePass analysis results. The volatile fast path serves initialized
-   * readers; the synchronized slow path prepares the analysis once under concurrent first use.
+   * Returns the OnePass automaton when it satisfies {@code required} (or {@code null} otherwise),
+   * keeping the fast path small for inlining. If the {@link SoftReference} was reclaimed after an
+   * eligible analysis, {@link #loadOnePass(int)} rebuilds and returns a strong local reference.
    */
-  private OnePassAnalysis onePassAnalysis() {
-    OnePassAnalysis analysis = onePassAnalysis;
-    if (analysis == null) {
-      synchronized (this) {
-        analysis = onePassAnalysis;
-        if (analysis == null) {
-          if (!mayBuildOnePass()) {
-            analysis = OnePassAnalysis.DISABLED;
-          } else {
-            OnePass op = OnePass.build(prog);
-            // Primary matching requires the whole pattern to be non-nullable so unanchored / prefix
-            // searches cannot prefer a consuming path over an empty match. It also requires greedy
-            // quantifiers: OnePass keeps the longest match, while a lazy quantifier prefers the
-            // shortest. Submatch extraction runs between bounds that are already fixed, so it
-            // needs neither restriction.
-            boolean canPrimary =
-                op != null && !astAnalysis.hasLazy() && op.search("", false, 0) == null;
-            boolean canFind = canPrimary && prog.anchorStart();
-            boolean canSubmatch = op != null && numGroups() > 0;
-            analysis = new OnePassAnalysis(op, canPrimary, canFind, canSubmatch);
-          }
-          onePassAnalysis = analysis;
-        }
+  private OnePass onePassFor(int required) {
+    int flags = onePassFlags;
+    if (flags != 0) {
+      if ((flags & required) == 0) {
+        return null;
+      }
+      SoftReference<OnePass> ref = onePassRef;
+      OnePass onePass = ref != null ? ref.get() : null;
+      if (onePass != null) {
+        return onePass;
       }
     }
-    return analysis;
+    return loadOnePass(required);
+  }
+
+  private OnePass loadOnePass(int required) {
+    synchronized (this) {
+      int flags = onePassFlags;
+      if (flags != 0) {
+        if (required == 0 || (flags & required) == 0) {
+          return null;
+        }
+        SoftReference<OnePass> ref = onePassRef;
+        OnePass existing = ref != null ? ref.get() : null;
+        if (existing != null) {
+          return existing;
+        }
+        OnePass rebuilt = OnePass.build(prog);
+        onePassRef = new SoftReference<>(rebuilt);
+        return rebuilt;
+      }
+      if (!mayBuildOnePass()) {
+        onePassFlags = ONE_PASS_ANALYZED;
+        return null;
+      }
+      OnePass built = OnePass.build(prog);
+      if (built == null) {
+        onePassFlags = ONE_PASS_ANALYZED;
+        return null;
+      }
+      // Primary matching requires the whole pattern to be non-nullable so unanchored / prefix
+      // searches cannot prefer a consuming path over an empty match. It also requires greedy
+      // quantifiers: OnePass keeps the longest match, while a lazy quantifier prefers the shortest.
+      // Submatch extraction runs between bounds that are already fixed, so it needs neither
+      // restriction.
+      int computed = ONE_PASS_ANALYZED | ONE_PASS_AVAILABLE;
+      if (!astAnalysis.hasLazy() && built.search("", false, 0) == null) {
+        computed |= ONE_PASS_CAN_PRIMARY;
+        if (prog.anchorStart()) {
+          computed |= ONE_PASS_CAN_FIND;
+        }
+      }
+      if (numGroups() > 0) {
+        computed |= ONE_PASS_CAN_SUBMATCH;
+      }
+      onePassRef = new SoftReference<>(built);
+      onePassFlags = (byte) computed;
+      return (computed & required) != 0 ? built : null;
+    }
+  }
+
+  private int onePassFlags() {
+    int flags = onePassFlags;
+    if (flags == 0) {
+      loadOnePass(0);
+      flags = onePassFlags;
+    }
+    return flags;
   }
 
   /** Returns the one-pass automaton, or {@code null} if the pattern is not one-pass. */
   OnePass onePass() {
-    return onePassAnalysis().onePass();
+    return onePassFor(ONE_PASS_AVAILABLE);
+  }
+
+  /**
+   * Atomically checks {@link #canOnePassPrimary()} and returns a strong reference to the OnePass
+   * automaton, or {@code null} when ineligible, avoiding a reclaim window between check and use.
+   */
+  OnePass onePassForPrimary() {
+    return onePassFor(ONE_PASS_CAN_PRIMARY);
+  }
+
+  /**
+   * Atomically checks {@link #canOnePassFind()} and returns a strong reference to the OnePass
+   * automaton, or {@code null} when ineligible.
+   */
+  OnePass onePassForFind() {
+    return prog.anchorStart() ? onePassFor(ONE_PASS_CAN_FIND) : null;
+  }
+
+  /**
+   * Atomically checks {@link #canOnePassSubmatch()} and returns a strong reference to the OnePass
+   * automaton, or {@code null} when ineligible.
+   */
+  OnePass onePassForSubmatch() {
+    return onePassFor(ONE_PASS_CAN_SUBMATCH);
   }
 
   /**
@@ -2487,7 +2554,7 @@ public final class Pattern implements Serializable {
    * under OnePass's longest-match semantics.
    */
   boolean canOnePassPrimary() {
-    return onePassAnalysis().canPrimary();
+    return (onePassFlags() & ONE_PASS_CAN_PRIMARY) != 0;
   }
 
   /**
@@ -2495,36 +2562,26 @@ public final class Pattern implements Serializable {
    * {@link #canOnePassPrimary()} restricted to patterns anchored at the start.
    */
   boolean canOnePassFind() {
-    return prog.anchorStart() && onePassAnalysis().canFind();
+    return prog.anchorStart() && (onePassFlags() & ONE_PASS_CAN_FIND) != 0;
   }
 
   /**
    * Returns whether {@link #canOnePassPrimary()} might be true. If OnePass has not been built, this
    * uses only properties known without building it, so that choosing a prepared runner does not
-   * build OnePass; the runner checks {@link #canOnePassPrimary()} before using it.
+   * build OnePass; the runner calls {@link #onePassForPrimary()} or {@link #onePassForFind()}
+   * before using it.
    */
   private boolean mayOnePassPrimary() {
-    OnePassAnalysis analysis = onePassAnalysis;
-    if (analysis != null) {
-      return analysis.canPrimary();
+    int flags = onePassFlags;
+    if (flags != 0) {
+      return (flags & ONE_PASS_CAN_PRIMARY) != 0;
     }
     return !astAnalysis.hasLazy() && mayBuildOnePass();
   }
 
-  /**
-   * Returns whether {@link #canOnePassSubmatch()} might be true without building {@link OnePass}.
-   */
-  private boolean mayOnePassSubmatch() {
-    OnePassAnalysis analysis = onePassAnalysis;
-    if (analysis != null) {
-      return analysis.canSubmatch();
-    }
-    return mayBuildOnePass() && numGroups() > 0;
-  }
-
   /** Returns whether the OnePass analysis has been computed. For tests. */
   boolean onePassAnalyzed() {
-    return onePassAnalysis != null;
+    return onePassFlags != 0;
   }
 
   /**
@@ -2616,7 +2673,7 @@ public final class Pattern implements Serializable {
    * between them. Callers must require the match to end at those bounds ({@code endMatch}).
    */
   boolean canOnePassSubmatch() {
-    return onePassAnalysis().canSubmatch();
+    return (onePassFlags() & ONE_PASS_CAN_SUBMATCH) != 0;
   }
 
   /** Returns whether the DFA can model the program's repetition semantics for group zero. */
@@ -2632,17 +2689,6 @@ public final class Pattern implements Serializable {
     return !prog.anchorStart()
         && !prog.hasPreviousMatchEnd()
         && !matchDescriptor.hasUtf8FindFastPath();
-  }
-
-  /**
-   * Returns whether to build OnePass in the constructor. OnePass is built eagerly when {@code
-   * find()} can use it: directly for start-anchored patterns, and for capture extraction in {@code
-   * group()} when the pattern has capturing groups. For other patterns only {@code matches()} and
-   * {@code lookingAt()} can use it, so it is built on first use.
-   */
-  private boolean shouldEagerlyBuildOnePass() {
-    return !matchDescriptor.hasFindFastPath()
-        && ((prog.anchorStart() && mayOnePassPrimary()) || mayOnePassSubmatch());
   }
 
   /**
@@ -3100,7 +3146,7 @@ public final class Pattern implements Serializable {
       }
       return false;
     }
-    if (contextFreeReverseLanguage) {
+    if (reverseDfaState == REVERSE_DFA_CONTEXT_FREE) {
       return true;
     }
     if (diagnostics != null) {
@@ -3123,49 +3169,78 @@ public final class Pattern implements Serializable {
   }
 
   Prog flatReverseDfaProg() {
-    Prog frp = flatReverseDfaProg;
-    if (frp != null) {
-      return frp;
-    }
-    if (!reverseDfaPrepared) {
-      prepareReverseDfaProg(null);
-    }
-    return flatReverseDfaProg;
+    ReverseDfa reverse = reverseDfaBundle(null);
+    return reverse != null ? reverse.prog() : null;
   }
 
   /** Runs {@link #flatReverseDfaProg()} using a test-supplied AST source when preparing. */
   Prog flatReverseDfaProgForTesting(Supplier<Regexp> astSupplier) {
-    prepareReverseDfaProg(astSupplier);
-    return flatReverseDfaProg;
+    ReverseDfa reverse = reverseDfaBundle(astSupplier);
+    return reverse != null ? reverse.prog() : null;
   }
 
-  private void prepareReverseDfaProg(Supplier<Regexp> astSupplier) {
-    // Build once, so that reverseDfaSetup always describes the published flatReverseDfaProg
-    // and a failed reverse compile is not retried on every call.
+  private ReverseDfa reverseDfaBundle(Supplier<Regexp> astSupplier) {
+    byte state = reverseDfaState;
+    if (state != REVERSE_DFA_UNPREPARED) {
+      if (state == REVERSE_DFA_UNSUPPORTED) {
+        return null;
+      }
+      SoftReference<ReverseDfa> ref = reverseDfaRef;
+      ReverseDfa bundle = ref != null ? ref.get() : null;
+      if (bundle != null) {
+        return bundle;
+      }
+    }
+    return prepareReverseDfaProg(astSupplier);
+  }
+
+  private ReverseDfa prepareReverseDfaProg(Supplier<Regexp> astSupplier) {
+    // Build once while live so setup always describes prog and a failed reverse compile is not
+    // retried on every call. If GC clears the SoftReference, rebuild both together as one bundle.
     synchronized (this) {
-      if (!reverseDfaPrepared) {
-        Regexp sourceAst = astSupplier != null ? astSupplier.get() : reparseAst();
-        Compiler.Prepared prepared = Compiler.prepare(sourceAst);
-        Prog graph = Compiler.compile(prepared, true);
-        if (graph != null) {
-          if (graph.numLoopRegs() > 0) {
-            Prog dfaGraph = Compiler.compileForDfa(prepared, true);
-            if (dfaGraph != null) {
-              graph = dfaGraph;
-            }
-          }
-          // The reverse DFA executes only the flattened program.
-          Prog flattened = graph.flattenedCopy();
-          if (supportsDfa(flattened)) {
-            // Share the class table if the forward program supports the same classes.
-            reverseDfaSetup = Dfa.buildSetup(flattened, forwardDfaSetup());
-            contextFreeReverseLanguage =
-                hasContextFreeLanguage(prog) && hasContextFreeLanguage(flattened);
-            flatReverseDfaProg = flattened;
+      byte state = reverseDfaState;
+      if (state == REVERSE_DFA_UNSUPPORTED) {
+        return null;
+      }
+      if (state != REVERSE_DFA_UNPREPARED) {
+        SoftReference<ReverseDfa> ref = reverseDfaRef;
+        ReverseDfa existing = ref != null ? ref.get() : null;
+        if (existing != null) {
+          return existing;
+        }
+      }
+      Regexp sourceAst = astSupplier != null ? astSupplier.get() : reparseAst();
+      Compiler.Prepared prepared = Compiler.prepare(sourceAst);
+      Prog graph = Compiler.compile(prepared, true);
+      ReverseDfa bundle = null;
+      if (graph != null) {
+        if (graph.numLoopRegs() > 0) {
+          Prog dfaGraph = Compiler.compileForDfa(prepared, true);
+          if (dfaGraph != null) {
+            graph = dfaGraph;
           }
         }
-        reverseDfaPrepared = true;
+        // The reverse DFA executes only the flattened program.
+        Prog flattened = graph.flattenedCopy();
+        if (supportsDfa(flattened)) {
+          // Reuse the forward class table when already built, without forcing forwardDfaSetup on
+          // reverse-only paths.
+          Dfa.Setup setup = Dfa.buildSetup(flattened, forwardDfaSetup);
+          bundle = new ReverseDfa(flattened, setup);
+        }
       }
+      if (bundle != null) {
+        reverseDfaRef = new SoftReference<>(bundle);
+        if (state == REVERSE_DFA_UNPREPARED) {
+          reverseDfaState =
+              hasContextFreeLanguage(prog) && hasContextFreeLanguage(bundle.prog())
+                  ? REVERSE_DFA_CONTEXT_FREE
+                  : REVERSE_DFA_SUPPORTED;
+        }
+      } else {
+        reverseDfaState = REVERSE_DFA_UNSUPPORTED;
+      }
+      return bundle;
     }
   }
 
@@ -3175,7 +3250,7 @@ public final class Pattern implements Serializable {
       synchronized (this) {
         setup = forwardDfaSetup;
         if (setup == null) {
-          setup = Dfa.buildSetup(flatDfaProg());
+          setup = Dfa.buildSetup(flatDfaProg(), peekReverseDfaSetup());
           forwardDfaSetup = setup;
         }
       }
@@ -3183,9 +3258,15 @@ public final class Pattern implements Serializable {
     return setup;
   }
 
+  private Dfa.Setup peekReverseDfaSetup() {
+    SoftReference<ReverseDfa> ref = reverseDfaRef;
+    ReverseDfa reverse = ref != null ? ref.get() : null;
+    return reverse != null ? reverse.setup() : null;
+  }
+
   Dfa.Setup reverseDfaSetup() {
-    flatReverseDfaProg(); // ensure flat reverse dfa prog and its setup are computed
-    return reverseDfaSetup;
+    ReverseDfa reverse = reverseDfaBundle(null);
+    return reverse != null ? reverse.setup() : null;
   }
 
   /**
