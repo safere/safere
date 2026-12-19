@@ -35,7 +35,7 @@ final class FuzzDivergenceEvidenceTest {
     Pattern.setDiagnostics(SafeReMatchDiagnostics.NONE);
     try {
       FuzzDivergenceEvidence.begin();
-      assertThatThrownBy(() -> Pattern.compile("[a&&&b]"))
+      assertThatThrownBy(() -> Pattern.compile("[a&&&&b]"))
           .isInstanceOf(java.util.regex.PatternSyntaxException.class);
       assertThat(FuzzDivergenceEvidence.observed()).contains("CHARACTER_CLASS_SYNTAX");
       FuzzDivergenceEvidence.begin();

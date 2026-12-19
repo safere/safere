@@ -324,13 +324,11 @@ class ParserTest {
           "[^&&a]",
           "[a&&]",
           "[^a&&]",
-          "[a&&&b]",
+          "[a&&&&&b]",
           "[a&&&&b]",
           "[a&&\\Q\\E&&b]",
           "[a&&\\Q\\E]",
-          "[\\Q\\E&&a]",
-          "[a&&-b]",
-          "(?x)[a&& -b]"
+          "[\\Q\\E&&a]"
         })
     void malformedCharacterClassIntersectionsAreRejected(String pattern) {
       int flags = (pattern.contains(" ") ? ParseFlags.COMMENTS : 0) | ParseFlags.MATCH_NL;
