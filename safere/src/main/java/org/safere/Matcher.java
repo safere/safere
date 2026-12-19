@@ -2192,6 +2192,14 @@ public final class Matcher implements MatchResult {
   private int findBitStateEndBound;
   private long findBitStateWork;
   private int findNativeScanUnits;
+  void setFindTailMemoMaxBytesForTesting(long maxBytes) {
+    aux().findTailMemoMaxBytes = maxBytes;
+  }
+
+  FindTailMemo findTailMemoForTesting() {
+    MatcherAuxState state = aux;
+    return state == null ? null : state.findTailMemo;
+  }
 
   private void clearFindTail() {
     MatcherAuxState state = aux;
@@ -2293,7 +2301,9 @@ public final class Matcher implements MatchResult {
               * (dfaEligible ? DFA_TAIL_OVERLAPS : 1)
               * Math.max(tail, state.findTailEnd - end);
       if (state.findTailDebt >= budget) {
-        state.findTailMemo = new FindTailMemo(parentPattern.nfaProg(prog), regionEnd - regionStart);
+        state.findTailMemo =
+            new FindTailMemo(
+                parentPattern.nfaProg(prog), regionEnd - regionStart, state.findTailMemoMaxBytes);
       }
     }
     state.findTailEnd = Math.max(state.findTailEnd, scanEnd);

@@ -16,6 +16,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.Isolated;
@@ -170,6 +171,58 @@ class CompleteSearchWorkTest {
   @MethodSource("repeatedScanOperations")
   void repeatedScanWorkScalesWithInputLength(Scenario scenario, Operation operation) {
     assertLinearWork(scenario, operation);
+  }
+
+  @Test
+  void cappedTailMemoPreservesLinearWorkPastSaturation() {
+    Pattern pattern = Pattern.compile("a.*z|a");
+    // 8 KiB cap: saturates and promotes across 4x size steps.
+    assertCappedLinearWork(pattern, 8_192, new int[] {8_192, 32_768, 131_072}, 6);
+    // 4 KiB tight cap (smaller than one 64-slot block): verify linear 2x scaling past saturation
+    // (quadratic rescanning would grow ~4x).
+    assertCappedLinearWork(pattern, 4_096, new int[] {65_536, 131_072}, 3);
+  }
+
+  private static void assertCappedLinearWork(Pattern pattern, long cap, int[] sizes, int maxRatio) {
+    long previousWork = 0;
+    for (int size : sizes) {
+      String input = "a".repeat(size);
+      // Warm lazy engines outside the measurement.
+      Matcher warmup = pattern.matcher("a".repeat(64));
+      while (warmup.find()) {
+        // warm
+      }
+      long[] peak = {0L};
+      int[] levels = {0};
+      long work =
+          WorkCounter.countWithForwardDfaStepsForTesting(() -> {
+            Matcher matcher = pattern.matcher(input);
+            matcher.setFindTailMemoMaxBytesForTesting(cap);
+            int count = 0;
+            while (matcher.find()) {
+              count++;
+              FindTailMemo memo = matcher.findTailMemoForTesting();
+              if (memo != null) {
+                peak[0] = Math.max(peak[0], memo.peakEstimatedBytes());
+                levels[0] = Math.max(levels[0], memo.numLevelsForTesting());
+              }
+            }
+            assertThat(count).isEqualTo(size);
+          });
+      assertThat(levels[0])
+          .as("hierarchy promoted past saturation at cap=%d size=%d", cap, size)
+          .isGreaterThan(1);
+      assertThat(peak[0])
+          .as("peak memo bytes at cap=%d size=%d", cap, size)
+          .isPositive()
+          .isLessThanOrEqualTo(cap);
+      if (previousWork > 0) {
+        assertThat(work)
+            .as("work at cap=%d size=%d after %d at previous size", cap, size, previousWork)
+            .isLessThanOrEqualTo(maxRatio * previousWork + 32);
+      }
+      previousWork = work;
+    }
   }
 
   private static void assertLinearWork(Scenario scenario, Operation operation) {
