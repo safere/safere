@@ -1261,6 +1261,34 @@ final class Dfa {
     return result;
   }
 
+  /**
+   * After building a missing transition, consume the cached nonmatching run that follows it. Keep
+   * this scan in the general loop so the fast loop never cycles across cache construction. Returns
+   * the position in the high word and the state ID in the low word.
+   */
+  private long scanCachedForwardLow(
+      InputScanner text, String stringText, int pos, int limit, State state) {
+    int offset = state.id * numClasses;
+    int[] transitions = this.transitions;
+    int[] lowClassMap = this.lowClassMap;
+    while (pos < limit) {
+      int ch = lowAt(stringText, text, pos);
+      if (ch < 0) {
+        break;
+      }
+      int next = transitions[offset + lowClassMap[ch]];
+      if (next <= 0) {
+        break;
+      }
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.recordForwardDfaStep();
+      }
+      offset = next;
+      pos++;
+    }
+    return ((long) pos << 32) | stateId(offset);
+  }
+
   /** Returns the cursor position in the high word and cached state offset in the low word. */
   private long scanCachedReverseLow(
       InputScanner text,
@@ -2563,7 +2591,7 @@ final class Dfa {
       value = 2500,
       reason =
           "Loop root: the forward DFA search loop, compiled on its own. Its compiled layout is"
-              + " tuned, so this cap leaves about 3% of headroom. A/B DFA find rows, with clean and"
+              + " tuned, so this cap leaves little headroom. A/B DFA find rows, with clean and"
               + " polluted profiles, before raising this.")
   private SearchResult doSearchInternal(
       InputScanner text,
@@ -2948,7 +2976,7 @@ final class Dfa {
           }
         }
         if (WorkCounterConfig.ENABLED) {
-          WorkCounter.recordForwardDfaStep();
+          WorkCounter.recordGeneralForwardDfaStep();
         }
         int cp;
         int nextPos;
@@ -2993,6 +3021,14 @@ final class Dfa {
             ns = transitionOrReset(s, cls, cp, text, effectiveNextPos, pos);
             if (ns == null) {
               return completeForwardSearch(null, pos, backoff); // budget exceeded
+            }
+            // A first search can otherwise spend the entire input in the general loop.
+            // Reload the state table after any cache growth or reset. Leave the transition
+            // into the position-dependent range and all tagged transitions to this loop.
+            if (!canAccelerate && !hasStateAccelerators && ns != deadState && !ns.isMatch()) {
+              long run = scanCachedForwardLow(text, stringText, nextPos, posDepThreshold - 1, ns);
+              nextPos = (int) (run >>> 32);
+              ns = this.statesById[(int) run];
             }
           }
         }

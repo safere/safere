@@ -47,6 +47,7 @@ class DfaScannerDispatchTest {
       Set.of(
           "doSearchInternal",
           "doSearchReverse",
+          "scanCachedForwardLow",
           "scanCachedReverseLow",
           "scanCachedReverseMatches");
   private static final Set<String> HOISTING_ENTRY_METHODS =
