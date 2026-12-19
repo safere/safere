@@ -23,6 +23,8 @@ public final class CharacterClassExpressionFuzzer {
     " ^a",
     "#c\n^a",
     "!-&",
+    "-a",
+    "[-a]",
     "0",
     "0-1",
     "&",
@@ -88,6 +90,11 @@ public final class CharacterClassExpressionFuzzer {
     " ^a",
     "#c\n^a",
     "!-&",
+    "-a",
+    "-b",
+    "--b",
+    "-Ā",
+    "&b",
     "0",
     "0-1",
     "&",
@@ -125,7 +132,10 @@ public final class CharacterClassExpressionFuzzer {
     "[a-z&&d-f&&e]",
     "[!-&&]",
     "[&-&&]",
-    "[\\Q&\\E-&&]"
+    "[\\Q&\\E-&&]",
+    "[a&&-a]",
+    "[-a&&-b]",
+    "[Ā&&-Ā]"
   };
 
   @FuzzTest(maxDuration = "30s")
@@ -183,6 +193,11 @@ public final class CharacterClassExpressionFuzzer {
         };
 
     FuzzSupport.assertFullMatchesJdk(regex, 0, INPUTS);
+    checkClassTrivia(data, prefix, comments);
+    assertIntersectionMembership(data);
+  }
+
+  private static void checkClassTrivia(FuzzedDataProvider data, String prefix, boolean comments) {
     // Append the range-shape axis so saved inputs retain their original expression.
     String before = prefix + data.pickValue(List.of("!", "A", "\\x41", "\\Q!\\E")) + "-";
     String gap = pickSeparator(data, comments);
@@ -214,6 +229,22 @@ public final class CharacterClassExpressionFuzzer {
       assertThat(pattern.matcher(input).matches())
           .as("/%s/ equivalent to unspaced /%s/ on <%s>", regex, before + after, input)
           .isEqualTo(reference.matcher(input).matches());
+    }
+  }
+
+  private static void assertIntersectionMembership(FuzzedDataProvider data) {
+    String left = data.pickValue(List.of("a", "ab", "[-&]", "[^b]", "Ā", "&-&"));
+    String right = data.pickValue(List.of("&", "&b", "&-b", "-a", "--b", "-Ā"));
+    String betweenAmpersands = pickSeparator(data, true);
+    String beforeRight = pickSeparator(data, true);
+    String regex = "(?x)[" + left + "&" + betweenAmpersands + "&" + beforeRight + right + "]";
+    var pattern = org.safere.Pattern.compile(regex);
+    var lhs = java.util.regex.Pattern.compile("[" + left + "]");
+    var rhs = java.util.regex.Pattern.compile("[" + right + "]");
+    for (String input : INPUTS) {
+      assertThat(pattern.matcher(input).matches())
+          .as("intersection /%s/ on <%s>", regex, input)
+          .isEqualTo(lhs.matcher(input).matches() && rhs.matcher(input).matches());
     }
   }
 

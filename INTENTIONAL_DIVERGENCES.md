@@ -378,35 +378,38 @@ definition.
 
 ## Character Class Intersection and Ampersand Literals
 
-Issue reference: #796.
+Issue references: #796, #868.
 
 Upstream JDK bug:
 [JDK-8391732: Pattern inconsistency with comments mode][jdk-8391732].
 
 [jdk-8391732]: https://bugs.openjdk.org/browse/JDK-8391732
 
-SafeRE models character classes using principled boolean algebra. The intersection
-operator `&&` is strictly an infix binary operator that requires non-empty left
-and right operands. A single ampersand `&` is always treated strictly as a
-literal character, not as a partial operator token.
+The [JDK 26 `Pattern` specification][jdk-pattern-classes] defines `&&` as set
+intersection and ranks it below implicit union, but does not specify how to
+parse leading or trailing operators, empty operands, or raw ampersand runs.
+The [SafeRE grammar](docs/CHARACTER_CLASS_INTERSECTION_GRAMMAR.md) requires
+at least one item on each side of `&&`. This is a syntax choice. A nested
+class counts as an item even when it matches nothing.
 
-Consequently, SafeRE rejects malformed character class intersection syntax with
-`PatternSyntaxException`, including:
-- Leading `&&` without a left operand (e.g. `[&&a]`, `[^&&a]`)
-- Trailing `&&` without a right operand (e.g. `[a&&]`, `[a-z&&]`)
-- Repeated operator runs of three or more ampersands (e.g. `[a&&&b]`, `[a&&&&b]`)
-- Empty operands created by empty quotes or empty nested classes (e.g. `[a&&\Q\E&&b]`)
-- Ambiguous unescaped hyphens directly following intersection operators (e.g. `[a&&-b]`)
+[jdk-pattern-classes]: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/regex/Pattern.html#cc
 
-Observed JDK behavior accepts repeated ampersands, leading and trailing
-ampersands, and exhibits idiosyncratic parser leakiness where solitary `&`
-characters inside right-hand operands can leak out of nested character classes into
-outer unions. Furthermore, this leakiness in the JDK is asymmetrical across the 8-bit
-boundary: characters <= 0xFF leak from `BitClass` into the outer match set (causing
-`[b&&[a]&]` to match `b`), whereas characters >= 0x100 bypass the bitmap and do not
-leak (so `[\u0100&&[a]&]` fails to match `\u0100`). SafeRE treats all Unicode code
-points uniformly according to boolean set algebra rather than reproducing JDK parser
-bugs and implementation accidents.
+The JDK accepts `[&&a]`, `[a&&]`, and `[a&&&&b]`. SafeRE rejects them because
+each lacks an operand. An empty quote supplies no item, so SafeRE also rejects
+`[a&&\Q\E]`. At an item boundary, the parser consumes two raw ampersands as
+one operator. A remaining single ampersand is a scalar. Thus `[a&&&b]` matches
+nothing, since neither `&` nor `b` belongs to the left operand. The JDK matches
+`a`, `b`, and `&` in this case.
+
+A leading hyphen follows the same rules in every operand. For example,
+`[a&&-b]` matches nothing, `[-a&&-b]` matches `-`, and `[a&&--b]` matches
+`a` because the second hyphen forms a range from `-` through `b`.
+
+SafeRE applies intersection uniformly across Unicode. The JDK lets members
+of its 8-bit bitmap escape the intersection in some nested classes. For
+example, `[b&&[a]&]` matches both `b` and `&` on the JDK, but replacing `b`
+with U+0100 excludes U+0100. In SafeRE both intersections are empty because
+neither left operand belongs to the union of `a` and `&`.
 
 ## Class Negation after Ignored Text
 
