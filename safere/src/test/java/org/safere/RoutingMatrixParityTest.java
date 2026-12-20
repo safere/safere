@@ -1854,16 +1854,7 @@ class RoutingMatrixParityTest {
         "#1374");
     allow(
         map,
-        EnumSet.of(Op.EXISTS),
-        EnumSet.of(Rep.UTF8),
-        zeroAndDiag,
-        Stage.LA_AFTER,
-        Kind.KNOWN_GAP,
-        "Matcher-free UTF-8 existence search lacks a post-DFA LiteralAlternation fallback",
-        "#1374");
-    allow(
-        map,
-        EnumSet.of(Op.FIND, Op.FIND_ALL, Op.REPLACE_ALL, Op.REPLACE_FIRST),
+        EnumSet.of(Op.FIND, Op.FIND_ALL, Op.EXISTS, Op.REPLACE_ALL, Op.REPLACE_FIRST),
         EnumSet.of(Rep.UTF8),
         zeroAndDiag,
         Stage.LA_AFTER,

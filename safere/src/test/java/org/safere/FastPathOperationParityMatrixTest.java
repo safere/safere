@@ -192,6 +192,10 @@ class FastPathOperationParityMatrixTest {
               "anchor-ml-repeat-alt", "(?m)(?:^a|b$)+", List.of("ab", "a\nb\r\nab", "x\nb\r\na")),
           new PatternShape("anchor-endrev-class", "[a-z]+$", List.of("123abc", "123abc\r\n")),
           new PatternShape(
+              "anchor-endrev-json",
+              "[a-z]+\\.json$",
+              List.of(" ".repeat(1200) + "a.json", " ".repeat(1200) + "a.txt")),
+          new PatternShape(
               "anchor-endrev-alt", "(?:foo|fax)$", List.of("xxfoo", "xxfax\n", "xxfax\r\n")),
           new PatternShape("anchor-endrev-le-z", "\\s*(?:foo|fax)\\z", List.of("  foo", "  fax\n")),
           // 6. OnePass (#1351 stripped-$ CRLF + captures + #1447 compact transitions)
