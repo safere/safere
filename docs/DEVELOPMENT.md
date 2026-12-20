@@ -83,10 +83,19 @@ Temurin. See `/usr/share/maven/{LICENSE,NOTICE}` and `$JAVA_HOME/legal/` for
 license terms. `$JAVA_HOME/release` identifies the JDK source revisions.
 
 Ubuntu supplies the C++, Go, and Rust toolchains, plus Boost and OpenSSL
-headers and Ragel for Hyperscan on Linux x86-64. See
+headers and Ragel for Hyperscan on Linux x86-64. Ubuntu also supplies
+`gdb`, `linux-tools-generic` (perf), `llvm` (llvm-mca), `numactl`, `strace`,
+and the Capstone development package (`libcapstone-dev`) for hsdis. See
 `/usr/share/doc/<package>/copyright` for license terms. Find Ubuntu source
 packages on Launchpad, for example
 [Git](https://launchpad.net/ubuntu/+source/git).
+
+On amd64 and arm64, the image builds
+[hsdis](https://github.com/openjdk/jdk/tree/jdk-26-ga/src/utils/hsdis)
+from OpenJDK sources. The image retains `hsdis.h` and `hsdis-capstone.c` with
+their UPL 1.0 notices in `/usr/local/share/doc/hsdis/`. The Apache 2.0 license
+for [async-profiler](https://github.com/async-profiler/async-profiler/tree/v4.6)
+is at `/opt/async-profiler/LICENSE` on both architectures.
 
 Docker copies the [.NET 11 SDK and runtime](https://github.com/dotnet/dotnet)
 from Microsoft's `mcr.microsoft.com/dotnet/sdk:11.0` image into
