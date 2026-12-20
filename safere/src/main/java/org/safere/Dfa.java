@@ -1262,6 +1262,35 @@ final class Dfa {
   }
 
   /**
+   * Builds a missing cached forward transition and, when no acceleration is active, consumes the
+   * cached nonmatching run that follows it. Keeps the miss-and-resume path out of {@link
+   * #doSearchInternal} so its bytecode size and register allocation stay unaffected. Returns {@code
+   * -1L} if the state budget is exhausted, or the resulting position in the high word and state ID
+   * in the low word.
+   */
+  private long transitionOrScanForward(
+      State s,
+      int cls,
+      int cp,
+      InputScanner text,
+      String stringText,
+      int pos,
+      int nextPos,
+      int posDepThreshold,
+      boolean canAccelerate) {
+    int textLen = text.length();
+    State ns = transitionOrReset(s, cls, cp, text, Math.min(nextPos, textLen), pos);
+    if (ns == null) {
+      return -1L;
+    }
+    if (!canAccelerate && !hasStateAccelerators && ns != deadState && !ns.isMatch()) {
+      int limit = hasPositionDependentTransitions ? posDepThreshold - 1 : textLen;
+      return scanCachedForwardLow(text, stringText, nextPos, limit, ns);
+    }
+    return ((long) nextPos << 32) | ns.id;
+  }
+
+  /**
    * After building a missing transition, consume the cached nonmatching run that follows it. Keep
    * this scan in the general loop so the fast loop never cycles across cache construction. Returns
    * the position in the high word and the state ID in the low word.
@@ -3018,18 +3047,14 @@ final class Dfa {
         } else {
           ns = s.next[cls];
           if (ns == null) {
-            ns = transitionOrReset(s, cls, cp, text, effectiveNextPos, pos);
-            if (ns == null) {
+            long step =
+                transitionOrScanForward(
+                    s, cls, cp, text, stringText, pos, nextPos, posDepThreshold, canAccelerate);
+            if (step < 0) {
               return completeForwardSearch(null, pos, backoff); // budget exceeded
             }
-            // A first search can otherwise spend the entire input in the general loop.
-            // Reload the state table after any cache growth or reset. Leave the transition
-            // into the position-dependent range and all tagged transitions to this loop.
-            if (!canAccelerate && !hasStateAccelerators && ns != deadState && !ns.isMatch()) {
-              long run = scanCachedForwardLow(text, stringText, nextPos, posDepThreshold - 1, ns);
-              nextPos = (int) (run >>> 32);
-              ns = this.statesById[(int) run];
-            }
+            nextPos = (int) (step >>> 32);
+            ns = this.statesById[(int) step];
           }
         }
 
