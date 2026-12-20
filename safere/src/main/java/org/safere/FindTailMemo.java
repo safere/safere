@@ -11,23 +11,26 @@ import java.util.Arrays;
  * Matcher-owned cache of NFA continuations that cannot replace a match already found.
  *
  * <p>After a candidate is accepted the NFA stops starting threads. An observed continuation past
- * the final match cannot accept. In a scalar program with no progress registers or queue-dependent
- * instructions, reachability from a queued instruction depends only on its position in the fixed
- * input and bounds. Captures affect the reported result but not reachability. Each checkpoint
- * remembers a set of failing instructions. A search can stop when that set covers all live
- * instructions at the checkpoint.
+ * the final match cannot accept. Captures affect the reported result but not reachability. For all
+ * compiler-emitted programs (which do not use {@code ALT_MATCH}), reachability past the final match
+ * and previous-match boundary is union-closed over per-thread states: scalar instructions
+ * (including loop-progress-guarded programs, since every enclosing loop register is already set
+ * before the thread consumes and every non-enclosing loop register is reset on entry), plus the 16
+ * visit variants of each {@code \X} grapheme-cluster instruction at code-point boundaries. Each
+ * checkpoint remembers a set of failing states, and a later search stops when that set covers all
+ * live states at the checkpoint.
  *
- * <p>Programs that require extra state use a normalized frontier instead. Record observations past
- * the current candidate and retain those past the final result. Work before that endpoint is
+ * <p>Programs containing {@code ALT_MATCH} fall back to full ordered frontiers. Record observations
+ * past the current candidate and retain those past the final result. Work before that endpoint is
  * charged to cursor advancement. Work beyond it learns a new key or reaches a known failed tail.
  * The program bounds the number of keys per position.
  *
  * <p>When single-level checkpoint storage would exceed the budget, the memo promotes a coarser
- * hierarchical level covering the remaining tail while restricting finer levels to the current
- * block ahead of the cursor. Each level spans a fixed factor of the previous level's stride,
- * bounding live checkpoints to O(L) blocks while preserving linear total work O(L * N) across
- * repeated searches. If even those blocks exceed the budget, preserve their proofs. Discarding them
- * can force a full suffix scan on every match.
+ * hierarchical level covering the remaining tail while restricting finer levels to a sliding window
+ * ahead of the cursor. Each level spans a fixed factor of the previous level's stride, bounding
+ * live checkpoints to O(L) windows while preserving linear total work O(L * N) across repeated
+ * searches. If even those windows exceed the budget for a very wide program, preserve their proofs
+ * because discarding them can force a full suffix scan on every match.
  */
 final class FindTailMemo {
   /** Promotion threshold for indexed and staged checkpoints, excluding frontier scratch space. */
@@ -57,15 +60,17 @@ final class FindTailMemo {
   private final long maxBytes;
   private final IntArrayList unproved;
   private final IntArrayList key = new IntArrayList();
+  private final boolean hasGraphemeBoundary;
+  private final int[] graphemeInstIds;
+  private final int stateCount;
   private final int denseMask;
 
-  // Hierarchical levels: levels 0 .. numLevels - 2 cover the current block of the next coarser
-  // level in flat LEVEL_SLOTS tables; level numLevels - 1 covers the remaining tail in pages.
+  // Hierarchical levels: levels 0 .. numLevels - 2 cover a sliding LEVEL_SLOTS window ahead of
+  // the cursor in ring arrays; level numLevels - 1 covers the remaining tail in pages.
   private int numLevels = 1;
   private final int[] levelShifts = new int[MAX_LEVELS];
   private final Checkpoint[][] boundedLevels = new Checkpoint[MAX_LEVELS - 1][];
-  private final int[] boundedBlockIndex = new int[MAX_LEVELS - 1];
-  private final int[] boundedFirstSlot = new int[MAX_LEVELS - 1];
+  private final int[] boundedWindowStart = new int[MAX_LEVELS - 1];
   private final int[] blockEnds = new int[MAX_LEVELS];
 
   private Checkpoint[][] topPages;
@@ -76,6 +81,7 @@ final class FindTailMemo {
 
   private Checkpoint[] pending = EMPTY_CHECKPOINTS;
   private int pendingSize;
+  private int minPendingLevel = MAX_LEVELS;
 
   private long committedBytes;
   private long indexBytes;
@@ -93,12 +99,48 @@ final class FindTailMemo {
   FindTailMemo(Prog program, int regionLength, long maxBytes) {
     this.program = program;
     this.maxBytes = Math.max(0L, maxBytes);
-    unproved = program.supportsScalarTailMemo() ? new IntArrayList() : null;
-    int bitmapWords = (int) ((program.size() + 31L) / 32);
+    boolean hasAltMatch = false;
+    boolean graphemeBoundary = false;
+    int[] graphemeIds = null;
+    int progSize = program.size();
+    if (!program.supportsScalarTailMemo()) {
+      int graphemeCount = 0;
+      for (int i = 0; i < progSize; i++) {
+        int op = program.opCode(i);
+        if (op == InstOp.OP_ALT_MATCH) {
+          hasAltMatch = true;
+          break;
+        } else if (op == InstOp.OP_GRAPHEME_CLUSTER) {
+          graphemeCount++;
+        } else if (op == InstOp.OP_EMPTY_WIDTH
+            && (program.arg(i) & EmptyOp.GRAPHEME_BOUNDARIES) != 0) {
+          graphemeBoundary = true;
+        }
+      }
+      if (!hasAltMatch && graphemeCount > 0) {
+        graphemeIds = new int[graphemeCount];
+        int ord = 0;
+        for (int i = 0; i < progSize; i++) {
+          if (program.opCode(i) == InstOp.OP_GRAPHEME_CLUSTER) {
+            graphemeIds[ord++] = i;
+          }
+        }
+      }
+    }
+    this.hasGraphemeBoundary = graphemeBoundary;
+    this.graphemeInstIds = graphemeIds;
+    this.stateCount =
+        progSize
+            + (graphemeIds == null
+                ? 0
+                : graphemeIds.length << GraphemeSupport.visitKeyVariantBits());
+    unproved = hasAltMatch ? null : new IntArrayList();
+    int bitmapWords = (int) ((stateCount + 31L) / 32);
     int baseShift = regionLength <= DENSE_CHECKPOINT_LIMIT ? 0 : SPARSE_CHECKPOINT_SHIFT;
     denseMask = unproved == null ? 0 : Math.max(0, Integer.highestOneBit(bitmapWords / 2) - 1);
     levelShifts[0] = baseShift;
     blockEnds[0] = Integer.MAX_VALUE;
+    Arrays.fill(boundedWindowStart, -1);
   }
 
   Prog program() {
@@ -109,8 +151,32 @@ final class FindTailMemo {
     return unproved != null;
   }
 
+  boolean hasGraphemeBoundary() {
+    return hasGraphemeBoundary;
+  }
+
+  int graphemeStateId(int instId, int visitVariant) {
+    int ord = graphemeInstIds.length == 1 ? 0 : Arrays.binarySearch(graphemeInstIds, instId);
+    return program.size() + (ord << GraphemeSupport.visitKeyVariantBits()) + visitVariant;
+  }
+
   long estimatedBytes() {
     return committedBytes + indexBytes + pendingBytes + pendingArrayBytes();
+  }
+
+  long scratchBytesForTesting() {
+    long bytes = intArrayBytes(key.capacity());
+    if (unproved != null) {
+      bytes += intArrayBytes(unproved.capacity());
+    }
+    if (graphemeInstIds != null) {
+      bytes += intArrayBytes(graphemeInstIds.length);
+    }
+    return bytes;
+  }
+
+  long totalEstimatedBytesForTesting() {
+    return estimatedBytes() + scratchBytesForTesting();
   }
 
   long peakEstimatedBytes() {
@@ -167,16 +233,15 @@ final class FindTailMemo {
     }
 
     for (int l = 0; l < numLevels - 1; l++) {
-      int nextShift = levelShifts[l + 1];
-      int blockIdx = relStart >>> nextShift;
-      blockEnds[l] = blockEnd(blockIdx, nextShift);
-      if (blockIdx != boundedBlockIndex[l]) {
-        clearBoundedLevel(l);
-        boundedBlockIndex[l] = blockIdx;
-        boundedFirstSlot[l] = 0;
-      } else {
-        int currentSlot = (relStart >>> levelShifts[l]) & (LEVEL_SLOTS - 1);
-        clearBoundedSlotsBefore(l, currentSlot);
+      int shift = levelShifts[l];
+      int newStart = relStart >>> shift;
+      blockEnds[l] = windowEnd(newStart, shift);
+      int oldStart = boundedWindowStart[l];
+      if (oldStart < 0) {
+        boundedWindowStart[l] = newStart;
+      } else if (newStart != oldStart) {
+        slideBoundedWindow(l, oldStart, newStart);
+        boundedWindowStart[l] = newStart;
       }
     }
     blockEnds[numLevels - 1] = Integer.MAX_VALUE;
@@ -190,8 +255,7 @@ final class FindTailMemo {
     maxTopRelPos = -1;
     for (int l = 0; l < numLevels - 1; l++) {
       boundedLevels[l] = null;
-      boundedBlockIndex[l] = -1;
-      boundedFirstSlot[l] = 0;
+      boundedWindowStart[l] = -1;
     }
     committedBytes = 0;
     indexBytes = 0;
@@ -223,7 +287,7 @@ final class FindTailMemo {
       }
       topFirstPage = consumedPages;
     }
-    if (topFirstPage >= topPages.length) {
+    if (topFirstPage >= topPages.length || topLivePages == 0) {
       indexBytes -= referenceArrayBytes(topPages.length);
       topPages = null;
       topPageBase = startPage;
@@ -253,42 +317,59 @@ final class FindTailMemo {
     if (slots == null) {
       return;
     }
-    int first = boundedFirstSlot[level];
-    for (int s = first; s < LEVEL_SLOTS; s++) {
+    for (int s = 0; s < LEVEL_SLOTS; s++) {
       Checkpoint c = slots[s];
       if (c != null) {
         freeChain(c);
         slots[s] = null;
       }
     }
-    if (WorkCounterConfig.ENABLED && first < LEVEL_SLOTS) {
-      WorkCounter.record(LEVEL_SLOTS - first);
+    if (WorkCounterConfig.ENABLED) {
+      WorkCounter.record(LEVEL_SLOTS);
     }
   }
 
-  private void clearBoundedSlotsBefore(int level, int currentSlot) {
+  private void slideBoundedWindow(int level, int oldStart, int newStart) {
     Checkpoint[] slots = boundedLevels[level];
-    int first = boundedFirstSlot[level];
-    if (currentSlot < first) {
-      boundedFirstSlot[level] = currentSlot;
+    if (slots == null) {
       return;
     }
-    if (currentSlot == first) {
-      return;
-    }
-    if (slots != null) {
-      for (int s = first; s < currentSlot; s++) {
-        Checkpoint c = slots[s];
+    int mask = LEVEL_SLOTS - 1;
+    if (newStart > oldStart) {
+      int delta = newStart - oldStart;
+      if (delta >= LEVEL_SLOTS) {
+        clearBoundedLevel(level);
+        return;
+      }
+      for (int i = 0; i < delta; i++) {
+        int slot = (oldStart + i) & mask;
+        Checkpoint c = slots[slot];
         if (c != null) {
           freeChain(c);
-          slots[s] = null;
+          slots[slot] = null;
         }
       }
       if (WorkCounterConfig.ENABLED) {
-        WorkCounter.record(currentSlot - first);
+        WorkCounter.record(delta);
+      }
+    } else {
+      int delta = oldStart - newStart;
+      if (delta >= LEVEL_SLOTS) {
+        clearBoundedLevel(level);
+        return;
+      }
+      for (int i = 0; i < delta; i++) {
+        int slot = (newStart + LEVEL_SLOTS + i) & mask;
+        Checkpoint c = slots[slot];
+        if (c != null) {
+          freeChain(c);
+          slots[slot] = null;
+        }
+      }
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record(delta);
       }
     }
-    boundedFirstSlot[level] = currentSlot;
   }
 
   private void freeSlotArray(Checkpoint[] slots) {
@@ -312,13 +393,14 @@ final class FindTailMemo {
     }
     pendingSize = 0;
     pendingBytes = 0;
+    minPendingLevel = MAX_LEVELS;
     if (pending.length > MAX_RETAINED_PENDING_CAPACITY) {
       pending = new Checkpoint[MAX_RETAINED_PENDING_CAPACITY];
     }
   }
 
-  private static int blockEnd(int blockIdx, int nextShift) {
-    long end = (blockIdx + 1L) << nextShift;
+  private static int windowEnd(int windowStart, int shift) {
+    long end = ((long) windowStart + LEVEL_SLOTS) << shift;
     return end >= Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) end;
   }
 
@@ -366,8 +448,9 @@ final class FindTailMemo {
     if (level == numLevels - 1) {
       return true;
     }
-    return relPos < blockEnds[level]
-        && (relPos >>> levelShifts[level + 1]) == boundedBlockIndex[level];
+    int slotIdx = relPos >>> levelShifts[level];
+    int winStart = boundedWindowStart[level];
+    return winStart >= 0 && slotIdx >= winStart && slotIdx - winStart < LEVEL_SLOTS;
   }
 
   private Checkpoint lookup(int pos) {
@@ -377,23 +460,23 @@ final class FindTailMemo {
     }
     int level = canonicalLevel(relPos);
     if (level < numLevels - 1) {
-      if (relPos >= blockEnds[level]
-          || (relPos >>> levelShifts[level + 1]) != boundedBlockIndex[level]) {
+      int slotIdx = relPos >>> levelShifts[level];
+      int winStart = boundedWindowStart[level];
+      if (winStart < 0 || slotIdx < winStart || slotIdx - winStart >= LEVEL_SLOTS) {
         return null;
       }
       Checkpoint[] slots = boundedLevels[level];
       if (slots == null) {
         return null;
       }
-      int slot = (relPos >>> levelShifts[level]) & (LEVEL_SLOTS - 1);
-      return slots[slot];
+      return slots[slotIdx & (LEVEL_SLOTS - 1)];
     }
     if (topPages == null) {
       return null;
     }
     int index = relPos >>> levelShifts[level];
     int pageIndex = (index >>> PAGE_SHIFT) - topPageBase;
-    if (pageIndex < 0 || pageIndex >= topPages.length) {
+    if (pageIndex < topFirstPage || pageIndex >= topPages.length) {
       return null;
     }
     Checkpoint[] page = topPages[pageIndex];
@@ -479,15 +562,19 @@ final class FindTailMemo {
     }
     pending[pendingSize++] = checkpoint;
     pendingBytes += cpBytes;
+    if (level < minPendingLevel) {
+      minPendingLevel = level;
+    }
     recordPeak();
   }
 
   private boolean preserveProofs() {
-    // Full frontiers can have arbitrarily many distinct keys at a position. Even a scalar
-    // bitmap can exceed the space available per slot. Reserve room for both the old and
-    // incoming sets, including spare sparse capacity and code-point boundary adjustments.
-    // Small scalar programs fit in the default budget even with every block populated.
-    long words = (program.size() + 31L) / 32;
+    // Full frontiers can have arbitrarily many distinct keys at a position. Even a per-state
+    // bitmap can exceed the space available per slot for very wide programs. Reserve room for both
+    // the old and incoming sets, including spare sparse capacity and code-point boundary
+    // adjustments. Normal-sized programs fit in the default budget even with every window
+    // populated.
+    long words = (stateCount + 31L) / 32;
     long slotBytes = 4 * (2 * CHECKPOINT_OBJECT_BYTES + 2 * (ARRAY_HEADER_BYTES + 8 * words));
     return !usesInstructionFailures()
         || MAX_LEVELS * LEVEL_SLOTS * (slotBytes + 2 * REFERENCE_BYTES) > DEFAULT_MAX_BYTES;
@@ -516,7 +603,6 @@ final class FindTailMemo {
       if (boundedLevels[l] != null) {
         clearBoundedLevel(l);
         boundedLevels[l] = null;
-        boundedFirstSlot[l] = 0;
         indexBytes -= LEVEL_TABLE_BYTES;
         evicted = true;
         if (estimatedBytes() + bytesNeeded <= maxBytes) {
@@ -524,21 +610,30 @@ final class FindTailMemo {
         }
       }
     }
-    if (pendingSize > 0) {
+    if (pendingSize > 0 && minPendingLevel < targetLevel) {
       int kept = 0;
       int oldPendingSize = pendingSize;
+      int newMinLevel = MAX_LEVELS;
       boolean droppedPending = false;
       for (int i = 0; i < oldPendingSize; i++) {
         Checkpoint c = pending[i];
         pending[i] = null;
-        if (canonicalLevel(c.pos - origin) >= targetLevel) {
+        int lvl = canonicalLevel(c.pos - origin);
+        if (lvl >= targetLevel) {
           pending[kept++] = c;
+          if (lvl < newMinLevel) {
+            newMinLevel = lvl;
+          }
         } else {
           pendingBytes -= checkpointBytes(c);
           droppedPending = true;
         }
       }
       pendingSize = kept;
+      minPendingLevel = newMinLevel;
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record(oldPendingSize);
+      }
       if (droppedPending) {
         evicted = true;
         if (pendingSize == 0) {
@@ -551,9 +646,6 @@ final class FindTailMemo {
           if (shrunk < pending.length) {
             pending = Arrays.copyOf(pending, shrunk);
           }
-        }
-        if (WorkCounterConfig.ENABLED) {
-          WorkCounter.record(oldPendingSize);
         }
       }
     }
@@ -572,20 +664,19 @@ final class FindTailMemo {
     int oldShift = levelShifts[oldTop];
     int newShift = oldShift + LEVEL_SHIFT;
     int relStart = Math.max(0, searchStart - origin);
-    int newBlockIdx = relStart >>> newShift;
-    int newBlockEnd = blockEnd(newBlockIdx, newShift);
-    if (!hasEntriesBeyond(newBlockEnd, incomingRelPos)) {
+    int winStart = relStart >>> oldShift;
+    int newWindowEnd = windowEnd(winStart, oldShift);
+    if (!hasEntriesBeyond(newWindowEnd, incomingRelPos)) {
       return false;
     }
 
     int newTop = numLevels;
     numLevels++;
     levelShifts[newTop] = newShift;
-    blockEnds[oldTop] = newBlockEnd;
+    blockEnds[oldTop] = newWindowEnd;
     blockEnds[newTop] = Integer.MAX_VALUE;
     boundedLevels[oldTop] = null;
-    boundedBlockIndex[oldTop] = newBlockIdx;
-    boundedFirstSlot[oldTop] = (relStart >>> oldShift) & (LEVEL_SLOTS - 1);
+    boundedWindowStart[oldTop] = winStart;
 
     Checkpoint[][] oldPages = topPages;
     int oldFirstPage = topFirstPage;
@@ -600,51 +691,27 @@ final class FindTailMemo {
     topLivePages = 0;
     maxTopRelPos = -1;
 
-    int newMask = (1 << newShift) - 1;
-    if (oldPages != null) {
-      for (int p = oldFirstPage; p < oldPages.length; p++) {
-        Checkpoint[] page = oldPages[p];
-        if (page == null) {
-          continue;
-        }
-        for (int s = 0; s < PAGE_SIZE; s++) {
-          Checkpoint c = page[s];
-          while (c != null) {
-            Checkpoint next = c.next;
-            c.next = null;
-            int relPos = c.pos - origin;
-            if (relPos >= 0 && (relPos & newMask) < 4) {
-              insertTopIfFits(c, relPos);
-            } else if (relPos >= relStart
-                && relPos < newBlockEnd
-                && (relPos >>> newShift) == newBlockIdx) {
-              insertBoundedIfFits(oldTop, c, relPos);
-            } else {
-              committedBytes -= checkpointBytes(c);
-            }
-            c = next;
-          }
-        }
-        if (WorkCounterConfig.ENABLED) {
-          WorkCounter.record(PAGE_SIZE);
-        }
-      }
-    }
-
-    // Compact pending observations against the new active windows.
+    // Compact pending observations first so doomed pending entries do not inflate estimatedBytes()
+    // when deciding whether surviving committed checkpoints fit during migration below.
     int kept = 0;
     int oldPendingSize = pendingSize;
+    int newMinLevel = MAX_LEVELS;
     for (int i = 0; i < oldPendingSize; i++) {
       Checkpoint c = pending[i];
       pending[i] = null;
       int relPos = c.pos - origin;
       if (isInActiveWindow(relPos)) {
         pending[kept++] = c;
+        int lvl = canonicalLevel(relPos);
+        if (lvl < newMinLevel) {
+          newMinLevel = lvl;
+        }
       } else {
         pendingBytes -= checkpointBytes(c);
       }
     }
     pendingSize = kept;
+    minPendingLevel = newMinLevel;
     if (pending.length > MAX_RETAINED_PENDING_CAPACITY && pendingSize <= pending.length / 4) {
       int shrunk =
           Math.max(
@@ -656,6 +723,54 @@ final class FindTailMemo {
     }
     if (WorkCounterConfig.ENABLED && oldPendingSize > 0) {
       WorkCounter.record(oldPendingSize);
+    }
+
+    // Partition oldPages into surviving top-level and bounded-window lists while subtracting all
+    // doomed checkpoints from committedBytes first, so surviving entries are never falsely dropped
+    // by doomed entries on later pages.
+    int newMask = (1 << newShift) - 1;
+    Checkpoint keptTop = null;
+    Checkpoint keptBounded = null;
+    if (oldPages != null) {
+      for (int p = oldFirstPage; p < oldPages.length; p++) {
+        Checkpoint[] page = oldPages[p];
+        if (page == null) {
+          continue;
+        }
+        for (int s = 0; s < PAGE_SIZE; s++) {
+          Checkpoint c = page[s];
+          while (c != null) {
+            Checkpoint next = c.next;
+            int relPos = c.pos - origin;
+            if (relPos >= relStart && (relPos & newMask) < 4) {
+              c.next = keptTop;
+              keptTop = c;
+            } else if (relPos >= relStart && relPos < newWindowEnd) {
+              c.next = keptBounded;
+              keptBounded = c;
+            } else {
+              c.next = null;
+              committedBytes -= checkpointBytes(c);
+            }
+            c = next;
+          }
+        }
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record(PAGE_SIZE);
+        }
+      }
+    }
+    while (keptTop != null) {
+      Checkpoint next = keptTop.next;
+      keptTop.next = null;
+      insertTopIfFits(keptTop, keptTop.pos - origin);
+      keptTop = next;
+    }
+    while (keptBounded != null) {
+      Checkpoint next = keptBounded.next;
+      keptBounded.next = null;
+      insertBoundedIfFits(oldTop, keptBounded, keptBounded.pos - origin);
+      keptBounded = next;
     }
     recordPeak();
     return true;
@@ -673,9 +788,6 @@ final class FindTailMemo {
       indexBytes += LEVEL_TABLE_BYTES;
     }
     int slot = (relPos >>> levelShifts[level]) & (LEVEL_SLOTS - 1);
-    if (slot < boundedFirstSlot[level]) {
-      boundedFirstSlot[level] = slot;
-    }
     checkpoint.next = slots[slot];
     slots[slot] = checkpoint;
   }
@@ -765,17 +877,23 @@ final class FindTailMemo {
       return new Checkpoint(pos, ids.toSortedUniqueArray());
     }
     int[] words = new int[lastWord - firstWord + 1];
+    int uniqueCount = 0;
     for (int i = 0; i < ids.size(); i++) {
       int id = ids.get(i);
-      words[(id >>> 5) - firstWord] |= 1 << id;
+      int w = (id >>> 5) - firstWord;
+      int bit = 1 << id;
+      if ((words[w] & bit) == 0) {
+        words[w] |= bit;
+        uniqueCount++;
+      }
     }
     if (WorkCounterConfig.ENABLED) {
       WorkCounter.record(2L * ids.size());
     }
     Checkpoint checkpoint = new Checkpoint(pos, words);
     checkpoint.bitmapStart = firstWord;
-    // The scalar NFA queues each instruction at most once at a given position.
-    checkpoint.keySize = ids.size();
+    // Count distinct bits in case a direct caller supplies duplicate IDs.
+    checkpoint.keySize = uniqueCount;
     return checkpoint;
   }
 
@@ -803,6 +921,7 @@ final class FindTailMemo {
       }
     }
     pendingBytes = 0;
+    minPendingLevel = MAX_LEVELS;
     if (pending.length > MAX_RETAINED_PENDING_CAPACITY) {
       pending = new Checkpoint[MAX_RETAINED_PENDING_CAPACITY];
     }
@@ -850,9 +969,6 @@ final class FindTailMemo {
       boundedLevels[level] = slots;
       indexBytes += LEVEL_TABLE_BYTES;
     }
-    if (slot < boundedFirstSlot[level]) {
-      boundedFirstSlot[level] = slot;
-    }
     checkpoint.next = slots[slot];
     slots[slot] = checkpoint;
     committedBytes += checkpointBytes(checkpoint);
@@ -863,7 +979,7 @@ final class FindTailMemo {
     int topShift = levelShifts[numLevels - 1];
     int index = relPos >>> topShift;
     int pageIndex = (index >>> PAGE_SHIFT) - topPageBase;
-    if (pageIndex < 0) {
+    if (pageIndex < topFirstPage) {
       return;
     }
     if (topPages != null && pageIndex < topPages.length && topPages[pageIndex] != null) {

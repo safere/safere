@@ -309,17 +309,21 @@ final class Nfa {
       queueStatePool.clear();
       queueLayout = layout;
     }
+    // FindTailMemo is sound only for leftmost-first searches; longest-mode skips lower-priority
+    // threads with later start positions, which would misclassify skipped threads as failed.
+    assert tailMemo == null || !longest;
+    FindTailMemo activeTailMemo = longest ? null : tailMemo;
     if (prog.hasGraphemeClusterInstruction()) {
-      doSearchEveryCharPosition(anchored, tailMemo);
+      doSearchEveryCharPosition(anchored, activeTailMemo);
     } else {
-      doSearch(anchored, tailMemo);
+      doSearch(anchored, activeTailMemo);
     }
 
     if (!matched) {
       return null;
     }
-    if (tailMemo != null) {
-      tailMemo.finishSearch(bestMatch[1]);
+    if (activeTailMemo != null) {
+      activeTailMemo.finishSearch(bestMatch[1]);
     }
     if (kind == MatchKind.FULL_MATCH && bestMatch[1] != endPos) {
       return null;
@@ -802,10 +806,26 @@ final class Nfa {
 
   private boolean repeatedTail(
       FindTailMemo memo, int pos, QueueState runq, Map<Integer, QueueState> delayed) {
+    boolean instructionFailures = memo.usesInstructionFailures();
+    if (instructionFailures) {
+      // Mid-surrogate positions can have threads in delayed queues; wait for the next
+      // code-point boundary (admitted within < 4 units by atCheckpoint with visitsEveryUnit=false).
+      if (delayed != null && !delayed.isEmpty()) {
+        return false;
+      }
+      // When \b{g} is present, threads starting at region offset 0 have different low-high
+      // surrogate boundary rules than threads starting past offset 0. Only memoize searches whose
+      // start already guarantees positive match start for every thread.
+      if (memo.hasGraphemeBoundary()
+          && !GraphemeSupport.hasPositiveMatchStart(
+              context.graphemeContext(), context.searchStart())) {
+        return false;
+      }
+    }
     if (!memo.atCheckpoint(
         pos,
         context.text(),
-        delayed != null && !(context.text() instanceof Utf8InputScanner),
+        !instructionFailures && delayed != null && !(context.text() instanceof Utf8InputScanner),
         runq.size)) {
       return false;
     }
@@ -813,11 +833,35 @@ final class Nfa {
       WorkCounter.record();
     }
     IntArrayList key = memo.key();
-    if (memo.usesInstructionFailures()) {
+    if (instructionFailures) {
       // Compact scalar queues store the same instruction IDs without allocating threads.
       int[] flatIds = runq.flatIds;
-      for (int i = 0; i < runq.size; i++) {
-        key.add(flatIds == null ? runq.threads[i].id : flatIds[i]);
+      if (flatIds != null) {
+        for (int i = 0; i < runq.size; i++) {
+          key.add(flatIds[i]);
+        }
+      } else if (prog.hasGraphemeClusterInstruction()) {
+        for (int i = 0; i < runq.size; i++) {
+          NfaThread thread = runq.threads[i];
+          int id = thread.id;
+          if (prog.opCode(id) == InstOp.OP_GRAPHEME_CLUSTER) {
+            int variant =
+                GraphemeSupport.visitVariant(
+                    context.text(),
+                    pos,
+                    thread.graphemeStart,
+                    context.consumeRegionStart(),
+                    context.endPos(),
+                    context.graphemeContext());
+            key.add(memo.graphemeStateId(id, variant));
+          } else {
+            key.add(id);
+          }
+        }
+      } else {
+        for (int i = 0; i < runq.size; i++) {
+          key.add(runq.threads[i].id);
+        }
       }
       return memo.seen(pos);
     }
@@ -865,11 +909,8 @@ final class Nfa {
                 ? 1
                 : 0);
       }
-      // A queued thread consumes before consulting its registers again. Any saved position
-      // will then be older than the current one, so only an unset register is distinct.
-      for (int reg = ncapture; reg < threadArraySize; reg++) {
-        key.add(thread.capture[reg] < 0 ? 0 : 1);
-      }
+      // Every enclosing loop register is already set before the thread consumes, and every
+      // non-enclosing loop register is reset by LOOP_ENTER before any PROGRESS_CHECK reads it.
     }
   }
 

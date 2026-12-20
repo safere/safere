@@ -2192,6 +2192,7 @@ public final class Matcher implements MatchResult {
   private int findBitStateEndBound;
   private long findBitStateWork;
   private int findNativeScanUnits;
+
   void setFindTailMemoMaxBytesForTesting(long maxBytes) {
     aux().findTailMemoMaxBytes = maxBytes;
   }

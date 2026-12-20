@@ -35,16 +35,58 @@ class FindTailMemoTest {
             0,
             EnginePathOptions.builder().dfa(false).onePass(false).bitState(false).build());
     Matcher matcher = pattern.matcher("a".repeat(160));
+    long peakTotal = 0;
     for (int i = 0; i < 5; i++) {
       assertThat(matcher.find()).isTrue();
       assertThat(matcher.end()).isEqualTo(i + 1);
+      FindTailMemo memo = matcher.findTailMemoForTesting();
+      if (memo != null) {
+        peakTotal = Math.max(peakTotal, memo.totalEstimatedBytesForTesting());
+      }
     }
-    assertThat(matcher.findTailMemoForTesting().stoppedEarly()).isTrue();
+    FindTailMemo memo = matcher.findTailMemoForTesting();
+    assertThat(memo.usesInstructionFailures()).isTrue();
+    assertThat(memo.stoppedEarly()).isTrue();
+    assertThat(peakTotal).isPositive().isLessThanOrEqualTo(FindTailMemo.DEFAULT_MAX_BYTES);
+  }
+
+  @Test
+  void graphemeAndLoopPatternsUseCompactPerStateProofsUnderCeiling() {
+    Pattern loopAndGrapheme = Pattern.compile("(?:a?b?)+".repeat(520) + "z|a|\\Xz");
+    Matcher m1 = loopAndGrapheme.matcher("a".repeat(192));
+    int count1 = 0;
+    long peak1 = 0;
+    while (m1.find()) {
+      count1++;
+      FindTailMemo memo = m1.findTailMemoForTesting();
+      if (memo != null) {
+        assertThat(memo.usesInstructionFailures()).isTrue();
+        peak1 = Math.max(peak1, memo.peakEstimatedBytes() + memo.scratchBytesForTesting());
+      }
+    }
+    assertThat(count1).isEqualTo(192);
+    assertThat(peak1).isPositive().isLessThanOrEqualTo(FindTailMemo.DEFAULT_MAX_BYTES);
+
+    Pattern distinctPhasesWithGrapheme = Pattern.compile("(?:a{251})*z|(?:\\X)*y|a");
+    Matcher m2 = distinctPhasesWithGrapheme.matcher("a".repeat(60_000));
+    int count2 = 0;
+    long peak2 = 0;
+    while (m2.find()) {
+      count2++;
+      FindTailMemo memo = m2.findTailMemoForTesting();
+      if (memo != null) {
+        assertThat(memo.usesInstructionFailures()).isTrue();
+        peak2 = Math.max(peak2, memo.peakEstimatedBytes() + memo.scratchBytesForTesting());
+      }
+    }
+    assertThat(count2).isEqualTo(60_000);
+    assertThat(peak2).isPositive().isLessThanOrEqualTo(FindTailMemo.DEFAULT_MAX_BYTES);
   }
 
   @Test
   void manyDistinctFrontiersAtCoarseBoundariesRemainReusable() {
-    FindTailMemo memo = new FindTailMemo(Pattern.compile("\\X").prog(), 60_000);
+    FindTailMemo memo = new FindTailMemo(altMatchProg(), 60_000);
+    assertThat(memo.usesInstructionFailures()).isFalse();
     for (int phase = 0; phase < 251; phase++) {
       memo.beginSearch(0, phase);
       for (int pos = 1024; pos < 60_000; pos += 1024) {
@@ -54,6 +96,196 @@ class FindTailMemoTest {
     }
     memo.beginSearch(0, 502);
     assertThat(seen(memo, 1024, 250, 1, 2, 3, 4, 5, 6)).isTrue();
+  }
+
+  @Test
+  void slidingWindowAvoidsDoubleScanningAcrossBlockBoundary() {
+    long cap = 16_384;
+    FindTailMemo memo = new FindTailMemo(Pattern.compile("a.*z|a").prog(), 65_536, cap);
+    memo.beginSearch(0, 0);
+    for (int pos = 16; pos < 65_536; pos += 16) {
+      seen(memo, pos, 1);
+    }
+    memo.finishSearch(1);
+    assertThat(memo.numLevelsForTesting()).isGreaterThan(1);
+
+    // Search starting on the last character of block 0 (1023) matches [1023, 1024) and scans
+    // across block 1 to hit the coarse checkpoint at 2048. The sliding window retains the fine
+    // checkpoints in [1040, 2016] so the next search at 1024 stops immediately at 1040.
+    memo.beginSearch(0, 1023);
+    assertThat(seen(memo, 1040, 1)).isFalse();
+    assertThat(seen(memo, 2048, 1)).isTrue();
+    memo.finishSearch(1024);
+
+    memo.beginSearch(0, 1024);
+    assertThat(seen(memo, 1040, 1)).isTrue();
+    memo.finishSearch(1025);
+    assertThat(memo.peakEstimatedBytes()).isLessThanOrEqualTo(cap);
+  }
+
+  @Test
+  void measuresFullMemoryIncludingScratchForOversizedAndManyKeyBudgets() {
+    // Single oversized checkpoint exceeding the cap (full-frontier fallback): proof is retained
+    // and scratchBytesForTesting captures the grown key buffer.
+    long smallCap = 1_024;
+    FindTailMemo oversized = new FindTailMemo(altMatchProg(), 16_384, smallCap);
+    int[] bigKey = new int[512];
+    for (int i = 0; i < bigKey.length; i++) {
+      bigKey[i] = i + 1;
+    }
+    oversized.beginSearch(0, 0);
+    assertThat(seen(oversized, 16, bigKey)).isFalse();
+    oversized.finishSearch(1);
+    assertThat(oversized.scratchBytesForTesting()).isGreaterThanOrEqualTo(512L * Integer.BYTES);
+    assertThat(oversized.totalEstimatedBytesForTesting())
+        .isEqualTo(oversized.estimatedBytes() + oversized.scratchBytesForTesting())
+        .isGreaterThan(smallCap);
+    oversized.beginSearch(0, 1);
+    assertThat(seen(oversized, 16, bigKey)).isTrue();
+
+    // Many smaller distinct keys filling the budget (full-frontier fallback): proofs are retained
+    // past the cap so earlier keys remain reusable.
+    FindTailMemo manyKeys = new FindTailMemo(altMatchProg(), 16_384, smallCap);
+    for (int phase = 0; phase < 40; phase++) {
+      manyKeys.beginSearch(0, phase);
+      assertThat(seen(manyKeys, 1024, phase, 1, 2, 3, 4)).isFalse();
+      manyKeys.finishSearch(phase + 1);
+    }
+    assertThat(manyKeys.totalEstimatedBytesForTesting()).isGreaterThan(smallCap);
+    manyKeys.beginSearch(0, 41);
+    assertThat(seen(manyKeys, 1024, 39, 1, 2, 3, 4)).isTrue();
+  }
+
+  @Test
+  void graphemeBoundaryAtOffsetZeroAndSurrogatesRemainSound() {
+    EnginePathOptions nfaOnly =
+        EnginePathOptions.builder().dfa(false).onePass(false).bitState(false).build();
+    // 1. Direct discriminative test for the \b{g} offset-0 guard: running at start=0 leaves the
+    //    memo unpopulated (hasPositiveMatchStart == false), while start=1 populates it and start=2
+    //    stops early on the cached proofs.
+    Pattern bgPattern = Pattern.compile("(?:a|\\X)*\\b{g}z|a", 0, nfaOnly);
+    String bgInput = "a".repeat(100);
+    Prog bgProg = bgPattern.nfaProg(bgPattern.prog());
+    FindTailMemo bgMemo = new FindTailMemo(bgProg, bgInput.length());
+    StringInputScanner scanner = new StringInputScanner(bgInput);
+    GraphemeSupport.Context gctx = GraphemeSupport.Context.create(scanner, true);
+    EngineContext ctx0 =
+        new EngineContext(
+            scanner,
+            0,
+            bgInput.length(),
+            bgInput.length(),
+            0,
+            0,
+            bgInput.length(),
+            bgInput.length(),
+            0,
+            bgInput.length(),
+            gctx,
+            -1);
+    bgMemo.beginSearch(0, 0);
+    int[] r0 =
+        Nfa.getOrCreate(null, bgProg, ctx0, 2, false, false)
+            .runSearch(false, Nfa.MatchKind.FIRST_MATCH, 1, bgInput.length(), null, bgMemo);
+    assertThat(r0).containsExactly(0, 1);
+    assertThat(bgMemo.committedBytesForTesting()).isZero();
+
+    EngineContext ctx1 =
+        new EngineContext(
+            scanner,
+            1,
+            bgInput.length(),
+            bgInput.length(),
+            0,
+            0,
+            bgInput.length(),
+            bgInput.length(),
+            0,
+            bgInput.length(),
+            gctx,
+            1);
+    bgMemo.beginSearch(0, 1);
+    int[] r1 =
+        Nfa.getOrCreate(null, bgProg, ctx1, 2, false, false)
+            .runSearch(false, Nfa.MatchKind.FIRST_MATCH, 1, bgInput.length(), null, bgMemo);
+    assertThat(r1).containsExactly(1, 2);
+    assertThat(bgMemo.committedBytesForTesting()).isPositive();
+
+    EngineContext ctx2 =
+        new EngineContext(
+            scanner,
+            2,
+            bgInput.length(),
+            bgInput.length(),
+            0,
+            0,
+            bgInput.length(),
+            bgInput.length(),
+            0,
+            bgInput.length(),
+            gctx,
+            2);
+    bgMemo.beginSearch(0, 2);
+    int[] r2 =
+        Nfa.getOrCreate(null, bgProg, ctx2, 2, false, false)
+            .runSearch(false, Nfa.MatchKind.FIRST_MATCH, 1, bgInput.length(), null, bgMemo);
+    assertThat(r2).containsExactly(2, 3);
+    assertThat(bgMemo.stoppedEarly()).isTrue();
+
+    // 2. End-to-end Matcher.find() past FIND_LOOKAHEAD_LIMIT (64) across whole input, opaque
+    //    region, and transparent region, verifying memo actually activates and matches JDK.
+    String[] shortInputs = {
+      "\uDC00\uD800" + "a".repeat(100) + "\uDC00\uD800", "\uD83D\uDE00a".repeat(60) + "z",
+    };
+    for (String regex : new String[] {"(?:a|\\X)*\\b{g}z|a", "(?:\\X)*z|a"}) {
+      Pattern p = Pattern.compile(regex, 0, nfaOnly);
+      java.util.regex.Pattern jdk = java.util.regex.Pattern.compile(regex);
+      for (String input : shortInputs) {
+        for (int mode = 0; mode < 3; mode++) {
+          int rStart = mode == 0 ? 0 : 2;
+          int rEnd = mode == 0 ? input.length() : input.length() - 2;
+          Matcher memoMatcher = p.matcher(input).region(rStart, rEnd);
+          java.util.regex.Matcher jdkMatcher = jdk.matcher(input).region(rStart, rEnd);
+          if (mode == 2) {
+            memoMatcher.useTransparentBounds(true);
+            jdkMatcher.useTransparentBounds(true);
+          }
+          boolean stoppedEarly = false;
+          while (memoMatcher.find()) {
+            assertThat(jdkMatcher.find()).isTrue();
+            assertThat(memoMatcher.start()).isEqualTo(jdkMatcher.start());
+            assertThat(memoMatcher.end()).isEqualTo(jdkMatcher.end());
+            FindTailMemo memo = memoMatcher.findTailMemoForTesting();
+            if (memo != null && memo.stoppedEarly()) {
+              stoppedEarly = true;
+            }
+          }
+          assertThat(jdkMatcher.find()).isFalse();
+          if (!input.endsWith("z")) {
+            assertThat(stoppedEarly)
+                .as("memo stopped early for %s mode=%d len=%d", regex, mode, input.length())
+                .isTrue();
+          }
+        }
+      }
+      // 3. Sparse checkpoints (> DENSE_CHECKPOINT_LIMIT = 8,192) with surrogate pairs spanning
+      //    16-unit boundaries (avoiding java.util.regex StackOverflowError on 9,000-char loops).
+      String sparseSurrogates = "a\uD83D\uDE00".repeat(3_000);
+      Matcher sparseMatcher = p.matcher(sparseSurrogates);
+      int matchIdx = 0;
+      boolean stoppedEarly = false;
+      while (sparseMatcher.find()) {
+        assertThat(sparseMatcher.start()).isEqualTo(matchIdx * 3);
+        assertThat(sparseMatcher.end()).isEqualTo(matchIdx * 3 + 1);
+        matchIdx++;
+        FindTailMemo memo = sparseMatcher.findTailMemoForTesting();
+        if (memo != null && memo.stoppedEarly()) {
+          stoppedEarly = true;
+        }
+      }
+      assertThat(matchIdx).isEqualTo(3_000);
+      assertThat(stoppedEarly).isTrue();
+    }
   }
 
   @Test
@@ -200,15 +432,26 @@ class FindTailMemoTest {
     assertThat(scalar.peakEstimatedBytes()).isLessThanOrEqualTo(cap);
 
     FindTailMemo grapheme = new FindTailMemo(Pattern.compile("(?:\\X)*z|a").prog(), 65_536, cap);
-    assertThat(grapheme.usesInstructionFailures()).isFalse();
+    assertThat(grapheme.usesInstructionFailures()).isTrue();
     grapheme.beginSearch(0, 0);
     for (int pos = 16; pos < 65_536; pos += 16) {
-      assertThat(seen(grapheme, pos, 1, pos & 255, (pos >>> 4) & 255)).isFalse();
+      assertThat(seen(grapheme, pos, 1, 2, 3)).isFalse();
       assertThat(grapheme.estimatedBytes()).isLessThanOrEqualTo(cap);
     }
     grapheme.finishSearch(1);
     assertThat(grapheme.numLevelsForTesting()).isGreaterThan(1);
     assertThat(grapheme.peakEstimatedBytes()).isLessThanOrEqualTo(cap);
+
+    FindTailMemo frontier = new FindTailMemo(altMatchProg(), 65_536, cap);
+    assertThat(frontier.usesInstructionFailures()).isFalse();
+    frontier.beginSearch(0, 0);
+    for (int pos = 16; pos < 65_536; pos += 16) {
+      assertThat(seen(frontier, pos, 1, pos & 255, (pos >>> 4) & 255)).isFalse();
+      assertThat(frontier.estimatedBytes()).isLessThanOrEqualTo(cap);
+    }
+    frontier.finishSearch(1);
+    assertThat(frontier.numLevelsForTesting()).isGreaterThan(1);
+    assertThat(frontier.peakEstimatedBytes()).isLessThanOrEqualTo(cap);
   }
 
   @Test
@@ -291,9 +534,18 @@ class FindTailMemoTest {
     memo.finishSearch(1);
     assertThat(memo.numLevelsForTesting()).isGreaterThan(1);
 
-    // Advance within block 0 to slot 16 (pos = 256), then move backward to slot 4 (pos = 64).
+    // Advance within block 0 to slot 16 (pos = 256, window [256, 1280)), populate slot 68
+    // (pos = 1088, ring index 4), then move backward to slot 4 (pos = 64, window [64, 1088)).
+    // Rewinding must evict slot 68 cleanly without leaking committedBytes or colliding with slot 4.
     memo.beginSearch(0, 256);
+    assertThat(seen(memo, 1088, 1)).isFalse();
+    memo.finishSearch(257);
+    memo.beginSearch(0, 257);
+    assertThat(seen(memo, 1088, 1)).isTrue();
+    memo.finishSearch(258);
+
     memo.beginSearch(0, 64);
+    assertThat(seen(memo, 1088, 1)).isFalse();
     assertThat(seen(memo, 128, 1)).isFalse();
     memo.finishSearch(65);
 
@@ -352,6 +604,23 @@ class FindTailMemoTest {
     assertThat(wideMatches).isEqualTo(wideInput.length());
     assertThat(maxLevelsWide).isGreaterThan(1);
     assertThat(peakWide).isPositive().isLessThanOrEqualTo(cap);
+  }
+
+  private static Prog altMatchProg() {
+    Prog prog = new Prog();
+    int fail = prog.allocInst();
+    prog.mutableInst(fail).initFail();
+    int match = prog.allocInst();
+    prog.mutableInst(match).initMatch(0);
+    int altMatch = prog.allocInst();
+    Inst inst = prog.mutableInst(altMatch);
+    inst.op = InstOp.ALT_MATCH;
+    inst.opCode = InstOp.OP_ALT_MATCH;
+    inst.out = match;
+    inst.out1 = fail;
+    prog.setStart(altMatch);
+    prog.freeze();
+    return prog;
   }
 
   private static boolean seen(FindTailMemo memo, int pos, int... instructions) {
