@@ -37,12 +37,14 @@ Java-only benchmarks and focused RE2 or PCRE2 runs can skip those packages.
 
 The [Development image workflow](../.github/workflows/development-image.yml)
 builds and tests the Linux x86-64 image on pull requests that change
-[Dockerfile.dev](../Dockerfile.dev) or the workflow. When those changes reach
-`main` in `safere/safere`, the workflow publishes the tested image to GHCR.
+[Dockerfile.dev](../Dockerfile.dev), the
+[profiling smoke test](../.github/scripts/check-dev-profiling.sh), or the
+workflow itself. When those changes reach `main` in `safere/safere`, the
+workflow publishes the tested image to GHCR.
 Manual runs on that branch also publish. Manual runs on other refs or in
 forks only build and test the image.
 
-Each publish updates `sha-<full commit SHA>` and updates `latest` if both
+Each publish updates `sha-<full commit SHA>` and updates `latest` if all three
 files still match `main`. Rebuilding the same commit can pick up newer
 dependencies and move its commit tag. To pin an exact build, use the digest
 printed by `docker pull`, as in `ghcr.io/safere/safere-dev@sha256:<digest>`.
