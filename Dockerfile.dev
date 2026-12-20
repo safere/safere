@@ -2,14 +2,57 @@ FROM maven:3.9.16-eclipse-temurin-26
 
 # The native benchmarks use Boost and OpenSSL headers and Ragel to build Hyperscan.
 # Rust 2024 needs 1.85 or newer. Ubuntu 24.04 defaults to 1.75.
-RUN apt-get update \
+RUN case "$(dpkg --print-architecture)" in \
+        amd64|arm64) hsdis_deps=libcapstone-dev ;; \
+        *) hsdis_deps= ;; \
+    esac \
+    && apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         binutils build-essential cmake libboost-dev libssl-dev ragel \
         cargo-1.85 rust-1.85-clippy rustc-1.85 rustfmt-1.85 \
         libicu74 libgssapi-krb5-2 zlib1g golang-go \
+        gdb linux-tools-generic llvm numactl strace $hsdis_deps \
         git jq openssh-client procps python3 rsync util-linux \
     && rm -rf /var/lib/apt/lists/* \
     && install -d -o ubuntu -g ubuntu /workspace
+
+# Bypass Ubuntu's perf wrapper, which looks for tools matching the host kernel.
+RUN ln -s /usr/lib/linux-tools-*/perf /usr/local/bin/perf && perf --version
+
+# Build the JDK 26 hsdis plugin against Capstone. Noble's FCML plugin only
+# exports the legacy decode_instructions entry point.
+RUN <<'EOF'
+set -eu
+case "$(dpkg --print-architecture)" in
+    amd64)
+        arch=amd64 cpu=CS_ARCH_X86 mode=CS_MODE_64 profiler=x64
+        sha=1e79ed54d8952889a2e74f993d22ee925e3322460d4f37a2ed95bfb88585da36
+        ;;
+    arm64)
+        arch=aarch64 cpu=CS_ARCH_ARM64 mode=CS_MODE_ARM profiler=arm64
+        sha=e9e26d2aae0d2935a0a676342c2e4612076ef15f04788c82f965d408a6659fbb
+        ;;
+    *) exit 0 ;;
+esac
+
+src=https://raw.githubusercontent.com/openjdk/jdk/jdk-26-ga/src/utils/hsdis
+mkdir -p /usr/local/share/doc/hsdis
+cd /usr/local/share/doc/hsdis
+curl -fsSLO "$src/hsdis.h"
+curl -fsSLO "$src/capstone/hsdis-capstone.c"
+echo "a7fe8a90a1dbe55bd9ba08e82ee6b519965f7f2457f0f588c960b8b1b2d2e976  hsdis.h" | sha256sum -c -
+echo "e805c9bb6a9bff3de2ac59870b00409b350e8dc147b77336e5e6f7e6b5d76b74  hsdis-capstone.c" | sha256sum -c -
+cc -shared -fPIC -O2 -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
+    -I/usr/include/capstone -DCAPSTONE_ARCH="$cpu" -DCAPSTONE_MODE="$mode" \
+    hsdis-capstone.c -lcapstone -o "$JAVA_HOME/lib/server/hsdis-$arch.so"
+
+release=https://github.com/async-profiler/async-profiler/releases/download/v4.6
+curl -fsSL "$release/async-profiler-4.6-linux-$profiler.tar.gz" -o /tmp/asprof.tar.gz
+echo "$sha  /tmp/asprof.tar.gz" | sha256sum -c -
+mkdir /opt/async-profiler
+tar -xzf /tmp/asprof.tar.gz --strip-components=1 -C /opt/async-profiler
+rm /tmp/asprof.tar.gz
+EOF
 
 COPY --from=mcr.microsoft.com/dotnet/sdk:11.0 /usr/share/dotnet /usr/share/dotnet
 COPY --from=ghcr.io/astral-sh/uv:0.10.0@sha256:78a7ff97cd27b7124a5f3c2aefe146170793c56a1e03321dd31a289f6d82a04f /uv /usr/local/bin/uv
@@ -21,7 +64,7 @@ RUN license=/usr/local/share/doc/uv/LICENSE-MIT \
 
 ENV MAVEN_CONFIG=/home/ubuntu/.m2 \
     DOTNET_ROOT=/usr/share/dotnet \
-    PATH="/usr/share/dotnet:/usr/lib/rust-1.85/bin:/home/ubuntu/.local/bin:${PATH}"
+    PATH="/opt/async-profiler/bin:/usr/share/dotnet:/usr/lib/rust-1.85/bin:/home/ubuntu/.local/bin:${PATH}"
 USER ubuntu
 WORKDIR /workspace
 
