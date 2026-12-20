@@ -194,14 +194,17 @@ that behavior changes.
 
 Issue reference: #1165.
 
-After one or more successful `find()` calls (including after `find()` has
-exhausted the region), a failed `matches()` invalidates the current match
-result without resetting the matcher or modifying the continuation position.
-A subsequent `find()` continues from the first character not matched by the
-previous match, and an exhausted matcher remains exhausted. This follows the
+After a successful `find()`, a failed `matches()` invalidates the current
+match result but preserves the end of the last successful match. The next
+`find()` resumes there, as described in the
 [JDK 26 `Matcher.find()` specification](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/regex/Matcher.html#find()),
-which continues searching at the first character not matched by the previous
-match unless the matcher has been reset.
+unless the matcher has been reset.
+
+If the last successful match consumed input and `find()` then exhausted the
+region, a failed `matches()` leaves the matcher exhausted. An empty match at
+the end of the region can recur. For example, with `$` on `"x"`, `find()`
+matches at `[1, 1)`. The next `find()` and `matches()` both fail. A further
+`find()` matches at `[1, 1)` again in both SafeRE and OpenJDK.
 
 Observed OpenJDK behavior can overwrite its saved continuation position during
 a failed `matches()` attempt, causing a subsequent `find()` to overlap an
