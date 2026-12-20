@@ -1455,9 +1455,6 @@ public final class Pattern implements Serializable {
       return END_ANCHORED_SEARCH_FALLBACK;
     }
     if (terminalPrefilterRejects(scanner, searchFrom, diagnostics)) {
-      if (WorkCounterConfig.ENABLED) {
-        RouteTrace.enter(RouteStage.ENDREV);
-      }
       return -1;
     }
     Prog reverseProgram = flatReverseDfaProg();

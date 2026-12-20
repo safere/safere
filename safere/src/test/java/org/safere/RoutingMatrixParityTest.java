@@ -21,7 +21,6 @@ import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -516,11 +515,11 @@ class RoutingMatrixParityTest {
               null),
           // ENDREV (end-anchored reverse-first; length >= MIN_REVERSE_FIRST_LEN = 1024)
           new Witness(
-              "endrev-miss",
+              "endrev-hit",
               Stage.ENDREV,
               Family.FIND_FAMILY,
               "[a-z]+\\.json$",
-              "x".repeat(1200) + "a.txt",
+              " ".repeat(1200) + "a.json",
               null),
           // WHOLE ((?s).*R.* whole-input probe)
           new Witness(
@@ -677,6 +676,7 @@ class RoutingMatrixParityTest {
       assertThat(RouteStage.name(stage.bit)).isEqualTo(stage.name());
     }
     assertThat(union).isEqualTo(RouteStage.ALL_MASK);
+    assertThat(WITNESSES).extracting(Witness::id).doesNotHaveDuplicates();
     Set<Stage> covered = WITNESSES.stream().map(Witness::stage).collect(Collectors.toSet());
     assertThat(covered).containsExactlyInAnyOrderElementsOf(EnumSet.allOf(Stage.class));
   }
@@ -828,11 +828,48 @@ class RoutingMatrixParityTest {
     assertThat(failures).isEmpty();
   }
 
+  private enum Deviation {
+    MISSING,
+    REORDERED
+  }
+
+  private record ExceptionKey(CellKey key, String witnessId, Deviation deviation) {}
+
+  private static Set<ExceptionKey> expectedExceptions() {
+    Set<ExceptionKey> expected = new HashSet<>();
+    for (CellKey key : ALLOWLIST.keySet()) {
+      Cell cell = key.cell();
+      if (disposition(cell) == CellDisposition.API_ABSENT) {
+        continue;
+      }
+      // Explicitly name the affected witnesses when a family has multiple probes for a stage.
+      if (key.stage() == Stage.MINLEN) {
+        expected.add(new ExceptionKey(key, "minlen-la", Deviation.MISSING));
+      } else if (key.stage() == Stage.RI) {
+        expected.add(new ExceptionKey(key, "ri-kv", Deviation.MISSING));
+        expected.add(new ExceptionKey(key, "ri-email", Deviation.MISSING));
+      } else {
+        List<Witness> witnesses =
+            WITNESSES.stream()
+                .filter(w -> w.stage() == key.stage() && opMatchesFamily(cell.op(), w.family()))
+                .toList();
+        assertThat(witnesses).as("name the affected witnesses for %s", key).hasSize(1);
+        Deviation deviation =
+            key.stage() == Stage.LA_AFTER
+                    && cell.rep() != Rep.UTF8
+                    && (cell.op() == Op.REPLACE_ALL || cell.op() == Op.REPLACE_FIRST)
+                ? Deviation.REORDERED
+                : Deviation.MISSING;
+        expected.add(new ExceptionKey(key, witnesses.getFirst().id(), deviation));
+      }
+    }
+    return expected;
+  }
+
   @Test
   void everyStageFiresWhereTheReferenceFiresUnlessAllowlisted() {
     List<String> failures = new ArrayList<>();
-    Map<CellKey, List<String>> cellDrops = new LinkedHashMap<>();
-    Set<CellKey> testedKeys = new LinkedHashSet<>();
+    Set<ExceptionKey> remaining = expectedExceptions();
 
     for (Witness witness : WITNESSES) {
       RunOutcome reference = execute(witness, witness.referenceCell());
@@ -854,74 +891,30 @@ class RoutingMatrixParityTest {
         RunOutcome actual = execute(witness, cell);
         boolean stageFired = actual.trace().fired(witness.stage().bit);
         boolean orderOk = actual.trace().orderConsistentWith(reference.trace());
-        boolean parity = stageFired && orderOk;
-
         CellKey key = new CellKey(cell, witness.stage());
-        testedKeys.add(key);
-        if (!parity) {
-          String detail =
-              !stageFired
-                  ? "dropped " + witness.stage()
-                  : "stage order mismatch (ref="
-                      + reference.trace().formatOrder()
-                      + ", actual="
-                      + actual.trace().formatOrder()
-                      + ")";
-          cellDrops
-              .computeIfAbsent(key, ignored -> new ArrayList<>())
-              .add(
-                  cell
-                      + " "
-                      + detail
-                      + " for "
-                      + witness
-                      + " [trace="
-                      + actual.trace().formatOrder()
-                      + "]");
+        if (!stageFired
+            && !remaining.remove(new ExceptionKey(key, witness.id(), Deviation.MISSING))) {
+          failures.add(cell + " dropped " + witness + " [trace=" + actual.trace() + "]");
+        }
+        if (!orderOk
+            && !remaining.remove(new ExceptionKey(key, witness.id(), Deviation.REORDERED))) {
+          failures.add(
+              cell
+                  + " stage order mismatch for "
+                  + witness
+                  + " (ref="
+                  + reference.trace()
+                  + ", actual="
+                  + actual.trace()
+                  + ")");
         }
       }
     }
-
-    Set<CellKey> observedAllowlistHits = new HashSet<>();
-    for (CellKey key : testedKeys) {
-      List<String> drops = cellDrops.get(key);
-      AllowlistEntry entry = ALLOWLIST.get(key);
-      if (drops != null && entry == null) {
-        failures.addAll(drops);
-      } else if (drops == null && entry != null) {
-        if (entry.kind() == Kind.KNOWN_GAP) {
-          failures.add(
-              key.cell()
-                  + " now satisfies "
-                  + key.stage()
-                  + "; remove KNOWN_GAP entry ("
-                  + entry.tracking()
-                  + ")");
-        } else {
-          failures.add(
-              key.cell()
-                  + " satisfies "
-                  + key.stage()
-                  + "; stale "
-                  + entry.kind()
-                  + " allowlist entry ("
-                  + entry.tracking()
-                  + ")");
-        }
-      } else if (entry != null) {
-        observedAllowlistHits.add(key);
-      }
+    for (ExceptionKey stale : remaining) {
+      AllowlistEntry entry = ALLOWLIST.get(stale.key());
+      failures.add(stale + ": remove stale " + entry.kind() + " entry (" + entry.tracking() + ")");
     }
-
     assertThat(failures).isEmpty();
-    Set<CellKey> expectedLive =
-        ALLOWLIST.values().stream()
-            .filter(e -> e.kind() != Kind.API_ABSENT)
-            .map(e -> new CellKey(e.cell(), e.stage()))
-            .collect(Collectors.toSet());
-    assertThat(observedAllowlistHits)
-        .as("every non-API_ABSENT allowlist entry must be exercised and needed")
-        .containsExactlyInAnyOrderElementsOf(expectedLive);
   }
 
   private static List<Cell> applicableCells(Witness witness) {

@@ -113,6 +113,8 @@ class FastPathOperationParityMatrixTest {
     }
   }
 
+  private static final String RI_PREFIX = "noise ".repeat(ReverseInnerSearch.RI_MIN_INPUT / 6 + 1);
+
   private static final List<PatternShape> SHAPES =
       List.of(
           // 1. Exact literals (unanchored, anchored, non-ASCII, astral, empty)
@@ -213,11 +215,29 @@ class FastPathOperationParityMatrixTest {
           new PatternShape("srs-title", "[A-Z][a-z]+", List.of("Hello World 123")),
           // 8. ReverseInner (plus C1 non-eligible leftmost-first control)
           new PatternShape(
-              "ri-kv", "\\w+\\s*=\\s*\\d+", List.of("k = 1", "x".repeat(40) + " key = 42, b = 7")),
+              "ri-kv",
+              "\\w+\\s*=\\s*\\d+",
+              List.of(
+                  "k = 1",
+                  "x".repeat(40) + " key = 42, b = 7",
+                  RI_PREFIX + "key = 42, b = 7",
+                  RI_PREFIX + "key = x")),
           new PatternShape(
-              "ri-email", "[a-z]+@[a-z]+\\.[a-z]+", List.of("a@b.c", "noise foo@bar.com tail")),
+              "ri-email",
+              "[a-z]+@[a-z]+\\.[a-z]+",
+              List.of(
+                  "a@b.c",
+                  "noise foo@bar.com tail",
+                  RI_PREFIX + "foo@bar.com",
+                  RI_PREFIX + "foo@bar")),
           new PatternShape(
-              "ri-dotall", "(?s)[a-z]+:needle[0-9]*", List.of("x:needle", "a:needle1 b:needle2")),
+              "ri-dotall",
+              "(?s)[a-z]+:needle[0-9]*",
+              List.of(
+                  "x:needle",
+                  "a:needle1 b:needle2",
+                  RI_PREFIX + "a:needle1",
+                  RI_PREFIX + "1:needle")),
           new PatternShape(
               "ri-c1-leftmost-guard", "(?:xaab|a)ab", List.of("xaabab", "aab", "xxaab")),
           // 9. ShiftDfa
