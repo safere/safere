@@ -48,7 +48,7 @@ final class OnePass {
   //
   //   bits  0-13: empty-width flags required for this transition
   //   bits 14-45: capture mask (which capture registers to set)
-  //   bit     46: match priority
+  //   bit     46: reserved
   //   bits 47-63: next state index
   //
   // Special value: NO_ACTION (-1L) means no valid transition.
@@ -61,6 +61,11 @@ final class OnePass {
   private static final long CAP_REG_MASK = (1L << MAX_CAP_REGS) - 1;
   private static final long NO_ACTION = -1L;
 
+  /** Sentinel in {@link #transitions} indicating no valid transition or no match action. */
+  private static final int FAST_NO_ACTION = -1;
+
+  private static final long[] EMPTY_SLOW_ACTIONS = new long[0];
+
   /**
    * Mask covering all "condition" bits in an action (empty-width flags + capture registers). When
    * {@code (action & CONDITION_MASK) == 0}, both the empty-flags check and the capture application
@@ -68,21 +73,10 @@ final class OnePass {
    */
   private static final long CONDITION_MASK = (1L << (CAP_SHIFT + MAX_CAP_REGS)) - 1;
 
-  private static final long MATCH_WINS_MASK = 1L << (CAP_SHIFT + MAX_CAP_REGS);
-
   private static long encodeAction(int nextState, int capMask, int emptyFlags) {
-    return encodeAction(nextState, capMask, emptyFlags, false);
-  }
-
-  private static long encodeAction(int nextState, int capMask, int emptyFlags, boolean matchWins) {
-    long action =
-        ((long) nextState << INDEX_SHIFT)
-            | ((capMask & CAP_REG_MASK) << CAP_SHIFT)
-            | (emptyFlags & EMPTY_MASK);
-    if (matchWins) {
-      action |= MATCH_WINS_MASK;
-    }
-    return action;
+    return ((long) nextState << INDEX_SHIFT)
+        | ((capMask & CAP_REG_MASK) << CAP_SHIFT)
+        | (emptyFlags & EMPTY_MASK);
   }
 
   // -------------------------------------------------------------------------
@@ -90,18 +84,36 @@ final class OnePass {
   // -------------------------------------------------------------------------
 
   /**
-   * Flattened action table with one row of {@code boundaries.length + 1} cells per state.
-   * Transitions are indexed by equivalence class and carry the pre-scaled offset of the next
-   * state's row. The last cell holds the state's match action ({@link #NO_ACTION} if it is not a
-   * match state).
+   * Flattened transition table with one row of {@code boundaries.length + 1} cells per state.
+   *
+   * <p>For transition cells ({@code cls < boundaries.length}):
+   *
+   * <ul>
+   *   <li>{@code >= 0}: unconditional transition directly to the next state's row offset.
+   *   <li>{@link #FAST_NO_ACTION} ({@code -1}): no valid transition.
+   *   <li>{@code <= -2}: index {@code -(entry + 2)} into {@link #slowActions} for a transition with
+   *       empty-width checks or capture updates.
+   * </ul>
+   *
+   * <p>For match cells ({@code cls == boundaries.length}): {@code 0} for an unconditional match,
+   * {@link #FAST_NO_ACTION} for a non-match state, or {@code -(index + 2)} into {@link
+   * #slowActions} for a match with empty-width checks or capture updates.
    */
-  private final long[] flatActions;
+  private final int[] transitions;
+
+  /**
+   * Compact table of full 64-bit actions referenced by negative entries in {@link #transitions}.
+   */
+  private final long[] slowActions;
+
+  /** Whether any match state also has an outgoing transition. */
+  private final boolean hasNonTerminalMatch;
 
   /** Sorted code point boundaries defining equivalence classes. */
   private final int[] boundaries;
 
-  /** Direct lookup table mapping ASCII code points (0–127) to equivalence class indices. */
-  private final int[] asciiClassMap;
+  /** Direct lookup table mapping code points 0–255 (Latin-1) to equivalence class indices. */
+  private final int[] lowClassMap;
 
   /** Whether the program requires end-of-text matching (stripped trailing {@code $} or \z). */
   private final boolean anchorEnd;
@@ -124,16 +136,20 @@ final class OnePass {
   private final boolean testsTextFlags;
 
   private OnePass(
-      long[] flatActions,
+      int[] transitions,
+      long[] slowActions,
+      boolean hasNonTerminalMatch,
       int[] boundaries,
       boolean anchorEnd,
       boolean dollarAnchorEnd,
       boolean dollarAnchorUnixLines,
       boolean hasGraphemeSemantics,
       int usedEmpty) {
-    this.flatActions = flatActions;
+    this.transitions = transitions;
+    this.slowActions = slowActions;
+    this.hasNonTerminalMatch = hasNonTerminalMatch;
     this.boundaries = boundaries;
-    this.asciiClassMap = buildAsciiClassMap(boundaries);
+    this.lowClassMap = buildLowClassMap(boundaries);
     this.anchorEnd = anchorEnd;
     this.dollarAnchorEnd = anchorEnd && dollarAnchorEnd;
     this.dollarAnchorUnixLines = dollarAnchorUnixLines;
@@ -150,6 +166,11 @@ final class OnePass {
   /** Test-only accessor for whether any action tests a line or text-anchor flag. */
   boolean testsTextFlags() {
     return testsTextFlags;
+  }
+
+  /** Test-only accessor for whether any match state also has an outgoing transition. */
+  boolean hasNonTerminalMatch() {
+    return hasNonTerminalMatch;
   }
 
   // -------------------------------------------------------------------------
@@ -218,7 +239,6 @@ final class OnePass {
       stack[stackTop++] = 0; // emptyFlags
 
       Arrays.fill(nextStates, -1);
-      boolean matched = false;
 
       while (stackTop > 0) {
         int emptyFlags = stack[--stackTop];
@@ -362,7 +382,6 @@ final class OnePass {
               return null;
             }
             tables.setMatchAction(stateIndex, action);
-            matched = true;
           }
           default -> {}
         }
@@ -372,8 +391,7 @@ final class OnePass {
         if (nextStates[cls] != -1) {
           usedEmpty |= emptyFlagsList[cls];
           long action =
-              encodeAction(
-                  nextStates[cls] * tables.stride(), capMasks[cls], emptyFlagsList[cls], matched);
+              encodeAction(nextStates[cls] * tables.stride(), capMasks[cls], emptyFlagsList[cls]);
           long existing = tables.action(stateIndex, cls);
           if (existing != NO_ACTION && existing != action) {
             return null;
@@ -383,8 +401,69 @@ final class OnePass {
       }
     }
 
+    return pack(tables, boundaries, prog, usedEmpty);
+  }
+
+  /**
+   * Packs the build-time 64-bit action table into dense int transitions and compact slow actions.
+   */
+  @ColdPath("Compile time.")
+  private static OnePass pack(BuildTables tables, int[] boundaries, Prog prog, int usedEmpty) {
+    long[] rawActions = tables.actions();
+    int numClasses = boundaries.length;
+    int stride = tables.stride();
+    int numStates = tables.stateCount();
+    int[] transitions = new int[rawActions.length];
+    long[] slowBuf = new long[16];
+    int slowCount = 0;
+    boolean hasNonTerminalMatch = false;
+
+    for (int st = 0; st < numStates; st++) {
+      int row = st * stride;
+      boolean rowHasTransition = false;
+      for (int cls = 0; cls < numClasses; cls++) {
+        long action = rawActions[row + cls];
+        if (action == NO_ACTION) {
+          transitions[row + cls] = FAST_NO_ACTION;
+        } else {
+          rowHasTransition = true;
+          if ((action & CONDITION_MASK) == 0) {
+            transitions[row + cls] = (int) (action >>> INDEX_SHIFT);
+          } else {
+            if (slowCount == slowBuf.length) {
+              slowBuf = Arrays.copyOf(slowBuf, slowBuf.length * 2);
+            }
+            slowBuf[slowCount] = action;
+            transitions[row + cls] = -(slowCount + 2);
+            slowCount++;
+          }
+        }
+      }
+      long matchAction = rawActions[row + numClasses];
+      if (matchAction == NO_ACTION) {
+        transitions[row + numClasses] = FAST_NO_ACTION;
+      } else {
+        if (rowHasTransition) {
+          hasNonTerminalMatch = true;
+        }
+        if ((matchAction & CONDITION_MASK) == 0) {
+          transitions[row + numClasses] = 0;
+        } else {
+          if (slowCount == slowBuf.length) {
+            slowBuf = Arrays.copyOf(slowBuf, slowBuf.length * 2);
+          }
+          slowBuf[slowCount] = matchAction;
+          transitions[row + numClasses] = -(slowCount + 2);
+          slowCount++;
+        }
+      }
+    }
+
+    long[] slowActions = slowCount == 0 ? EMPTY_SLOW_ACTIONS : Arrays.copyOf(slowBuf, slowCount);
     return new OnePass(
-        tables.actions(),
+        transitions,
+        slowActions,
+        hasNonTerminalMatch,
         boundaries,
         prog.anchorEnd(),
         prog.dollarAnchorEnd(),
@@ -396,7 +475,7 @@ final class OnePass {
   /**
    * Returns whether a table for {@code maxStates} states would exceed the memory budget, or whether
    * the offset of its last row would not fit in the action word after the assertion flags, capture
-   * mask, and priority bit. Each state's row holds its match action and one transition per class.
+   * mask, and reserved bit. Each state's row holds its match action and one transition per class.
    */
   static boolean exceedsActionBudget(int maxStates, int numClasses) {
     long stride = numClasses + 1L;
@@ -584,47 +663,77 @@ final class OnePass {
       int[] scratchCap) {
     GraphemeSupport.Context graphemeContext =
         GraphemeSupport.Context.create(text, hasGraphemeSemantics);
-    if (endMatch && text instanceof StringInputScanner scanner) {
-      return searchFullString(
-          scanner, startPos, endPos, nsubmatch, reuseGroups, scratchCap, graphemeContext);
+    int dollarPos = dollarPos(text, endMatch);
+    boolean terminalEndMatch = endMatch || (anchorEnd && dollarPos < 0);
+    if (terminalEndMatch || !hasNonTerminalMatch) {
+      if (text instanceof StringInputScanner scanner) {
+        return searchTerminalString(
+            scanner,
+            startPos,
+            endPos,
+            terminalEndMatch,
+            dollarPos,
+            nsubmatch,
+            reuseGroups,
+            scratchCap,
+            graphemeContext);
+      }
+      if (text instanceof Utf8InputScanner scanner) {
+        return searchTerminalUtf8(
+            scanner,
+            startPos,
+            endPos,
+            terminalEndMatch,
+            dollarPos,
+            nsubmatch,
+            reuseGroups,
+            scratchCap,
+            graphemeContext);
+      }
     }
     return search(
-        text, startPos, endPos, endMatch, nsubmatch, reuseGroups, scratchCap, graphemeContext);
+        text,
+        startPos,
+        endPos,
+        endMatch,
+        dollarPos,
+        nsubmatch,
+        reuseGroups,
+        scratchCap,
+        graphemeContext);
   }
 
   @MaxBytecodeSize(
-      value = 840,
+      value = 640,
       reason =
-          "Loop root: the one-pass search loop, compiled on its own. Its compiled layout is tuned,"
-              + " so this cap leaves about 3% of headroom. A/B OnePass matches() and capture rows"
-              + " before raising this.")
+          "Loop root: the general one-pass search loop, compiled on its own. Leaves ~5% headroom"
+              + " after compacting transitions and outlining terminal-match paths. A/B OnePass"
+              + " matches() and capture rows before raising this.")
   private int[] search(
       InputScanner text,
       int startPos,
       int endPos,
       boolean endMatch,
+      int dollarPos,
       int nsubmatch,
       int[] reuseGroups,
       int[] scratchCap,
       GraphemeSupport.Context graphemeContext) {
     int ncap = 2 * Math.max(nsubmatch, 1);
-    int[] cap = scratchCap != null && scratchCap.length >= ncap ? scratchCap : new int[ncap];
-    Arrays.fill(cap, 0, ncap, -1);
-    cap[0] = startPos;
+    int[] cap = scratchCapBuffer(scratchCap, reuseGroups, ncap, startPos);
 
     int stateOffset = 0;
     boolean matched = false;
     int[] bestCap = reuseGroups != null && reuseGroups.length >= ncap ? reuseGroups : new int[ncap];
 
-    long[] fa = flatActions;
+    int[] trans = transitions;
+    long[] slow = slowActions;
     int matchColumn = boundaries.length;
-    int[] ascMap = asciiClassMap;
+    int[] lowMap = lowClassMap;
     String stringText =
         text instanceof StringInputScanner stringScanner ? stringScanner.text() : null;
 
     int pos = startPos;
-    // A stripped trailing $ only allows an early match right before a trailing line terminator.
-    int dollarPos = dollarPos(text, endMatch);
     // Main loop: process characters from startPos to endPos-1.  The match check at endPos is
     // handled after the loop to avoid a redundant pos >= endPos comparison on every iteration.
     while (pos < endPos) {
@@ -632,22 +741,17 @@ final class OnePass {
         WorkCounter.record();
       }
       // Check match condition at current state BEFORE consuming next character.
-      boolean shouldCopy = false;
       if (!endMatch && (!anchorEnd || pos == dollarPos)) {
-        long matchAct = fa[stateOffset + matchColumn];
-        if (matchAct != NO_ACTION) {
-          int reqEmpty = (int) (matchAct & EMPTY_MASK);
-          if (reqEmpty == 0 || (reqEmpty & ~emptyFlags(text, pos, graphemeContext)) == 0) {
-            int capMask = (int) ((matchAct >>> CAP_SHIFT) & CAP_REG_MASK);
-            if (capMask != 0) {
-              applyCaptures(capMask, pos, cap);
-            }
-            if (ncap > 1) {
-              cap[1] = pos;
-            }
-            matched = true;
-            shouldCopy = true;
+        int matchEntry = trans[stateOffset + matchColumn];
+        if (matchEntry != FAST_NO_ACTION
+            && (matchEntry >= 0
+                || applyTransitionConditions(
+                    slow[-(matchEntry + 2)], text, pos, cap, graphemeContext))) {
+          if (ncap > 1) {
+            cap[1] = pos;
           }
+          matched = true;
+          System.arraycopy(cap, 0, bestCap, 0, ncap);
         }
       }
 
@@ -656,9 +760,9 @@ final class OnePass {
       int cls;
       if (stringText != null) {
         char ch = stringText.charAt(pos);
-        if (ch < 128) {
+        if (ch < 256) {
           nextPos = pos + 1;
-          cls = ascMap[ch];
+          cls = lowMap[ch];
         } else if (Character.isHighSurrogate(ch)
             && pos + 1 < endPos
             && Character.isLowSurrogate(stringText.charAt(pos + 1))) {
@@ -672,7 +776,7 @@ final class OnePass {
         int c = text.asciiAt(pos);
         if (c >= 0) {
           nextPos = pos + 1;
-          cls = ascMap[c];
+          cls = lowMap[c];
         } else {
           long decoded = text.decodeForward(pos);
           int cp = InputScanner.codePoint(decoded);
@@ -682,65 +786,36 @@ final class OnePass {
       }
 
       // Class columns and state offsets are always valid for a well-formed OnePass automaton,
-      // so no bounds check is needed on the flat actions array.
-      long action = fa[stateOffset + cls];
-      if (action == NO_ACTION) {
-        if (shouldCopy) {
-          System.arraycopy(cap, 0, bestCap, 0, ncap);
-        }
+      // so no bounds check is needed on the transition array.
+      int next = trans[stateOffset + cls];
+      if (next == FAST_NO_ACTION) {
         break;
       }
 
-      if (shouldCopy) {
-        boolean skipCopy = false;
-        if (!anchorEnd && (action & MATCH_WINS_MASK) == 0) {
-          int nextStateOffset = (int) (action >>> INDEX_SHIFT);
-          long nextMatchAct = fa[nextStateOffset + matchColumn];
-          if (nextMatchAct != NO_ACTION && (nextMatchAct & EMPTY_MASK) == 0) {
-            skipCopy = true;
-          }
+      if (next >= 0) {
+        stateOffset = next;
+      } else {
+        long slowAction = slow[-(next + 2)];
+        if (!applyTransitionConditions(slowAction, text, pos, cap, graphemeContext)) {
+          break;
         }
-        if (!skipCopy) {
-          System.arraycopy(cap, 0, bestCap, 0, ncap);
-        }
+        stateOffset = (int) (slowAction >>> INDEX_SHIFT);
       }
-
-      // Combined condition check: bits below INDEX_SHIFT encode empty-width flags and capture
-      // registers. When all zero, skip both the empty-flags gate and capture application.
-      long conditions = action & CONDITION_MASK;
-      if (conditions != 0) {
-        int reqEmpty = (int) (conditions & EMPTY_MASK);
-        if (reqEmpty != 0) {
-          int curEmpty = emptyFlags(text, pos, graphemeContext);
-          if ((reqEmpty & ~curEmpty) != 0) {
-            break;
-          }
-        }
-        int capMask = (int) ((conditions >>> CAP_SHIFT) & CAP_REG_MASK);
-        if (capMask != 0) {
-          applyCaptures(capMask, pos, cap);
-        }
-      }
-      stateOffset = (int) (action >>> INDEX_SHIFT);
       pos = nextPos;
     }
 
     // Final match check at endPos (the position after the last character).
     if (pos == endPos) {
-      long matchAct = fa[stateOffset + matchColumn];
-      if (matchAct != NO_ACTION) {
-        int reqEmpty = (int) (matchAct & EMPTY_MASK);
-        if (reqEmpty == 0 || (reqEmpty & ~emptyFlags(text, pos, graphemeContext)) == 0) {
-          int capMask = (int) ((matchAct >>> CAP_SHIFT) & CAP_REG_MASK);
-          if (capMask != 0) {
-            applyCaptures(capMask, pos, cap);
-          }
-          if (ncap > 1) {
-            cap[1] = pos;
-          }
-          matched = true;
-          System.arraycopy(cap, 0, bestCap, 0, ncap);
+      int matchEntry = trans[stateOffset + matchColumn];
+      if (matchEntry != FAST_NO_ACTION
+          && (matchEntry >= 0
+              || applyTransitionConditions(
+                  slow[-(matchEntry + 2)], text, pos, cap, graphemeContext))) {
+        if (ncap > 1) {
+          cap[1] = pos;
         }
+        matched = true;
+        System.arraycopy(cap, 0, bestCap, 0, ncap);
       }
     }
 
@@ -756,97 +831,289 @@ final class OnePass {
     return bestCap;
   }
 
+  /** Allocates or reuses a non-aliased capture scratch buffer initialized with {@code startPos}. */
+  @SuppressWarnings("ReferenceEquality")
+  private static int[] scratchCapBuffer(
+      int[] scratchCap, int[] reuseGroups, int ncap, int startPos) {
+    int[] cap =
+        scratchCap != null && scratchCap != reuseGroups && scratchCap.length >= ncap
+            ? scratchCap
+            : new int[ncap];
+    Arrays.fill(cap, 0, ncap, -1);
+    cap[0] = startPos;
+    return cap;
+  }
+
   private int dollarPos(InputScanner text, boolean endMatch) {
     return !endMatch && dollarAnchorEnd
         ? text.trailingLineTerminatorStart(dollarAnchorUnixLines, text.length())
         : -1;
   }
 
-  private int[] searchFullString(
+  private int[] searchTerminalString(
       StringInputScanner scanner,
       int startPos,
       int endPos,
+      boolean endMatch,
+      int dollarPos,
       int nsubmatch,
       int[] reuseGroups,
       int[] scratchCap,
       GraphemeSupport.Context graphemeContext) {
     int ncap = 2 * Math.max(nsubmatch, 1);
-    int[] cap = scratchCap != null && scratchCap.length >= ncap ? scratchCap : new int[ncap];
-    Arrays.fill(cap, 0, ncap, -1);
-    cap[0] = startPos;
+    int[] cap = scratchCapBuffer(scratchCap, reuseGroups, ncap, startPos);
 
     int stateOffset =
-        fullStringEndState(scanner, scanner.text(), startPos, endPos, cap, graphemeContext);
+        terminalStringEndState(scanner, scanner.text(), startPos, endPos, cap, graphemeContext);
+    return finishTerminalSearch(
+        scanner, stateOffset, endPos, endMatch, dollarPos, ncap, reuseGroups, cap, graphemeContext);
+  }
+
+  private int[] searchTerminalUtf8(
+      Utf8InputScanner scanner,
+      int startPos,
+      int endPos,
+      boolean endMatch,
+      int dollarPos,
+      int nsubmatch,
+      int[] reuseGroups,
+      int[] scratchCap,
+      GraphemeSupport.Context graphemeContext) {
+    int ncap = 2 * Math.max(nsubmatch, 1);
+    int[] cap = scratchCapBuffer(scratchCap, reuseGroups, ncap, startPos);
+
+    int clampedStart = Math.max(0, startPos);
+    int clampedLimit = Math.min(endPos, scanner.length);
+    int stateOffset =
+        terminalUtf8EndState(scanner, clampedStart, clampedLimit, endPos, cap, graphemeContext);
+    return finishTerminalSearch(
+        scanner, stateOffset, endPos, endMatch, dollarPos, ncap, reuseGroups, cap, graphemeContext);
+  }
+
+  private int[] finishTerminalSearch(
+      InputScanner scanner,
+      int stateOffset,
+      int endPos,
+      boolean endMatch,
+      int dollarPos,
+      int ncap,
+      int[] reuseGroups,
+      int[] cap,
+      GraphemeSupport.Context graphemeContext) {
     if (stateOffset < 0) {
       return null;
     }
-    long action = flatActions[stateOffset + boundaries.length];
-    long conditions = action & CONDITION_MASK;
-    if (action == NO_ACTION
-        || !applyTransitionConditions(conditions, scanner, endPos, cap, graphemeContext)) {
+    int matchPos = cap[1];
+    if (endMatch) {
+      if (matchPos != endPos) {
+        return null;
+      }
+    } else if (anchorEnd && matchPos != endPos && matchPos != dollarPos) {
       return null;
     }
-    cap[1] = endPos;
+    int matchEntry = transitions[stateOffset + boundaries.length];
+    if (matchEntry == FAST_NO_ACTION) {
+      return null;
+    }
+    if (matchEntry < 0
+        && !applyTransitionConditions(
+            slowActions[-(matchEntry + 2)], scanner, matchPos, cap, graphemeContext)) {
+      return null;
+    }
     int[] result = reuseGroups != null && reuseGroups.length >= ncap ? reuseGroups : new int[ncap];
     System.arraycopy(cap, 0, result, 0, ncap);
     return result;
   }
 
-  /** Traverses a full String match and returns the state for the endpoint check. */
-  private int fullStringEndState(
+  /**
+   * Traverses a String match whose only eligible match check is at loop exit (either {@code
+   * endMatch} is true, or no match state has outgoing transitions). Records the stop position in
+   * {@code cap[1]} and returns the state offset, or {@code -1} if no match is possible.
+   */
+  private int terminalStringEndState(
       InputScanner scanner,
       String text,
       int startPos,
       int endPos,
       int[] cap,
       GraphemeSupport.Context graphemeContext) {
-    long[] actions = flatActions;
-    int[] asciiClasses = asciiClassMap;
+    int[] trans = transitions;
+    int[] lowClasses = lowClassMap;
     int stateOffset = 0;
-    int pos = startPos;
-    while (pos < endPos) {
+    int pos = Math.max(0, startPos);
+    int limit = Math.min(endPos, text.length());
+    while (pos < limit) {
+      // Bottom-tested counted loop so C2 keeps ++pos < limit as the backedge, enabling loop
+      // strip mining, charAt range-check elimination, and unrolling.
+      int next = 0;
+      do {
+        char ch = text.charAt(pos);
+        if (ch >= 256) {
+          break;
+        }
+        next = trans[stateOffset + lowClasses[ch]];
+        if (next < 0) {
+          break;
+        }
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record();
+        }
+        stateOffset = next;
+      } while (++pos < limit);
+      if (pos >= limit) {
+        break;
+      }
       if (WorkCounterConfig.ENABLED) {
         WorkCounter.record();
       }
-      char ch = text.charAt(pos);
       int nextPos = pos + 1;
-      int cls;
-      if (ch < 128) {
-        cls = asciiClasses[ch];
-      } else if (Character.isHighSurrogate(ch)
-          && nextPos < endPos
-          && Character.isLowSurrogate(text.charAt(nextPos))) {
-        cls = classOf(Character.toCodePoint(ch, text.charAt(nextPos)));
-        nextPos++;
-      } else {
-        cls = classOf(ch);
+      if (next >= 0) {
+        long stepped = stepNonAsciiString(text, pos, limit, stateOffset);
+        next = (int) (stepped >>> 32);
+        nextPos = (int) stepped;
       }
-      long action = actions[stateOffset + cls];
-      if (action == NO_ACTION) {
-        return -1;
+      if (next < 0) {
+        if (next == FAST_NO_ACTION) {
+          cap[1] = pos;
+          return stateOffset;
+        }
+        long action = slowActions[-(next + 2)];
+        if ((action & EMPTY_MASK) != 0 && !checkEmptyFlags(action, scanner, pos, graphemeContext)) {
+          return -1;
+        }
+        int capMask = (int) (action >>> CAP_SHIFT);
+        while (capMask != 0) {
+          int reg = Integer.numberOfTrailingZeros(capMask);
+          if (reg >= cap.length) {
+            break;
+          }
+          cap[reg] = pos;
+          capMask &= capMask - 1;
+        }
+        next = (int) (action >>> INDEX_SHIFT);
       }
-      long conditions = action & CONDITION_MASK;
-      if (conditions != 0
-          && !applyTransitionConditions(conditions, scanner, pos, cap, graphemeContext)) {
-        return -1;
-      }
-      stateOffset = (int) (action >>> INDEX_SHIFT);
+      stateOffset = next;
       pos = nextPos;
     }
-    return pos == endPos ? stateOffset : -1;
+    if (pos != endPos) {
+      return -1;
+    }
+    cap[1] = endPos;
+    return stateOffset;
+  }
+
+  /**
+   * Traverses a UTF-8 match whose only eligible match check is at loop exit (either {@code
+   * endMatch} is true, or no match state has outgoing transitions). Records the stop position in
+   * {@code cap[1]} and returns the state offset, or {@code -1} if no match is possible.
+   */
+  private int terminalUtf8EndState(
+      Utf8InputScanner scanner,
+      int startPos,
+      int limitPos,
+      int endPos,
+      int[] cap,
+      GraphemeSupport.Context graphemeContext) {
+    int[] trans = transitions;
+    int[] lowClasses = lowClassMap;
+    byte[] bytes = scanner.bytes;
+    int base = scanner.offset;
+    int stateOffset = 0;
+    int i = Math.max(0, base + startPos);
+    int limit = Math.min(base + limitPos, bytes.length);
+    while (i < limit) {
+      int next = 0;
+      do {
+        int b = bytes[i];
+        if (b < 0) {
+          break;
+        }
+        next = trans[stateOffset + lowClasses[b]];
+        if (next < 0) {
+          break;
+        }
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record();
+        }
+        stateOffset = next;
+      } while (++i < limit);
+      if (i >= limit) {
+        break;
+      }
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record();
+      }
+      int nextI = i + 1;
+      if (next >= 0) {
+        long stepped = stepNonAsciiUtf8(scanner, i, base, stateOffset);
+        next = (int) (stepped >>> 32);
+        nextI = (int) stepped;
+      }
+      if (next < 0) {
+        int pos = i - base;
+        if (next == FAST_NO_ACTION) {
+          cap[1] = pos;
+          return stateOffset;
+        }
+        long action = slowActions[-(next + 2)];
+        if ((action & EMPTY_MASK) != 0 && !checkEmptyFlags(action, scanner, pos, graphemeContext)) {
+          return -1;
+        }
+        int capMask = (int) (action >>> CAP_SHIFT);
+        while (capMask != 0) {
+          int reg = Integer.numberOfTrailingZeros(capMask);
+          if (reg >= cap.length) {
+            break;
+          }
+          cap[reg] = pos;
+          capMask &= capMask - 1;
+        }
+        next = (int) (action >>> INDEX_SHIFT);
+      }
+      stateOffset = next;
+      i = nextI;
+    }
+    if (i != base + endPos) {
+      return -1;
+    }
+    cap[1] = endPos;
+    return stateOffset;
+  }
+
+  private long stepNonAsciiString(String text, int pos, int limit, int stateOffset) {
+    char ch = text.charAt(pos);
+    int nextPos = pos + 1;
+    int cp = ch;
+    if (Character.isHighSurrogate(ch)
+        && nextPos < limit
+        && Character.isLowSurrogate(text.charAt(nextPos))) {
+      cp = Character.toCodePoint(ch, text.charAt(nextPos));
+      nextPos++;
+    }
+    int next = transitions[stateOffset + classIndex(boundaries, cp)];
+    return ((long) next << 32) | (nextPos & 0xFFFFFFFFL);
+  }
+
+  private long stepNonAsciiUtf8(Utf8InputScanner scanner, int i, int base, int stateOffset) {
+    long decoded = scanner.decodeForward(i - base);
+    int next = transitions[stateOffset + classOf(InputScanner.codePoint(decoded))];
+    int nextI = base + InputScanner.position(decoded);
+    return ((long) next << 32) | (nextI & 0xFFFFFFFFL);
+  }
+
+  private boolean checkEmptyFlags(
+      long action, InputScanner text, int pos, GraphemeSupport.Context context) {
+    int reqEmpty = (int) (action & EMPTY_MASK);
+    return (reqEmpty & ~emptyFlags(text, pos, context)) == 0;
   }
 
   private boolean applyTransitionConditions(
-      long conditions,
-      InputScanner text,
-      int pos,
-      int[] cap,
-      GraphemeSupport.Context graphemeContext) {
-    int reqEmpty = (int) (conditions & EMPTY_MASK);
+      long action, InputScanner text, int pos, int[] cap, GraphemeSupport.Context graphemeContext) {
+    int reqEmpty = (int) (action & EMPTY_MASK);
     if (reqEmpty != 0 && (reqEmpty & ~emptyFlags(text, pos, graphemeContext)) != 0) {
       return false;
     }
-    int capMask = (int) ((conditions >>> CAP_SHIFT) & CAP_REG_MASK);
+    int capMask = (int) ((action >>> CAP_SHIFT) & CAP_REG_MASK);
     if (capMask != 0) {
       applyCaptures(capMask, pos, cap);
     }
@@ -860,8 +1127,8 @@ final class OnePass {
 
   /** Maps a code point to its equivalence class index. */
   private int classOf(int cp) {
-    if (cp < 128 && cp >= 0) {
-      return asciiClassMap[cp];
+    if (cp < 256 && cp >= 0) {
+      return lowClassMap[cp];
     }
     return classIndex(boundaries, cp);
   }
@@ -872,13 +1139,14 @@ final class OnePass {
   }
 
   /**
-   * Builds a 128-element lookup table mapping ASCII code points (0–127) to their equivalence class
-   * indices, avoiding binary search for the most common characters.
+   * Builds a 256-element lookup table mapping Latin-1 code points (0–255) to their equivalence
+   * class indices, one fill per boundary interval.
    */
-  private static int[] buildAsciiClassMap(int[] boundaries) {
-    int[] map = new int[128];
-    for (int cp = 0; cp < 128; cp++) {
-      map[cp] = classIndex(boundaries, cp);
+  private static int[] buildLowClassMap(int[] boundaries) {
+    int[] map = new int[256];
+    for (int i = 0; i < boundaries.length && boundaries[i] < 256; i++) {
+      int end = i + 1 < boundaries.length ? Math.min(boundaries[i + 1], 256) : 256;
+      Arrays.fill(map, boundaries[i], end, i);
     }
     return map;
   }
