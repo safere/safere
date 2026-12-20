@@ -181,6 +181,71 @@ class PatternInternalTest {
     assertThat(first.toString()).isEqualTo(second.toString());
   }
 
+  @Test
+  void doesNotRetainMultiAnchorFieldAfterConstruction() {
+    for (Field declared : Pattern.class.getDeclaredFields()) {
+      assertThat(declared.getType())
+          .as(declared.getName())
+          .isNotEqualTo(MultiAnchorDescriptor.class);
+    }
+    Pattern pattern =
+        Pattern.compile("alpha|bravo|charlie|delta|echo|foxtrot|golf|hotel|india|juliet");
+    MultiAnchorDescriptor first = pattern.multiAnchor();
+    MultiAnchorDescriptor second = pattern.multiAnchor();
+    assertThat(first).isNotSameAs(second);
+    assertThat(first).usingRecursiveComparison().isEqualTo(second);
+    assertThat(pattern.startPlan()).usingRecursiveComparison().isEqualTo(first.startPlan());
+    assertThat(pattern.rejectPlan()).usingRecursiveComparison().isEqualTo(first.rejectPlan());
+  }
+
+  @Test
+  void charClassScanInfoAndMatchInfoShareProgRangeArrays() {
+    for (String regex : List.of("\\p{L}+", "(?U)\\b\\w+\\b", "(?U)\\b\\w{12,}\\b")) {
+      Pattern pattern = Pattern.compile(regex);
+      int[] progRanges = firstCharClassRanges(pattern.prog());
+      int[] snapshot = progRanges.clone();
+      CharClassScanInfo prefix = pattern.charClassPrefix();
+      assertThat(prefix).as(regex).isNotNull();
+      assertThat(prefix.ranges()).as(regex).isSameAs(progRanges);
+      if (regex.equals("\\p{L}+")) {
+        Pattern.CharClassMatchInfo matchInfo = pattern.matchDescriptor().charClassMatch();
+        assertThat(matchInfo).isNotNull();
+        assertThat(matchInfo.ranges()).isSameAs(progRanges);
+      }
+
+      String input = "  abcdefghijklm \u043f\u0440\u0438\u0432\u0435\u0442  ";
+      assertThat(pattern.matcher(input).find()).isTrue();
+      assertThat(pattern.matcher("\u043f\u0440\u0438\u0432\u0435\u0442").matches())
+          .isEqualTo(!regex.contains("{12,}"));
+      assertThat(pattern.matcher(Utf8Input.trusted(input.getBytes(UTF_8))).find()).isTrue();
+      assertThat(pattern.flatReverseDfaProg()).isNotNull();
+      assertThat(progRanges).isEqualTo(snapshot);
+    }
+
+    // Nullable single-class repetition has no charClassPrefix, so extractCharClassMatch builds
+    // CharClassMatchInfo directly from CharClass and should still share Prog's flatRanges array.
+    Pattern nullableUnicode = Pattern.compile("\\p{L}*");
+    int[] nullableProgRanges = firstCharClassRanges(nullableUnicode.prog());
+    int[] nullableSnapshot = nullableProgRanges.clone();
+    assertThat(nullableUnicode.charClassPrefix()).isNull();
+    Pattern.CharClassMatchInfo nullableMatch = nullableUnicode.matchDescriptor().charClassMatch();
+    assertThat(nullableMatch).isNotNull();
+    assertThat(nullableMatch.ranges()).isSameAs(nullableProgRanges);
+    assertThat(nullableUnicode.matcher("").matches()).isTrue();
+    assertThat(nullableUnicode.matcher("\u00e9t\u00e9").matches()).isTrue();
+    assertThat(nullableUnicode.matcher("\u00e9t\u00e91").matches()).isFalse();
+    assertThat(nullableProgRanges).isEqualTo(nullableSnapshot);
+  }
+
+  private static int[] firstCharClassRanges(Prog prog) {
+    for (int i = 0; i < prog.size(); i++) {
+      if (prog.op(i) == InstOp.CHAR_CLASS) {
+        return prog.charClassRanges(i);
+      }
+    }
+    throw new AssertionError("No CHAR_CLASS instruction in prog: " + prog.dump());
+  }
+
   private static Stream<Arguments> reverseDfaFlagParityCases() {
     return Stream.of(
         Arguments.of("[a-z]+b", Pattern.CASE_INSENSITIVE, "123 XYZB 456", "XYZB"),
@@ -262,11 +327,37 @@ class PatternInternalTest {
     assertThat(matcher.group()).isEqualTo(expectedMatch);
 
     Pattern publicPattern = Pattern.compile(regex, flags);
+    MultiAnchorDescriptor compiledMultiAnchor =
+        MultiAnchorCompiler.compile(
+            prepared.simplifiedSource(),
+            Pattern.effectiveFlags(flags),
+            publicPattern.prog().hasWordBoundary());
+    MultiAnchorDescriptor expectedMultiAnchor =
+        compiledMultiAnchor != null ? compiledMultiAnchor : MultiAnchorDescriptor.NONE;
+    assertThat(publicPattern.multiAnchor())
+        .usingRecursiveComparison()
+        .isEqualTo(expectedMultiAnchor);
+    assertThat(publicPattern.startPlan())
+        .usingRecursiveComparison()
+        .isEqualTo(expectedMultiAnchor.startPlan());
+    assertThat(publicPattern.rejectPlan())
+        .usingRecursiveComparison()
+        .isEqualTo(expectedMultiAnchor.rejectPlan());
+
     PatternAnalysis originalAnalysis = publicPattern.analysis();
     Pattern roundTripped = roundTripSerialize(publicPattern);
     assertThat(roundTripped.flags()).isEqualTo(publicPattern.flags());
     assertThat(roundTripped.flatReverseDfaProg().dump()).isEqualTo(expectedReverse.dump());
     assertThat(roundTripped.analysis()).isEqualTo(originalAnalysis);
+    assertThat(roundTripped.multiAnchor())
+        .usingRecursiveComparison()
+        .isEqualTo(expectedMultiAnchor);
+    assertThat(roundTripped.startPlan())
+        .usingRecursiveComparison()
+        .isEqualTo(expectedMultiAnchor.startPlan());
+    assertThat(roundTripped.rejectPlan())
+        .usingRecursiveComparison()
+        .isEqualTo(expectedMultiAnchor.rejectPlan());
     ReverseInnerSearch.Analysis origRi = publicPattern.reverseInnerAnalysis();
     ReverseInnerSearch.Analysis rtRi = roundTripped.reverseInnerAnalysis();
     if (regex.contains("ri comment")) {

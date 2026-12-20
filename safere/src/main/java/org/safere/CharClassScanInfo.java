@@ -21,6 +21,11 @@ sealed interface CharClassScanInfo {
 
   boolean isAscii();
 
+  /**
+   * Returns the sorted, inclusive {@code [lo, hi]} code-point range pairs. The returned array is
+   * treated as immutable and may be shared with the source {@link CharClass} and compiled {@link
+   * Prog}; callers must not modify it.
+   */
   int[] ranges();
 
   /**
@@ -52,7 +57,8 @@ sealed interface CharClassScanInfo {
   }
 
   /** Matches 1, 2, or 3 exact ASCII characters via single-instruction SIMD equality. */
-  // Arrays are immutable, privately owned scanner metadata; array identity is never observed.
+  // Arrays are immutable scanner metadata (ranges may be shared with CharClass/Prog); array
+  // identity is never observed.
   @SuppressWarnings("ArrayRecordComponent")
   record AsciiSmallSet(char[] chars, int[] ranges, long bitmap0, long bitmap1)
       implements CharClassScanInfo, SmallSet {
@@ -78,7 +84,8 @@ sealed interface CharClassScanInfo {
    * search a small set one {@code String.indexOf} pass per member and do so for at most two
    * members, so a larger set would only be misclassified.
    */
-  // Arrays are immutable, privately owned scanner metadata; array identity is never observed.
+  // Arrays are immutable scanner metadata (ranges may be shared with CharClass/Prog); array
+  // identity is never observed.
   @SuppressWarnings("ArrayRecordComponent")
   record UnicodeSmallSet(char[] chars, int[] ranges, long bitmap0, long bitmap1)
       implements CharClassScanInfo, SmallSet {
@@ -100,7 +107,8 @@ sealed interface CharClassScanInfo {
   }
 
   /** Matches contiguous ASCII intervals (1-4 ranges, e.g. [a-zA-Z0-9_]) via SIMD range tests. */
-  // The array is immutable, privately owned scanner metadata; array identity is never observed.
+  // The array is immutable scanner metadata (may be shared with CharClass/Prog); array identity is
+  // never observed.
   @SuppressWarnings("ArrayRecordComponent")
   record AsciiRanges(int[] ranges, long bitmap0, long bitmap1) implements CharClassScanInfo {
     @Override
@@ -121,7 +129,8 @@ sealed interface CharClassScanInfo {
   }
 
   /** Matches arbitrary ASCII character distributions via 128-bit bitmap lookup. */
-  // The array is immutable, privately owned scanner metadata; array identity is never observed.
+  // The array is immutable scanner metadata (may be shared with CharClass/Prog); array identity is
+  // never observed.
   @SuppressWarnings("ArrayRecordComponent")
   record AsciiBitmapClass(int[] ranges, long bitmap0, long bitmap1) implements CharClassScanInfo {
     @Override
@@ -144,7 +153,8 @@ sealed interface CharClassScanInfo {
   /**
    * Matches BMP/Unicode character classes with ASCII acceleration bitmap + binary search ranges.
    */
-  // The array is immutable, privately owned scanner metadata; array identity is never observed.
+  // The array is immutable scanner metadata (may be shared with CharClass/Prog); array identity is
+  // never observed.
   @SuppressWarnings("ArrayRecordComponent")
   record UnicodeGeneral(int[] ranges, long bitmap0, long bitmap1) implements CharClassScanInfo {
     @Override
@@ -194,22 +204,25 @@ sealed interface CharClassScanInfo {
     return new AsciiBitmapClass(ranges, b0, b1);
   }
 
+  /**
+   * Builds scan metadata from an immutable {@link CharClass}, reusing {@link
+   * CharClass#flatRanges()} directly without copying.
+   */
   static CharClassScanInfo fromCharClass(CharClass cc) {
     if (cc == null || cc.isEmpty()) {
       return null;
     }
+    int[] ranges = cc.flatRanges();
     int numRanges = cc.numRanges();
-    int[] ranges = new int[numRanges * 2];
     long b0 = 0L;
     long b1 = 0L;
-    for (int i = 0; i < numRanges; i++) {
-      int lo = cc.lo(i);
-      int hi = cc.hi(i);
-      ranges[i * 2] = lo;
-      ranges[i * 2 + 1] = hi;
-      int start = Math.max(0, lo);
-      int end = Math.min(127, hi);
-      for (int cp = start; cp <= end; cp++) {
+    for (int i = 0; i < ranges.length; i += 2) {
+      int lo = ranges[i];
+      if (lo >= 128) {
+        break;
+      }
+      int end = Math.min(127, ranges[i + 1]);
+      for (int cp = Math.max(0, lo); cp <= end; cp++) {
         if (cp < 64) {
           b0 |= (1L << cp);
         } else {
