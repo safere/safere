@@ -1373,6 +1373,9 @@ public final class Matcher implements MatchResult {
   }
 
   private boolean literalRegionMatches(String literal, int offset, int length) {
+    if (offset < 0 || offset > text.length() - length) {
+      return false;
+    }
     if (parentPattern.literalUnicodeFold()) {
       return Utf16.regionMatchesUnicodeIgnoreCase(text, offset, literal);
     }
@@ -4062,6 +4065,9 @@ public final class Matcher implements MatchResult {
   private String replaceImpl(String replacement, int limit) {
     Objects.requireNonNull(replacement, "replacement");
     reset();
+    if (cannotMatchLength(text.length())) {
+      return text;
+    }
     if (!parentPattern.prog().anchorStart()) {
       // As in doFindCore, the end-anchored search runs before the whole-input reject prefilter: it
       // can reject from the end of the input, and when it proposes a start a match is likely, so
@@ -4639,7 +4645,9 @@ public final class Matcher implements MatchResult {
 
     boolean isStartAnchored = parentPattern.prog().anchorStart();
     if (isStartAnchored) {
-      if (searchFrom > 0 || !literalRegionMatches(literal, 0, literal.length())) {
+      if (searchFrom > 0
+          || literal.length() > text.length()
+          || !literalRegionMatches(literal, 0, literal.length())) {
         if (accumulator != null) {
           accumulator.boundary(MatchStrategy.LITERAL);
         }
@@ -5967,6 +5975,9 @@ public final class Matcher implements MatchResult {
       value = 325,
       reason = "Inlining into Pattern.split lets a rejected input avoid allocating match state.")
   int findSplitPositions(int limit, SplitBuffer buffer) {
+    if (cannotMatchLength(text.length())) {
+      return 0;
+    }
     if (parentPattern.prog().hasPreviousMatchEnd()) {
       // Splitting must retain the previous match boundary between delimiter searches.
       while (find()) {
@@ -6054,6 +6065,9 @@ public final class Matcher implements MatchResult {
   }
 
   private int probeFirstSplitDelimiter(boolean incremental) {
+    if (cannotMatchLength(text.length())) {
+      return -1;
+    }
     if (parentPattern.prog().anchorStart()) {
       return END_ANCHORED_START_UNKNOWN;
     }

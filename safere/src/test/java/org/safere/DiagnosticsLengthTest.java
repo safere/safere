@@ -59,8 +59,10 @@ class DiagnosticsLengthTest {
     assertThat(pattern.matcher(text).find()).isFalse();
     assertThat(pattern.matcher(text).matches()).isFalse();
     assertThat(pattern.matcher(text).lookingAt()).isFalse();
+    assertThat(pattern.matcher(text).replaceFirst("x")).isEqualTo(text);
+    assertThat(pattern.matcher(text).replaceAll("x")).isEqualTo(text);
 
-    assertThat(events).hasSize(7).allSatisfy(DiagnosticsLengthTest::assertLengthRejection);
+    assertThat(events).hasSize(9).allSatisfy(DiagnosticsLengthTest::assertLengthRejection);
   }
 
   @ParameterizedTest
@@ -170,7 +172,12 @@ class DiagnosticsLengthTest {
           List.<Runnable>of(
               () -> assertThat(pattern.find(input)).isFalse(),
               () -> assertThat(pattern.matcher(input).find()).isFalse(),
-              () -> assertThat(pattern.matcher(text).find()).isFalse())) {
+              () -> assertThat(pattern.matcher(text).find()).isFalse(),
+              () -> assertThat(pattern.matcher(text).replaceFirst("x")).isEqualTo(text),
+              () -> assertThat(pattern.matcher(text).replaceAll("x")).isEqualTo(text),
+              () -> assertThat(pattern.split(text)).containsExactly(text),
+              () -> assertThat(pattern.splitWithDelimiters(text, 0)).containsExactly(text),
+              () -> assertThat(pattern.splitAsStream(text).toList()).containsExactly(text))) {
         Pattern.setDiagnostics(SafeReMatchDiagnostics.NONE);
         search.run();
         long withoutDiagnostics = WorkCounter.countForTesting(search);
