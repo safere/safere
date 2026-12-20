@@ -12,6 +12,33 @@ import org.junit.jupiter.api.Test;
 @DisabledForCrosscheck("tests the internal NFA failure cache")
 class FindTailMemoTest {
   @Test
+  void graphemeIndexPreservesOrdinalsAcrossSparseAndDenseInstructionWords() {
+    for (String regex :
+        new String[] {"a{100}\\Xb{100}\\X", "(?:\\X{31}a\\X{32}b\\X{33}){4}", "\\X{1000}"}) {
+      Pattern pattern = Pattern.compile(regex);
+      Prog program = pattern.nfaProg(pattern.prog());
+      FindTailMemo memo = new FindTailMemo(program, 1024);
+      int ordinal = 0;
+      int variants = 1 << GraphemeSupport.visitKeyVariantBits();
+      for (int id = 0; id < program.size(); id++) {
+        if (program.opCode(id) == InstOp.OP_GRAPHEME_CLUSTER) {
+          for (int variant = 0; variant < variants; variant++) {
+            assertThat(memo.graphemeStateId(id, variant))
+                .isEqualTo(program.size() + ordinal * variants + variant);
+          }
+          ordinal++;
+        }
+      }
+      assertThat(ordinal).isGreaterThan(1);
+      // Two initially empty scratch lists plus at most two integers per instruction word.
+      long emptyScratch =
+          new FindTailMemo(Pattern.compile("a").prog(), 1024).scratchBytesForTesting();
+      long words = (program.size() + 31L) / 32;
+      assertThat(memo.scratchBytesForTesting()).isLessThanOrEqualTo(emptyScratch + 16 + 8 * words);
+    }
+  }
+
+  @Test
   void backwardCursorReclaimsRepopulatedTopPage() {
     FindTailMemo memo = new FindTailMemo(Pattern.compile("abc").prog(), 16_384);
     memo.beginSearch(0, 0);

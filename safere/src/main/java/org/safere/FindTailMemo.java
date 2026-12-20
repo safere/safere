@@ -61,7 +61,8 @@ final class FindTailMemo {
   private final IntArrayList unproved;
   private final IntArrayList key = new IntArrayList();
   private final boolean hasGraphemeBoundary;
-  private final int[] graphemeInstIds;
+  private final int[] graphemeIndex;
+  private final boolean denseGraphemeIndex;
   private final int stateCount;
   private final int denseMask;
 
@@ -101,14 +102,14 @@ final class FindTailMemo {
     this.maxBytes = Math.max(0L, maxBytes);
     boolean hasAltMatch = false;
     boolean graphemeBoundary = false;
-    int[] graphemeIds = null;
+    int graphemeCount = 0;
     int progSize = program.size();
     if (!program.supportsScalarTailMemo()) {
-      int graphemeCount = 0;
       for (int i = 0; i < progSize; i++) {
         int op = program.opCode(i);
         if (op == InstOp.OP_ALT_MATCH) {
           hasAltMatch = true;
+          graphemeCount = 0;
           break;
         } else if (op == InstOp.OP_GRAPHEME_CLUSTER) {
           graphemeCount++;
@@ -117,23 +118,31 @@ final class FindTailMemo {
           graphemeBoundary = true;
         }
       }
-      if (!hasAltMatch && graphemeCount > 0) {
-        graphemeIds = new int[graphemeCount];
-        int ord = 0;
-        for (int i = 0; i < progSize; i++) {
-          if (program.opCode(i) == InstOp.OP_GRAPHEME_CLUSTER) {
-            graphemeIds[ord++] = i;
+    }
+    this.hasGraphemeBoundary = graphemeBoundary;
+    int rankWords = 2 * ((progSize + 31) >>> 5);
+    denseGraphemeIndex = graphemeCount > rankWords;
+    graphemeIndex = graphemeCount == 0 ? null : new int[Math.min(graphemeCount, rankWords)];
+    if (graphemeCount > 0) {
+      // Sparse programs store sorted instruction IDs. For dense programs store a bitmap
+      // per 32 instructions and the number of grapheme instructions before that word.
+      int ordinal = 0;
+      for (int i = 0; i < progSize; i++) {
+        if (program.opCode(i) == InstOp.OP_GRAPHEME_CLUSTER) {
+          if (denseGraphemeIndex) {
+            int base = 2 * (i >>> 5);
+            if (graphemeIndex[base + 1] == 0) {
+              graphemeIndex[base] = ordinal;
+            }
+            graphemeIndex[base + 1] |= 1 << i;
+          } else {
+            graphemeIndex[ordinal] = i;
           }
+          ordinal++;
         }
       }
     }
-    this.hasGraphemeBoundary = graphemeBoundary;
-    this.graphemeInstIds = graphemeIds;
-    this.stateCount =
-        progSize
-            + (graphemeIds == null
-                ? 0
-                : graphemeIds.length << GraphemeSupport.visitKeyVariantBits());
+    stateCount = progSize + (graphemeCount << GraphemeSupport.visitKeyVariantBits());
     unproved = hasAltMatch ? null : new IntArrayList();
     int bitmapWords = (int) ((stateCount + 31L) / 32);
     int baseShift = regionLength <= DENSE_CHECKPOINT_LIMIT ? 0 : SPARSE_CHECKPOINT_SHIFT;
@@ -156,7 +165,14 @@ final class FindTailMemo {
   }
 
   int graphemeStateId(int instId, int visitVariant) {
-    int ord = graphemeInstIds.length == 1 ? 0 : Arrays.binarySearch(graphemeInstIds, instId);
+    int ord;
+    if (denseGraphemeIndex) {
+      int base = 2 * (instId >>> 5);
+      int earlierBits = (1 << instId) - 1;
+      ord = graphemeIndex[base] + Integer.bitCount(graphemeIndex[base + 1] & earlierBits);
+    } else {
+      ord = graphemeIndex.length == 1 ? 0 : Arrays.binarySearch(graphemeIndex, instId);
+    }
     return program.size() + (ord << GraphemeSupport.visitKeyVariantBits()) + visitVariant;
   }
 
@@ -169,8 +185,8 @@ final class FindTailMemo {
     if (unproved != null) {
       bytes += intArrayBytes(unproved.capacity());
     }
-    if (graphemeInstIds != null) {
-      bytes += intArrayBytes(graphemeInstIds.length);
+    if (graphemeIndex != null) {
+      bytes += intArrayBytes(graphemeIndex.length);
     }
     return bytes;
   }
