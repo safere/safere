@@ -834,6 +834,30 @@ class StartRegisterSearchTest {
     }
   }
 
+  @Test
+  void maximumPrescaledRowOffsetFitsBelowFlagBits() {
+    assertThat((long) StartRegisterSearch.MAX_STATES * StartRegisterSearch.MAX_ROW)
+        .isLessThan(StartRegisterSearch.START_ENTRY);
+  }
+
+  @Test
+  void prescaledRowOffsetsMatchAcrossRestartSelfLoopAndNonAsciiPaths() {
+    Tally tally = new Tally();
+    String longFiller = ".".repeat(256);
+    // Restart at the next space immediately after " 1x", then skip the filler after " 2x".
+    assertAgrees(" [0-9]{4,}", 0, " 1x 2x" + longFiller + " 12345", tally);
+    // The lazy dot loop can skip to the opening '<' of the closing tag.
+    assertAgrees("(?s)<b>.*?</b>", 0, "<b>abc</b> ".repeat(4), tally);
+    // The earlier a.*z attempt keeps the start of the b+ match in register 1 (MATCH1).
+    assertAgrees("a.*z|b+", 0, "abbbb", tally);
+    assertAgrees("<<tag.*?>>", 0, longFiller + "<<tag one>>" + longFiller + "<<tag two>>", tally);
+    assertAgrees("<<tag.*?>>", 0, "<<tag start>>" + " ".repeat(64) + "<<tag next>>", tally);
+    assertAgrees("[^ ]+", 0, "   alpha beta   gamma   ", tally);
+    assertAgrees("(?:ab|a)+c|a+", 0, "   aaaa ababc aaba  ", tally);
+    assertAgrees("\\b(?:é+|café|ü|alpha)\\b", 0, "café " + " ".repeat(64) + "ééé alpha ü", tally);
+    assertThat(tally.answered).isGreaterThan(0);
+  }
+
   private static List<Long> matches(Matcher matcher) {
     List<Long> matches = new ArrayList<>();
     while (matcher.find()) {
