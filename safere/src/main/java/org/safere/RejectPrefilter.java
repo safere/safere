@@ -52,6 +52,14 @@ sealed interface RejectPrefilter
    */
   default boolean canRejectTail(
       String text, InputScanner scanner, int searchFrom, EnginePathOptions options) {
+    if (WorkCounterConfig.ENABLED) {
+      RouteTrace.beginSubReject(RouteStage.REJECT_TAIL);
+      try {
+        return canReject(text, scanner, searchFrom, options);
+      } finally {
+        RouteTrace.endSubReject();
+      }
+    }
     return canReject(text, scanner, searchFrom, options);
   }
 
@@ -69,6 +77,14 @@ sealed interface RejectPrefilter
    */
   default boolean canRejectBoundedSuffix(
       String text, InputScanner scanner, int tailStart, EnginePathOptions options) {
+    if (WorkCounterConfig.ENABLED) {
+      RouteTrace.beginSubReject(0);
+      try {
+        return canReject(text, scanner, tailStart, options);
+      } finally {
+        RouteTrace.endSubReject();
+      }
+    }
     return canReject(text, scanner, tailStart, options);
   }
 
@@ -77,6 +93,9 @@ sealed interface RejectPrefilter
   /** Restores scalar rejection that can suppress low-half starts in independent String input. */
   default MatchStrategy regionCharClassRejectionStrategy(
       InputScanner scanner, int start, int end, RegionClassSearch searches) {
+    if (WorkCounterConfig.ENABLED) {
+      RouteTrace.enterRejectFirst();
+    }
     if (this instanceof CharClass cc) {
       return cc.rejectsRegion(scanner, start, end, searches) ? cc.strategy() : null;
     }
@@ -95,6 +114,29 @@ sealed interface RejectPrefilter
   /** Checks only terminal filters, whose work is bounded by the pattern rather than the input. */
   default MatchStrategy endAnchoredRejectionStrategy(
       InputScanner scanner, int searchFrom, EnginePathOptions options) {
+    if (WorkCounterConfig.ENABLED) {
+      RouteTrace.beginSubReject(0);
+      try {
+        String text =
+            scanner instanceof StringInputScanner stringScanner ? stringScanner.text() : null;
+        if (this instanceof EndAnchoredSuffix || this instanceof EndAnchoredCharClass) {
+          return rejectionStrategy(text, scanner, searchFrom, options);
+        }
+        if (this instanceof Composite composite) {
+          for (RejectPrefilter filter : composite.filters()) {
+            if (filter instanceof EndAnchoredSuffix || filter instanceof EndAnchoredCharClass) {
+              MatchStrategy strategy = filter.rejectionStrategy(text, scanner, searchFrom, options);
+              if (strategy != null) {
+                return strategy;
+              }
+            }
+          }
+        }
+        return null;
+      } finally {
+        RouteTrace.endSubReject();
+      }
+    }
     String text = scanner instanceof StringInputScanner stringScanner ? stringScanner.text() : null;
     if (this instanceof EndAnchoredSuffix || this instanceof EndAnchoredCharClass) {
       return rejectionStrategy(text, scanner, searchFrom, options);
@@ -365,6 +407,9 @@ sealed interface RejectPrefilter
       if (!options.literalFastPaths()) {
         return false;
       }
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enterRejectFirst();
+      }
       return text != null ? canReject(text, searchFrom) : canReject(scanner, searchFrom);
     }
 
@@ -375,6 +420,18 @@ sealed interface RejectPrefilter
     @Override
     public boolean canRejectTail(
         String text, InputScanner scanner, int searchFrom, EnginePathOptions options) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.beginSubReject(RouteStage.REJECT_TAIL);
+        try {
+          if (text == null && scanner instanceof Utf8InputScanner utf8Scanner) {
+            return options.literalFastPaths()
+                && utf8Scanner.indexOfInTail(this.utf8, failure, searchFrom) < 0;
+          }
+          return canReject(text, scanner, searchFrom, options);
+        } finally {
+          RouteTrace.endSubReject();
+        }
+      }
       if (text == null && scanner instanceof Utf8InputScanner utf8Scanner) {
         return options.literalFastPaths()
             && utf8Scanner.indexOfInTail(this.utf8, failure, searchFrom) < 0;
@@ -507,6 +564,9 @@ sealed interface RejectPrefilter
       if (!options.charClassMatchFastPaths()) {
         return false;
       }
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enterRejectFirst();
+      }
       if (text != null) {
         if (smallChars != null) {
           return rejectsSmall(text, searchFrom);
@@ -577,6 +637,28 @@ sealed interface RejectPrefilter
     @Override
     public boolean canRejectBoundedSuffix(
         String text, InputScanner scanner, int tailStart, EnginePathOptions options) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.beginSubReject(0);
+        try {
+          if (!options.charClassMatchFastPaths()) {
+            return false;
+          }
+          if (text != null && smallChars != null) {
+            int length = text.length();
+            for (char member : smallChars) {
+              int index = text.indexOf(member, tailStart);
+              WorkCounter.record(index >= 0 ? index - tailStart + 1 : length - tailStart);
+              if (index >= 0) {
+                return false;
+              }
+            }
+            return true;
+          }
+          return canReject(text, scanner, tailStart, options);
+        } finally {
+          RouteTrace.endSubReject();
+        }
+      }
       if (!options.charClassMatchFastPaths()) {
         return false;
       }
@@ -634,6 +716,9 @@ sealed interface RejectPrefilter
 
     @Override
     public boolean canRejectBeforeSplitStream(String text, EnginePathOptions options) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enterRejectFirst();
+      }
       if (smallChars == null) {
         return canReject(text, null, 0, options);
       }
@@ -786,6 +871,9 @@ sealed interface RejectPrefilter
       if (!options.literalFastPaths()) {
         return false;
       }
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enterRejectFirst();
+      }
       int length = text.length();
       if (length <= SPLIT_INITIAL_SEARCH_WINDOW) {
         return canReject(text, null, 0, options);
@@ -815,6 +903,9 @@ sealed interface RejectPrefilter
         String text, InputScanner scanner, int searchFrom, EnginePathOptions options) {
       if (!options.literalFastPaths() || searchFrom > 0) {
         return false;
+      }
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enterRejectFirst();
       }
       if (text != null) {
         for (String literal : literals) {
@@ -873,6 +964,9 @@ sealed interface RejectPrefilter
         String text, InputScanner scanner, int searchFrom, EnginePathOptions options) {
       if (!options.literalFastPaths()) {
         return false;
+      }
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enterRejectFirst();
       }
       if (text != null) {
         return !endsWith(text, suffix, wasDollar, unixLines, foldCase);
@@ -935,6 +1029,9 @@ sealed interface RejectPrefilter
         String text, InputScanner scanner, int searchFrom, EnginePathOptions options) {
       if (!options.charClassMatchFastPaths()) {
         return false;
+      }
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enterRejectFirst();
       }
       if (text != null) {
         return canReject(text);
@@ -1045,6 +1142,19 @@ sealed interface RejectPrefilter
     @Override
     public boolean canRejectTail(
         String text, InputScanner scanner, int searchFrom, EnginePathOptions options) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.beginSubReject(RouteStage.REJECT_TAIL);
+        try {
+          for (RejectPrefilter filter : filters) {
+            if (filter.canRejectTail(text, scanner, searchFrom, options)) {
+              return true;
+            }
+          }
+          return false;
+        } finally {
+          RouteTrace.endSubReject();
+        }
+      }
       for (RejectPrefilter filter : filters) {
         if (filter.canRejectTail(text, scanner, searchFrom, options)) {
           return true;
@@ -1068,6 +1178,19 @@ sealed interface RejectPrefilter
     @Override
     public boolean canRejectBoundedSuffix(
         String text, InputScanner scanner, int tailStart, EnginePathOptions options) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.beginSubReject(0);
+        try {
+          for (RejectPrefilter filter : filters) {
+            if (filter.canRejectBoundedSuffix(text, scanner, tailStart, options)) {
+              return true;
+            }
+          }
+          return false;
+        } finally {
+          RouteTrace.endSubReject();
+        }
+      }
       for (RejectPrefilter filter : filters) {
         if (filter.canRejectBoundedSuffix(text, scanner, tailStart, options)) {
           return true;

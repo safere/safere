@@ -297,6 +297,9 @@ public final class Matcher implements MatchResult {
       boolean anchored,
       boolean longest,
       boolean startPositionPreselected) {
+    if (WorkCounterConfig.ENABLED) {
+      RouteTrace.enter(RouteStage.FWD);
+    }
     Dfa.SearchResult result =
         dfa.doSearch(scanner, startPos, anchored, longest, startPositionPreselected, startBackoff);
     startBackoff = dfa.startBackoff();
@@ -843,6 +846,9 @@ public final class Matcher implements MatchResult {
   private boolean cannotMatchLength(int availableLength) {
     int min = parentPattern.matchDescriptor().minMatchLength();
     if (min > 0 && availableLength < min) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.MINLEN);
+      }
       diagnosticBoundary(MatchStrategy.LENGTH);
       return true;
     }
@@ -971,6 +977,9 @@ public final class Matcher implements MatchResult {
     }
     long result = search.find(scanner, effectiveStart, startBackoff);
     if (result != StartRegisterSearch.SKIPPED) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.SRS);
+      }
       recordDfaFindScan(scanner, effectiveStart, search.searchEnd(), search.nativeScanUnits());
       startBackoff = search.startBackoff();
       diagnosticParticipation(MatchStrategy.DFA, StrategyRole.REJECT_PREFILTER);
@@ -1140,6 +1149,9 @@ public final class Matcher implements MatchResult {
    */
   private long groupZeroFromEnd(
       InputScanner scanner, int startLimit, int end, boolean exactCandidate) {
+    if (WorkCounterConfig.ENABLED) {
+      RouteTrace.enter(RouteStage.SANDWICH);
+    }
     if (parentPattern.prog().anchorStart()) {
       return packPositions(startLimit, end);
     }
@@ -1680,15 +1692,22 @@ public final class Matcher implements MatchResult {
         if (!text.startsWith(parentPattern.prefix(), searchFrom)) {
           if (WorkCounterConfig.ENABLED) {
             WorkCounter.record(parentPattern.prefix().length());
+            RouteTrace.enter(RouteStage.ANCH_LITERAL);
           }
           return true;
         }
       } else if (textScanner instanceof StringRegionInputScanner regionScanner) {
         if (!regionScanner.startsWith(parentPattern.prefix(), searchFrom, false)) {
+          if (WorkCounterConfig.ENABLED) {
+            RouteTrace.enter(RouteStage.ANCH_LITERAL);
+          }
           return true;
         }
       } else if (textScanner instanceof Utf8InputScanner utf8Scanner) {
         if (!utf8Scanner.startsWith(parentPattern.prefixUtf8(), searchFrom)) {
+          if (WorkCounterConfig.ENABLED) {
+            RouteTrace.enter(RouteStage.ANCH_LITERAL);
+          }
           return true;
         }
       }
@@ -1696,21 +1715,31 @@ public final class Matcher implements MatchResult {
       CharClassScanInfo cc = parentPattern.charClassPrefix();
       if (text != null) {
         if (searchFrom >= text.length()) {
+          if (WorkCounterConfig.ENABLED) {
+            RouteTrace.enter(RouteStage.ANCH_CLASS);
+          }
           return true;
         }
         int cp = text.codePointAt(searchFrom);
         if (!cc.contains(cp)) {
           if (WorkCounterConfig.ENABLED) {
             WorkCounter.record(1);
+            RouteTrace.enter(RouteStage.ANCH_CLASS);
           }
           return true;
         }
       } else if (textScanner instanceof Utf8InputScanner utf8Scanner) {
         if (searchFrom >= utf8Scanner.length()) {
+          if (WorkCounterConfig.ENABLED) {
+            RouteTrace.enter(RouteStage.ANCH_CLASS);
+          }
           return true;
         }
         int cp = utf8Scanner.codePointAt(searchFrom);
         if (!cc.contains(cp)) {
+          if (WorkCounterConfig.ENABLED) {
+            RouteTrace.enter(RouteStage.ANCH_CLASS);
+          }
           return true;
         }
       }
@@ -1724,15 +1753,22 @@ public final class Matcher implements MatchResult {
         if (!text.startsWith(parentPattern.anchoredPrefix(), searchFrom)) {
           if (WorkCounterConfig.ENABLED) {
             WorkCounter.record(parentPattern.anchoredPrefix().length());
+            RouteTrace.enter(RouteStage.ANCH_LITERAL);
           }
           return true;
         }
       } else if (textScanner instanceof StringRegionInputScanner regionScanner) {
         if (!regionScanner.startsWith(parentPattern.anchoredPrefix(), searchFrom, false)) {
+          if (WorkCounterConfig.ENABLED) {
+            RouteTrace.enter(RouteStage.ANCH_LITERAL);
+          }
           return true;
         }
       } else if (textScanner instanceof Utf8InputScanner utf8Scanner) {
         if (!utf8Scanner.startsWith(parentPattern.anchoredPrefixUtf8(), searchFrom)) {
+          if (WorkCounterConfig.ENABLED) {
+            RouteTrace.enter(RouteStage.ANCH_LITERAL);
+          }
           return true;
         }
       }
@@ -1740,21 +1776,31 @@ public final class Matcher implements MatchResult {
       CharClassScanInfo cc = parentPattern.anchoredCharClassPrefix();
       if (text != null) {
         if (searchFrom >= text.length()) {
+          if (WorkCounterConfig.ENABLED) {
+            RouteTrace.enter(RouteStage.ANCH_CLASS);
+          }
           return true;
         }
         int cp = text.codePointAt(searchFrom);
         if (!cc.contains(cp)) {
           if (WorkCounterConfig.ENABLED) {
             WorkCounter.record(1);
+            RouteTrace.enter(RouteStage.ANCH_CLASS);
           }
           return true;
         }
       } else if (textScanner instanceof Utf8InputScanner utf8Scanner) {
         if (searchFrom >= utf8Scanner.length()) {
+          if (WorkCounterConfig.ENABLED) {
+            RouteTrace.enter(RouteStage.ANCH_CLASS);
+          }
           return true;
         }
         int cp = utf8Scanner.codePointAt(searchFrom);
         if (!cc.contains(cp)) {
+          if (WorkCounterConfig.ENABLED) {
+            RouteTrace.enter(RouteStage.ANCH_CLASS);
+          }
           return true;
         }
       }
@@ -2551,6 +2597,9 @@ public final class Matcher implements MatchResult {
           && usesScalarClassStartScan(accelerator)
           && startAccelerationAllowed(
               searchFrom - regionStart, parentPattern.stringStartPolicy())) {
+        if (WorkCounterConfig.ENABLED) {
+          RouteTrace.enter(RouteStage.START);
+        }
         diagnosticParticipation(MatchStrategy.CHARACTER_CLASS, StrategyRole.START_ACCELERATION);
         StringRegionInputScanner region =
             new StringRegionInputScanner(text, regionStart, regionEnd);
@@ -2635,6 +2684,9 @@ public final class Matcher implements MatchResult {
   }
 
   private boolean deferNullableFind(int effectiveStart, int matchEnd) {
+    if (WorkCounterConfig.ENABLED) {
+      RouteTrace.enter(RouteStage.DEFER);
+    }
     deferredFind = true;
     deferredMatchStart = effectiveStart;
     deferredMatchEnd = matchEnd;
@@ -2670,6 +2722,9 @@ public final class Matcher implements MatchResult {
       InputScanner scanner, RejectPrefilter rejectPrefilter, EnginePathOptions options) {
     if (!options.dfa() || !scanner.isCodePointBoundary(searchFrom)) {
       return 0;
+    }
+    if (WorkCounterConfig.ENABLED) {
+      RouteTrace.enter(RouteStage.WHOLE);
     }
     int length = scanner.length();
     DiagnosticAccumulator diagnostics = diagnosticsAccumulator();
@@ -3005,6 +3060,11 @@ public final class Matcher implements MatchResult {
             && !prog.hasPreviousMatchEnd()
             && enginePathOptions().lazyCaptureExtraction()
             && prog.numCaptures() <= MAX_LAZY_FALLBACK_SUBMATCHES;
+    if (WorkCounterConfig.ENABLED) {
+      if (lazyFallbackCaptures && prog.numCaptures() > 1) {
+        RouteTrace.enter(RouteStage.LAZYCAP);
+      }
+    }
     int nsubmatch = lazyFallbackCaptures ? 1 : prog.numCaptures();
     int[] result =
         searchWithBitStateOrNfa(
@@ -3046,6 +3106,9 @@ public final class Matcher implements MatchResult {
         && le.canVerifyAtInner()
         && !keepFindTailMemoFor(scanner, fromIndex)
         && canUseForwardDfa()) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.START);
+      }
       // UTF-8 inner candidates are already code point boundaries.
       int innerMatch = le.findInnerCandidate(scanner, fromIndex);
       if (innerMatch < 0) {
@@ -3071,6 +3134,9 @@ public final class Matcher implements MatchResult {
             && le.innerLiterals() != null;
     if (literalSet && literalSetExpansionSkipped(fromIndex)) {
       return fromIndex;
+    }
+    if (WorkCounterConfig.ENABLED) {
+      RouteTrace.enter(RouteStage.START);
     }
     int candidate = Utf8StartAccelerator.findNextCandidate(accelerator, scanner, fromIndex);
     if (candidate < 0) {
@@ -3110,6 +3176,9 @@ public final class Matcher implements MatchResult {
         && le.canVerifyAtInner()
         && !keepFindTailMemoFor(scanner, fromIndex)
         && canUseForwardDfa()) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.START);
+      }
       int innerMatch = le.findInnerCandidate(startText, fromIndex, prog.lineStartUnixLines());
       // Literal scans use UTF-16 indices, but newly discovered scalar starts must be code point
       // boundaries. Filter before verification so rejected starts never replay a DFA suffix scan.
@@ -3142,6 +3211,9 @@ public final class Matcher implements MatchResult {
             && le.innerLiterals() != null;
     if (literalSet && literalSetExpansionSkipped(fromIndex)) {
       return fromIndex;
+    }
+    if (WorkCounterConfig.ENABLED) {
+      RouteTrace.enter(RouteStage.START);
     }
     int candidate =
         StringStartAccelerator.findNextCandidate(
@@ -3580,6 +3652,9 @@ public final class Matcher implements MatchResult {
       }
     }
     if (canUseBitState && maxBitStateLen >= 0 && (searchRange <= maxBitStateLen || speculate)) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.BITSTATE);
+      }
       boolean anchoredEffective = anchored || prog.anchorStart();
       boolean endMatchEffective = endMatch || prog.anchorEnd();
       int ncap = 2 * Math.max(nsubmatch, 1);
@@ -4223,6 +4298,9 @@ public final class Matcher implements MatchResult {
     }
     Arrays.fill(groups, -1);
 
+    if (WorkCounterConfig.ENABLED) {
+      RouteTrace.enter(RouteStage.ONEPASS);
+    }
     diagnosticParticipation(MatchStrategy.ONE_PASS, StrategyRole.CANDIDATE_VERIFICATION);
 
     InputScanner scanner = activeScanner();
@@ -4431,6 +4509,9 @@ public final class Matcher implements MatchResult {
    * are built from valid runes only), so every occurrence is a code point boundary.
    */
   private int nextLiteralPrefixCandidate(StringStartAccelerator accelerator, int fromIndex) {
+    if (WorkCounterConfig.ENABLED) {
+      RouteTrace.enter(RouteStage.START);
+    }
     diagnosticParticipation(MatchStrategy.LITERAL, StrategyRole.START_ACCELERATION);
     int candidate = StringStartAccelerator.findNextCandidate(accelerator, text, fromIndex, false);
     if (candidate < 0) {
@@ -4634,6 +4715,9 @@ public final class Matcher implements MatchResult {
       if (template.needsCaptures()) {
         return null; // Cannot handle replacements that reference inner captures yet
       }
+    }
+    if (WorkCounterConfig.ENABLED) {
+      RouteTrace.enter(RouteStage.LIT);
     }
 
     DiagnosticOperation activeDiagnostics = diagnosticOperation;
@@ -4928,6 +5012,9 @@ public final class Matcher implements MatchResult {
           clearCurrentResult();
           return null;
         }
+        if (WorkCounterConfig.ENABLED) {
+          RouteTrace.enter(ccMatch != null ? RouteStage.CLASS_RUN : RouteStage.SINGLE_CLASS);
+        }
         applyFullMatchResult(new int[] {firstMatchStart, firstMatchEnd});
         repText = literalSeg.text();
       }
@@ -4942,6 +5029,9 @@ public final class Matcher implements MatchResult {
     }
 
     if (sb == null) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(ccMatch != null ? RouteStage.CLASS_RUN : RouteStage.SINGLE_CLASS);
+      }
       if (accumulator != null) {
         accumulator.boundary(MatchStrategy.CHARACTER_CLASS);
       }
@@ -4992,6 +5082,9 @@ public final class Matcher implements MatchResult {
         || !(compiledTemplate[0] instanceof ReplacementSegment.Literal literalSeg)) {
       clearCurrentResult();
       return null;
+    }
+    if (WorkCounterConfig.ENABLED) {
+      RouteTrace.enter(RouteStage.CLASS_RUN);
     }
     String replacement = literalSeg.text();
     if (limit == 1) {
@@ -6046,6 +6139,9 @@ public final class Matcher implements MatchResult {
 
   private int findLiteralSplitPositions(
       StringLiteralSearch.Plan plan, int limit, SplitBuffer buffer) {
+    if (WorkCounterConfig.ENABLED) {
+      RouteTrace.enter(RouteStage.LIT);
+    }
     int literalLength = plan.literal().length();
     int maxMatches = limit > 0 ? limit - 1 : Integer.MAX_VALUE;
     int searchFrom = 0;
@@ -6218,6 +6314,9 @@ public final class Matcher implements MatchResult {
     // Literal fast path
     String literal = parentPattern.literalMatch();
     if (options.literalFastPaths() && literal != null) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.LIT);
+      }
       int idx;
       if (prog.anchorStart()) {
         // The unchecked folded comparison requires the entire literal to fit in the input.
@@ -6301,6 +6400,9 @@ public final class Matcher implements MatchResult {
     // Char class fast path
     CharClassScanInfo singleCharClass = parentPattern.matchDescriptor().singleCharClass();
     if (options.charClassMatchFastPaths() && singleCharClass != null) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.SINGLE_CLASS);
+      }
       if (prog.anchorStart() && fromIndex > 0) {
         return -1L;
       }
@@ -6683,6 +6785,9 @@ public final class Matcher implements MatchResult {
       if (text == null) {
         return matcher.doFindCore(regionActive);
       }
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.LIT);
+      }
       int from = matcher.searchFrom;
       int idx =
           matcher.literalDenseHint
@@ -6703,6 +6808,9 @@ public final class Matcher implements MatchResult {
     }
 
     private boolean findUtf8(Matcher matcher, Utf8InputScanner utf8Scanner) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.LIT);
+      }
       int idx =
           rareByteOffset >= 0
               ? utf8Scanner.indexOf(
@@ -6717,6 +6825,9 @@ public final class Matcher implements MatchResult {
           && matcher.text == null
           && !(matcher.textScanner instanceof StringRegionInputScanner)) {
         return fallback.find(matcher, regionActive);
+      }
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.LIT);
       }
       matcher.diagnosticBoundary(MatchStrategy.LITERAL);
       int idx;
@@ -6815,6 +6926,9 @@ public final class Matcher implements MatchResult {
       boolean lengthOk =
           fullMatch ? inputLength == matchLengthChars : inputLength >= matchLengthChars;
       if (!lengthOk) {
+        if (WorkCounterConfig.ENABLED) {
+          RouteTrace.enter(RouteStage.LIT);
+        }
         matcher.diagnosticBoundary(MatchStrategy.LITERAL);
         return matcher.applyFailedMatchResult();
       }
@@ -6822,6 +6936,9 @@ public final class Matcher implements MatchResult {
     }
 
     private boolean matchLiteralString(Matcher matcher, boolean fullMatch) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.LIT);
+      }
       matcher.diagnosticBoundary(MatchStrategy.LITERAL);
       boolean matched =
           !foldCase
@@ -6847,6 +6964,9 @@ public final class Matcher implements MatchResult {
 
     private boolean matchLiteralRegion(
         Matcher matcher, StringRegionInputScanner regionScanner, boolean fullMatch) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.LIT);
+      }
       matcher.diagnosticBoundary(MatchStrategy.LITERAL);
       boolean lengthOk =
           fullMatch
@@ -6864,6 +6984,9 @@ public final class Matcher implements MatchResult {
 
     private boolean matchLiteralUtf8(
         Matcher matcher, Utf8InputScanner utf8Scanner, boolean fullMatch) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.LIT);
+      }
       matcher.diagnosticBoundary(MatchStrategy.LITERAL);
       boolean matched;
       if (literalUtf8 != null) {
@@ -6908,6 +7031,9 @@ public final class Matcher implements MatchResult {
             && greedy
             && !regionActive
             && matcher.activeScanner() instanceof Utf8InputScanner scanner) {
+          if (WorkCounterConfig.ENABLED) {
+            RouteTrace.enter(RouteStage.CLASS_RUN);
+          }
           matcher.diagnosticBoundary(MatchStrategy.CHARACTER_CLASS);
           return matcher.repeatedCharClassFindUtf8FastPath(
               scanner, charClassMatch, matcher.searchFrom);
@@ -6919,6 +7045,9 @@ public final class Matcher implements MatchResult {
         // expected here.
         matcher.clearDeferredCaptureState();
         return matchSingleCharClass(matcher, false);
+      }
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.SINGLE_CLASS);
       }
       matcher.diagnosticBoundary(MatchStrategy.CHARACTER_CLASS);
       return matcher.singleCharClassFindFastPath(singleCharClass, matcher.searchFrom);
@@ -6965,6 +7094,9 @@ public final class Matcher implements MatchResult {
 
     private boolean matchCharClassQuantified(Matcher matcher) {
       if (matcher.text != null) {
+        if (WorkCounterConfig.ENABLED) {
+          RouteTrace.enter(RouteStage.CLASS_RUN);
+        }
         matcher.diagnosticBoundary(MatchStrategy.CHARACTER_CLASS);
         return matcher.charClassMatchFastPath(charClassMatch);
       }
@@ -6973,12 +7105,18 @@ public final class Matcher implements MatchResult {
 
     private boolean matchCharClassQuantifiedScanner(Matcher matcher) {
       if (matcher.textScanner instanceof StringRegionInputScanner regionScanner) {
+        if (WorkCounterConfig.ENABLED) {
+          RouteTrace.enter(RouteStage.CLASS_RUN);
+        }
         matcher.diagnosticBoundary(MatchStrategy.CHARACTER_CLASS);
         return regionScanner.matchesCharClass(charClassMatch)
             ? matcher.applyGroupZeroMatchResult(0, regionScanner.length())
             : matcher.applyFailedMatchResult();
       }
       if (matcher.textScanner instanceof Utf8InputScanner utf8Scanner) {
+        if (WorkCounterConfig.ENABLED) {
+          RouteTrace.enter(RouteStage.CLASS_RUN);
+        }
         matcher.diagnosticBoundary(MatchStrategy.CHARACTER_CLASS);
         return matcher.charClassMatchUtf8FastPath(utf8Scanner, charClassMatch);
       }
@@ -6986,6 +7124,9 @@ public final class Matcher implements MatchResult {
     }
 
     private boolean matchSingleCharClassString(Matcher matcher, boolean fullMatch) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.SINGLE_CLASS);
+      }
       matcher.diagnosticBoundary(MatchStrategy.CHARACTER_CLASS);
       int len = matcher.text.length();
       if (len >= 1) {
@@ -7006,6 +7147,9 @@ public final class Matcher implements MatchResult {
     }
 
     private boolean matchSingleCharClassScanner(Matcher matcher, boolean fullMatch) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.SINGLE_CLASS);
+      }
       matcher.diagnosticBoundary(MatchStrategy.CHARACTER_CLASS);
       InputScanner scanner = matcher.activeScanner();
       int len = scanner.length();
@@ -7103,8 +7247,14 @@ public final class Matcher implements MatchResult {
       matcher.capturesResolved = true;
       boolean matched;
       if (matcher.text != null) {
+        if (WorkCounterConfig.ENABLED) {
+          RouteTrace.enter(RouteStage.SHIFT_DFA);
+        }
         matched = shiftDfa.matches(matcher.text, 0, len);
       } else if (matcher.textScanner instanceof Utf8InputScanner utf8Scanner) {
+        if (WorkCounterConfig.ENABLED) {
+          RouteTrace.enter(RouteStage.SHIFT_DFA);
+        }
         matched = shiftDfa.matches(utf8Scanner, 0, len);
       } else {
         return matcher.matchesCore();
@@ -7145,6 +7295,9 @@ public final class Matcher implements MatchResult {
           || matcher.terminalPrefilterRejects(0)) {
         return matcher.applyFailedMatchResult();
       }
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.ONEPASS);
+      }
       matcher.diagnosticBoundary(MatchStrategy.ONE_PASS);
       int[] result =
           onePass.search(
@@ -7172,6 +7325,9 @@ public final class Matcher implements MatchResult {
         if (matcher.terminalPrefilterRejects(0)) {
           return matcher.applyFailedMatchResult();
         }
+        if (WorkCounterConfig.ENABLED) {
+          RouteTrace.enter(RouteStage.ONEPASS);
+        }
         matcher.diagnosticBoundary(MatchStrategy.ONE_PASS);
         int[] result =
             matcher.text != null
@@ -7196,6 +7352,9 @@ public final class Matcher implements MatchResult {
       if (!prog.hasGraphemeSemantics() && !prog.anchorEnd() && !prog.dollarAnchorEnd()) {
         OnePass onePass = pattern.onePassForPrimary();
         if (onePass != null) {
+          if (WorkCounterConfig.ENABLED) {
+            RouteTrace.enter(RouteStage.ONEPASS);
+          }
           matcher.diagnosticBoundary(MatchStrategy.ONE_PASS);
           int[] result =
               matcher.text != null
@@ -7285,6 +7444,9 @@ public final class Matcher implements MatchResult {
           || !(matcher.activeScanner() instanceof StringInputScanner scanner)) {
         return fallback.find(matcher, false);
       }
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.RI);
+      }
       if (reject != null && reject.canReject(text, scanner, from, matcher.enginePathOptions())) {
         return matcher.applyFailedMatchResult();
       }
@@ -7337,6 +7499,9 @@ public final class Matcher implements MatchResult {
     long groupZeroBounds(Matcher matcher, int from) {
       if (!runsFrom(matcher, from)) {
         return ReverseInnerSearch.handOver(from);
+      }
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.RI);
       }
       String text = matcher.text;
       InputScanner scanner = matcher.activeScanner();

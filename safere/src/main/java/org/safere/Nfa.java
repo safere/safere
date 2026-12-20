@@ -309,6 +309,9 @@ final class Nfa {
       queueStatePool.clear();
       queueLayout = layout;
     }
+    if (WorkCounterConfig.ENABLED) {
+      RouteTrace.enter(RouteStage.NFA);
+    }
     if (prog.hasGraphemeClusterInstruction()) {
       doSearchEveryCharPosition(anchored, tailMemo);
     } else {

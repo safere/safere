@@ -1061,6 +1061,9 @@ public final class Pattern implements Serializable {
   }
 
   private boolean findLiteralMatch(Utf8InputScanner scanner) {
+    if (WorkCounterConfig.ENABLED) {
+      RouteTrace.enter(RouteStage.LIT);
+    }
     if (prog.anchorStart()) {
       return scanner.startsWith(literalMatchUtf8, 0);
     }
@@ -1082,6 +1085,9 @@ public final class Pattern implements Serializable {
   boolean findWithoutDiagnostics(Utf8InputScanner scanner) {
     int length = scanner.length();
     if (matchDescriptor.minMatchLength() > 0 && length < matchDescriptor.minMatchLength()) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.MINLEN);
+      }
       return false;
     }
     if (literalMatchUtf8 != null && !literalFoldCase()) {
@@ -1090,14 +1096,23 @@ public final class Pattern implements Serializable {
     if (prog.anchorStart()) {
       if (anchoredPrefixUtf8 != null) {
         if (!scanner.startsWith(anchoredPrefixUtf8, 0)) {
+          if (WorkCounterConfig.ENABLED) {
+            RouteTrace.enter(RouteStage.ANCH_LITERAL);
+          }
           return false;
         }
       } else if (anchoredCharClassPrefix != null) {
         if (scanner.length() == 0) {
+          if (WorkCounterConfig.ENABLED) {
+            RouteTrace.enter(RouteStage.ANCH_CLASS);
+          }
           return false;
         }
         int cp = scanner.codePointAt(0);
         if (!anchoredCharClassPrefix.contains(cp)) {
+          if (WorkCounterConfig.ENABLED) {
+            RouteTrace.enter(RouteStage.ANCH_CLASS);
+          }
           return false;
         }
       }
@@ -1169,6 +1184,9 @@ public final class Pattern implements Serializable {
   }
 
   private boolean findWholeInputWithoutDiagnostics(Utf8InputScanner scanner, int length) {
+    if (WorkCounterConfig.ENABLED) {
+      RouteTrace.enter(RouteStage.WHOLE);
+    }
     RejectPrefilter findRejectPrefilter = findPlan.utf8Reject();
     if (probeWholeInputTail(scanner, null, 0, findRejectPrefilter, null)) {
       return true;
@@ -1223,6 +1241,9 @@ public final class Pattern implements Serializable {
   private boolean findWithDiagnostics(Utf8InputScanner scanner, DiagnosticAccumulator diagnostics) {
     int length = scanner.length();
     if (matchDescriptor.minMatchLength() > 0 && length < matchDescriptor.minMatchLength()) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.MINLEN);
+      }
       diagnostics.boundary(MatchStrategy.LENGTH);
       return false;
     }
@@ -1245,18 +1266,27 @@ public final class Pattern implements Serializable {
     if (prog.anchorStart()) {
       if (anchoredPrefixUtf8 != null) {
         if (!scanner.startsWith(anchoredPrefixUtf8, 0)) {
+          if (WorkCounterConfig.ENABLED) {
+            RouteTrace.enter(RouteStage.ANCH_LITERAL);
+          }
           diagnostics.participate(MatchStrategy.LITERAL, StrategyRole.REJECT_PREFILTER);
           diagnostics.boundary(MatchStrategy.LITERAL);
           return false;
         }
       } else if (anchoredCharClassPrefix != null) {
         if (scanner.length() == 0) {
+          if (WorkCounterConfig.ENABLED) {
+            RouteTrace.enter(RouteStage.ANCH_CLASS);
+          }
           diagnostics.participate(MatchStrategy.CHARACTER_CLASS, StrategyRole.REJECT_PREFILTER);
           diagnostics.boundary(MatchStrategy.CHARACTER_CLASS);
           return false;
         }
         int cp = scanner.codePointAt(0);
         if (!anchoredCharClassPrefix.contains(cp)) {
+          if (WorkCounterConfig.ENABLED) {
+            RouteTrace.enter(RouteStage.ANCH_CLASS);
+          }
           diagnostics.participate(MatchStrategy.CHARACTER_CLASS, StrategyRole.REJECT_PREFILTER);
           diagnostics.boundary(MatchStrategy.CHARACTER_CLASS);
           return false;
@@ -1272,6 +1302,9 @@ public final class Pattern implements Serializable {
     }
     RejectPrefilter findRejectPrefilter = findPlan.utf8Reject();
     if (wholeInputOnMatch) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.WHOLE);
+      }
       if (probeWholeInputTail(scanner, null, 0, findRejectPrefilter, diagnostics)) {
         diagnostics.boundary(MatchStrategy.DFA);
         return true;
@@ -1367,11 +1400,17 @@ public final class Pattern implements Serializable {
       if (findPlan.skipsExistenceScan(scanner.length())) {
         return 0;
       }
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.START);
+      }
       int candidate = le.findInnerCandidate(scanner, 0);
       if (candidate >= 0) {
         return findPlan.existenceStart(candidate);
       }
     } else {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.START);
+      }
       int candidate = Utf8StartAccelerator.findNextCandidate(utf8StartAccelerator, scanner, 0);
       if (candidate >= 0) {
         return candidate;
@@ -1416,6 +1455,9 @@ public final class Pattern implements Serializable {
       return END_ANCHORED_SEARCH_FALLBACK;
     }
     if (terminalPrefilterRejects(scanner, searchFrom, diagnostics)) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.ENDREV);
+      }
       return -1;
     }
     Prog reverseProgram = flatReverseDfaProg();
@@ -1452,6 +1494,9 @@ public final class Pattern implements Serializable {
       boolean leftmostStart,
       DiagnosticAccumulator diagnostics,
       int maxInputUnits) {
+    if (WorkCounterConfig.ENABLED) {
+      RouteTrace.enter(RouteStage.ENDREV);
+    }
     if (diagnostics != null) {
       diagnostics.participate(MatchStrategy.DFA, StrategyRole.REJECT_PREFILTER);
       diagnostics.incrementReverseDfaSearchCount();
@@ -1538,6 +1583,9 @@ public final class Pattern implements Serializable {
         diagnostics.participate(MatchStrategy.DFA, StrategyRole.CANDIDATE_VERIFICATION);
         diagnostics.incrementForwardDfaSearchCount();
       }
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.FWD);
+      }
       Dfa.SearchResult result = forwardFirstMatchDfa().doSearch(scanner, start, true, false);
       if (result != null) {
         if (diagnostics != null) {
@@ -1552,6 +1600,9 @@ public final class Pattern implements Serializable {
     }
     int maxBitStateLen = BitState.maxTextSize(prog);
     if (enginePathOptions.bitState() && maxBitStateLen >= 0 && length - start <= maxBitStateLen) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.BITSTATE);
+      }
       if (diagnostics != null) {
         diagnostics.participate(MatchStrategy.BIT_STATE, StrategyRole.CANDIDATE_VERIFICATION);
       }
@@ -1867,10 +1918,16 @@ public final class Pattern implements Serializable {
     }
     int length = input.length();
     if (matchDescriptor.minMatchLength() > 0 && length < matchDescriptor.minMatchLength()) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.MINLEN);
+      }
       return false;
     }
     // literalSearchPlan is non-null only for exact-case literals with literal fast paths enabled.
     if (literalSearchPlan != null) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.LIT);
+      }
       return prog.anchorStart()
           ? input.startsWith(literalSearchPlan.literal())
           : literalSearchPlan.indexOf(input, 0) >= 0;
@@ -1879,10 +1936,16 @@ public final class Pattern implements Serializable {
     if (prog.anchorStart()) {
       if (anchoredPrefixUtf8 != null) {
         if (!input.startsWith(anchoredPrefix)) {
+          if (WorkCounterConfig.ENABLED) {
+            RouteTrace.enter(RouteStage.ANCH_LITERAL);
+          }
           return false;
         }
       } else if (anchoredCharClassPrefix != null) {
         if (length == 0 || !anchoredCharClassPrefix.contains(input.codePointAt(0))) {
+          if (WorkCounterConfig.ENABLED) {
+            RouteTrace.enter(RouteStage.ANCH_CLASS);
+          }
           return false;
         }
       }
@@ -1957,6 +2020,9 @@ public final class Pattern implements Serializable {
   }
 
   private boolean findWholeInputInString(StringInputScanner scanner, String input, int length) {
+    if (WorkCounterConfig.ENABLED) {
+      RouteTrace.enter(RouteStage.WHOLE);
+    }
     RejectPrefilter findRejectPrefilter = findPlan.stringReject();
     if (probeWholeInputTail(scanner, input, 0, findRejectPrefilter, null)) {
       return true;
@@ -2023,11 +2089,17 @@ public final class Pattern implements Serializable {
       if (findPlan.skipsExistenceScan(text.length())) {
         return 0;
       }
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.START);
+      }
       int innerMatch = le.findInnerCandidate(text, 0, unixLines);
       while (innerMatch > 0 && !scanner.isCodePointBoundary(innerMatch)) {
         innerMatch = le.findInnerCandidate(text, innerMatch + 1, unixLines);
       }
       return innerMatch < 0 ? -1 : findPlan.existenceStart(innerMatch);
+    }
+    if (WorkCounterConfig.ENABLED) {
+      RouteTrace.enter(RouteStage.START);
     }
     int candidate =
         StringStartAccelerator.findNextCandidate(stringStartAccelerator, text, 0, unixLines);
@@ -3028,6 +3100,9 @@ public final class Pattern implements Serializable {
    */
   int findExistenceUtf8Candidate(
       Utf8InputScanner scanner, int searchFrom, DiagnosticAccumulator diagnostics) {
+    if (WorkCounterConfig.ENABLED) {
+      RouteTrace.enter(RouteStage.START);
+    }
     MatchStrategy strategy =
         diagnostics != null ? existenceUtf8Accelerator.policy().strategy() : null;
     if (strategy != null) {
@@ -3051,6 +3126,9 @@ public final class Pattern implements Serializable {
    */
   int findExistenceStringCandidate(
       InputScanner scanner, CharSequence text, int searchFrom, DiagnosticAccumulator diagnostics) {
+    if (WorkCounterConfig.ENABLED) {
+      RouteTrace.enter(RouteStage.START);
+    }
     MatchStrategy strategy =
         diagnostics != null ? existenceStringAccelerator.policy().strategy() : null;
     if (strategy != null) {

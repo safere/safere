@@ -33,6 +33,14 @@ class WorkCounterTest {
   }
 
   @Test
+  @DisplayName("RouteTrace.captureForTesting throws when work counters are disabled")
+  void routeTraceThrowsWhenCountersAreDisabled() {
+    assertThatThrownBy(() -> RouteTrace.captureForTesting(() -> {}))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("RouteTrace is disabled");
+  }
+
+  @Test
   @DisplayName("production bytecode has no work counter method or field references when disabled")
   void productionBytecodeHasNoWorkCounterMethodOrFieldReferencesWhenDisabled()
       throws IOException, URISyntaxException {
@@ -56,7 +64,9 @@ class WorkCounterTest {
           classFiles.filter(path -> path.toString().endsWith(".class")).toList();
       for (Path classFile : compiledClasses) {
         String classFileName = classFile.getFileName().toString();
-        if (classFileName.startsWith("WorkCounter")) {
+        if (classFileName.startsWith("WorkCounter")
+            || classFileName.startsWith("RouteTrace")
+            || classFileName.startsWith("RouteStage")) {
           continue;
         }
         references.addAll(workCounterMethodOrFieldReferences(classFile));
@@ -80,7 +90,9 @@ class WorkCounterTest {
       for (ConstantPool.Ref ref : constantPool.refs) {
         String owner = constantPool.className(ref.classIndex);
         if (!owner.equals("org/safere/WorkCounter")
-            && !owner.equals("org/safere/WorkCounterConfig")) {
+            && !owner.equals("org/safere/WorkCounterConfig")
+            && !owner.equals("org/safere/RouteTrace")
+            && !owner.equals("org/safere/RouteStage")) {
           continue;
         }
         references.add(

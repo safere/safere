@@ -2545,6 +2545,9 @@ final class Dfa {
   /** Returns an accepting witness, without selecting prioritized match bounds. */
   SearchResult searchExists(
       InputScanner text, int startPos, boolean anchored, boolean preselected, long backoff) {
+    if (WorkCounterConfig.ENABLED) {
+      RouteTrace.enter(RouteStage.FWD);
+    }
     if (!anyMatch) {
       throw new IllegalStateException("existence search requires an existence DFA");
     }
