@@ -163,15 +163,30 @@ jobs:
 
       - name: Seed Surefire test provider
         # Surefire selects surefire-junit-platform when tests run; go-offline misses it.
-        # Run one focused test here so the provider is cached before the JDK matrix fans out.
+        # Run one focused test sequentially here so the provider is cached before the JDK
+        # matrix fans out without triggering concurrent class-linking races (#1317).
         run: >
           mvn test -pl safere
           -Dtest=StringLiteralSearchTest
+          -Dtest.parallelism=1
           --batch-mode --no-transfer-progress
 
       - name: Seed PMD dependencies
         # Generating the report resolves the configured PMD version and the report skin.
         run: mvn -pl safere pmd:pmd --batch-mode --no-transfer-progress
+
+      - name: Upload failed test diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: test-diagnostics-${{ github.job }}
+          path: |
+            **/target/surefire-reports/**
+            **/target/surefire-reports-*/**
+            **/hs_err_pid*.log
+            **/replay_pid*.log
+          if-no-files-found: warn
+          retention-days: 7
 
   build:
     needs: [changes, prepare-maven-cache]
