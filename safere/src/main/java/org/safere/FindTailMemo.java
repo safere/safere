@@ -22,12 +22,12 @@ import java.util.Arrays;
  * charged to cursor advancement. Work beyond it learns a new key or reaches a known failed tail.
  * The program bounds the number of keys per position.
  *
- * <p>When single-level checkpoint storage would
- * exceed the ceiling, the memo promotes a coarser hierarchical level covering the remaining tail
- * while restricting finer levels to the current block ahead of the cursor. Each level spans a fixed
- * factor of the previous level's stride, bounding live checkpoints to O(L) blocks while preserving
- * linear total work O(L * N) across repeated searches. If even those blocks exceed the budget,
- * preserve their proofs. Discarding them can force a full suffix scan on every match.
+ * <p>When single-level checkpoint storage would exceed the budget, the memo promotes a coarser
+ * hierarchical level covering the remaining tail while restricting finer levels to the current
+ * block ahead of the cursor. Each level spans a fixed factor of the previous level's stride,
+ * bounding live checkpoints to O(L) blocks while preserving linear total work O(L * N) across
+ * repeated searches. If even those blocks exceed the budget, preserve their proofs. Discarding them
+ * can force a full suffix scan on every match.
  */
 final class FindTailMemo {
   /** Promotion threshold for indexed and staged checkpoints, excluding frontier scratch space. */
