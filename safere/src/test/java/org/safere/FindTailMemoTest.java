@@ -12,6 +12,25 @@ import org.junit.jupiter.api.Test;
 @DisabledForCrosscheck("tests the internal NFA failure cache")
 class FindTailMemoTest {
   @Test
+  void unusedGraphemeBranchesNeedNoIndexStorage() {
+    long emptyScratch =
+        new FindTailMemo(Pattern.compile("a").prog(), 1024).scratchBytesForTesting();
+    for (String regex : new String[] {"a.*z|a|b\\X{1000}", "a.*z|a|b\\Xc{200}\\X"}) {
+      Pattern pattern = Pattern.compile(regex);
+      Prog program = pattern.nfaProg(pattern.prog());
+      FindTailMemo memo = new FindTailMemo(program, 1024);
+      assertThat(memo.scratchBytesForTesting()).isEqualTo(emptyScratch);
+      for (int id = 0; id < program.size(); id++) {
+        if (program.opCode(id) == InstOp.OP_GRAPHEME_CLUSTER) {
+          assertThat(memo.graphemeStateId(id, 0)).isEqualTo(program.size());
+          break;
+        }
+      }
+      assertThat(memo.scratchBytesForTesting()).isGreaterThan(emptyScratch);
+    }
+  }
+
+  @Test
   void graphemeIndexPreservesOrdinalsAcrossSparseAndDenseInstructionWords() {
     for (String regex :
         new String[] {"a{100}\\Xb{100}\\X", "(?:\\X{31}a\\X{32}b\\X{33}){4}", "\\X{1000}"}) {

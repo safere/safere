@@ -61,8 +61,8 @@ final class FindTailMemo {
   private final IntArrayList unproved;
   private final IntArrayList key = new IntArrayList();
   private final boolean hasGraphemeBoundary;
-  private final int[] graphemeIndex;
-  private final boolean denseGraphemeIndex;
+  private int[] graphemeIndex;
+  private boolean denseGraphemeIndex;
   private final int stateCount;
   private final int denseMask;
 
@@ -120,28 +120,6 @@ final class FindTailMemo {
       }
     }
     this.hasGraphemeBoundary = graphemeBoundary;
-    int rankWords = 2 * ((progSize + 31) >>> 5);
-    denseGraphemeIndex = graphemeCount > rankWords;
-    graphemeIndex = graphemeCount == 0 ? null : new int[Math.min(graphemeCount, rankWords)];
-    if (graphemeCount > 0) {
-      // Sparse programs store sorted instruction IDs. For dense programs store a bitmap
-      // per 32 instructions and the number of grapheme instructions before that word.
-      int ordinal = 0;
-      for (int i = 0; i < progSize; i++) {
-        if (program.opCode(i) == InstOp.OP_GRAPHEME_CLUSTER) {
-          if (denseGraphemeIndex) {
-            int base = 2 * (i >>> 5);
-            if (graphemeIndex[base + 1] == 0) {
-              graphemeIndex[base] = ordinal;
-            }
-            graphemeIndex[base + 1] |= 1 << i;
-          } else {
-            graphemeIndex[ordinal] = i;
-          }
-          ordinal++;
-        }
-      }
-    }
     stateCount = progSize + (graphemeCount << GraphemeSupport.visitKeyVariantBits());
     unproved = hasAltMatch ? null : new IntArrayList();
     int bitmapWords = (int) ((stateCount + 31L) / 32);
@@ -164,7 +142,37 @@ final class FindTailMemo {
     return hasGraphemeBoundary;
   }
 
+  // A branch containing many grapheme instructions may never reach a checkpoint. Build this
+  // matcher-owned index only when a queued grapheme first needs its state ID.
+  private void buildGraphemeIndex() {
+    int progSize = program.size();
+    int graphemeCount = (stateCount - progSize) >>> GraphemeSupport.visitKeyVariantBits();
+    int rankWords = 2 * ((progSize + 31) >>> 5);
+    denseGraphemeIndex = graphemeCount > rankWords;
+    graphemeIndex = new int[Math.min(graphemeCount, rankWords)];
+    // Sparse programs store sorted instruction IDs. For dense programs store a bitmap
+    // per 32 instructions and the number of grapheme instructions before that word.
+    int ordinal = 0;
+    for (int i = 0; i < progSize; i++) {
+      if (program.opCode(i) == InstOp.OP_GRAPHEME_CLUSTER) {
+        if (denseGraphemeIndex) {
+          int base = 2 * (i >>> 5);
+          if (graphemeIndex[base + 1] == 0) {
+            graphemeIndex[base] = ordinal;
+          }
+          graphemeIndex[base + 1] |= 1 << i;
+        } else {
+          graphemeIndex[ordinal] = i;
+        }
+        ordinal++;
+      }
+    }
+  }
+
   int graphemeStateId(int instId, int visitVariant) {
+    if (graphemeIndex == null) {
+      buildGraphemeIndex();
+    }
     int ord;
     if (denseGraphemeIndex) {
       int base = 2 * (instId >>> 5);
