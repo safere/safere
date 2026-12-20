@@ -32,12 +32,14 @@ only positions past the previous-match boundary, where any future `\G` assertion
 For programs that need extra state, the key preserves the whole frontier, including thread order,
 progress state, and pending grapheme work. The matcher discards old checkpoints as the cursor
 advances and resumes ordinary search when it passes the scanned range. The fixed program
-bounds the number and size of keys per checkpoint. For a fixed compiled pattern, peak memo space
-is bounded by a fixed byte ceiling (`FindTailMemo.DEFAULT_MAX_BYTES`), including staged
-observations and the checkpoint index. When single-level storage would exceed the ceiling, the memo
-promotes coarser hierarchical levels over the remaining tail while restricting finer levels to the
-current block ahead of the cursor, keeping retained memory within the ceiling while preserving
-linear total work.
+bounds the number and size of keys per checkpoint. The memo uses a 1 MiB promotion
+threshold for staged observations, committed checkpoints and their index. When the estimate
+exceeds the threshold, it thins the remaining tail and keeps finer checkpoints in the current
+block at each level. A wide instruction set or many distinct frontiers can exceed the threshold
+even in these blocks. Keep those proofs to avoid repeated suffix scans. With at most five levels,
+the last stride covers the largest input in at most eight slots for sparse inputs. Dense inputs
+have at most 8192 positions. The storage bound therefore depends on the program. The reusable
+frontier and unproved-instruction buffers are additional program-dependent workspace.
 
 Use explicit stacks and worklists for user-controlled nesting. Engine state,
 capture bookkeeping, caches, Unicode context, and fallback work must each have

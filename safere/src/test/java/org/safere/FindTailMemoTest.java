@@ -12,6 +12,51 @@ import org.junit.jupiter.api.Test;
 @DisabledForCrosscheck("tests the internal NFA failure cache")
 class FindTailMemoTest {
   @Test
+  void backwardCursorReclaimsRepopulatedTopPage() {
+    FindTailMemo memo = new FindTailMemo(Pattern.compile("abc").prog(), 16_384);
+    memo.beginSearch(0, 0);
+    for (int pos = 16; pos < 5 * 1024; pos += 1024) {
+      seen(memo, pos, 1);
+    }
+    memo.finishSearch(1);
+    memo.beginSearch(0, 1024);
+    memo.beginSearch(0, 0);
+    seen(memo, 16, 1);
+    memo.finishSearch(1);
+    memo.beginSearch(0, 16_384);
+    assertThat(memo.committedBytesForTesting()).isZero();
+  }
+
+  @Test
+  void oversizedProgressFrontierCanStopTheNextSearch() {
+    Pattern pattern =
+        Pattern.compile(
+            "(?:a?b?)+".repeat(520) + "z|a",
+            0,
+            EnginePathOptions.builder().dfa(false).onePass(false).bitState(false).build());
+    Matcher matcher = pattern.matcher("a".repeat(160));
+    for (int i = 0; i < 5; i++) {
+      assertThat(matcher.find()).isTrue();
+      assertThat(matcher.end()).isEqualTo(i + 1);
+    }
+    assertThat(matcher.findTailMemoForTesting().stoppedEarly()).isTrue();
+  }
+
+  @Test
+  void manyDistinctFrontiersAtCoarseBoundariesRemainReusable() {
+    FindTailMemo memo = new FindTailMemo(Pattern.compile("\\X").prog(), 60_000);
+    for (int phase = 0; phase < 251; phase++) {
+      memo.beginSearch(0, phase);
+      for (int pos = 1024; pos < 60_000; pos += 1024) {
+        seen(memo, pos, phase, 1, 2, 3, 4, 5, 6);
+      }
+      memo.finishSearch(phase + 1);
+    }
+    memo.beginSearch(0, 502);
+    assertThat(seen(memo, 1024, 250, 1, 2, 3, 4, 5, 6)).isTrue();
+  }
+
+  @Test
   void combinesFailuresFromDifferentFrontiersAtTheSamePosition() {
     FindTailMemo memo = new FindTailMemo(Pattern.compile("abc").prog(), 64);
     memo.beginSearch(0, 0);

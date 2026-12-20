@@ -22,14 +22,15 @@ import java.util.Arrays;
  * charged to cursor advancement. Work beyond it learns a new key or reaches a known failed tail.
  * The program bounds the number of keys per position.
  *
- * <p>Retained and staged memory is bounded by a hard byte ceiling. When single-level storage would
+ * <p>When single-level checkpoint storage would
  * exceed the ceiling, the memo promotes a coarser hierarchical level covering the remaining tail
  * while restricting finer levels to the current block ahead of the cursor. Each level spans a fixed
  * factor of the previous level's stride, bounding live checkpoints to O(L) blocks while preserving
- * linear total work O(L * N) across repeated searches.
+ * linear total work O(L * N) across repeated searches. If even those blocks exceed the budget,
+ * preserve their proofs. Discarding them can force a full suffix scan on every match.
  */
 final class FindTailMemo {
-  /** Default hard byte ceiling for a single matcher-owned memo, including staged observations. */
+  /** Promotion threshold for indexed and staged checkpoints, excluding frontier scratch space. */
   static final long DEFAULT_MAX_BYTES = 1L * 1024 * 1024;
 
   private static final int PAGE_SHIFT = 6;
@@ -203,7 +204,10 @@ final class FindTailMemo {
       return;
     }
     int consumedPages = Math.min(topPages.length, startPage - topPageBase);
-    if (consumedPages > topFirstPage) {
+    if (consumedPages < topFirstPage) {
+      // A backward search can repopulate pages we previously released.
+      topFirstPage = consumedPages;
+    } else if (consumedPages > topFirstPage) {
       int cleared = consumedPages - topFirstPage;
       for (int p = topFirstPage; p < consumedPages; p++) {
         Checkpoint[] page = topPages[p];
@@ -460,6 +464,9 @@ final class FindTailMemo {
         added = cpBytes + pendingGrowthBytes();
         continue;
       }
+      if (preserveProofs()) {
+        break;
+      }
       if (level > 0 && evictFinerThan(level, added)) {
         added = cpBytes + pendingGrowthBytes();
         continue;
@@ -473,6 +480,17 @@ final class FindTailMemo {
     pending[pendingSize++] = checkpoint;
     pendingBytes += cpBytes;
     recordPeak();
+  }
+
+  private boolean preserveProofs() {
+    // Full frontiers can have arbitrarily many distinct keys at a position. Even a scalar
+    // bitmap can exceed the space available per slot. Reserve room for both the old and
+    // incoming sets, including spare sparse capacity and code-point boundary adjustments.
+    // Small scalar programs fit in the default budget even with every block populated.
+    long words = (program.size() + 31L) / 32;
+    long slotBytes = 4 * (2 * CHECKPOINT_OBJECT_BYTES + 2 * (ARRAY_HEADER_BYTES + 8 * words));
+    return !usesInstructionFailures()
+        || MAX_LEVELS * LEVEL_SLOTS * (slotBytes + 2 * REFERENCE_BYTES) > DEFAULT_MAX_BYTES;
   }
 
   private boolean canPromote() {
@@ -646,7 +664,7 @@ final class FindTailMemo {
   private void insertBoundedIfFits(int level, Checkpoint checkpoint, int relPos) {
     Checkpoint[] slots = boundedLevels[level];
     if (slots == null) {
-      if (estimatedBytes() + LEVEL_TABLE_BYTES > maxBytes) {
+      if (estimatedBytes() + LEVEL_TABLE_BYTES > maxBytes && !preserveProofs()) {
         committedBytes -= checkpointBytes(checkpoint);
         return;
       }
@@ -684,7 +702,7 @@ final class FindTailMemo {
     if (needPage) {
       extraIndex += PAGE_BYTES;
     }
-    if (estimatedBytes() + extraIndex > maxBytes) {
+    if (estimatedBytes() + extraIndex > maxBytes && !preserveProofs()) {
       committedBytes -= checkpointBytes(checkpoint);
       return;
     }
@@ -819,6 +837,9 @@ final class FindTailMemo {
         commit(checkpoint);
         return;
       }
+      if (preserveProofs()) {
+        break;
+      }
       if (level > 0 && evictFinerThan(level, needed)) {
         continue;
       }
@@ -877,6 +898,9 @@ final class FindTailMemo {
       if (tryPromote(relPos)) {
         commit(checkpoint);
         return;
+      }
+      if (preserveProofs()) {
+        break;
       }
       if (topLevel > 0 && evictFinerThan(topLevel, cpBytes + extraIndex)) {
         continue;
@@ -950,6 +974,9 @@ final class FindTailMemo {
           oldKeyBytes = intArrayBytes(known.key.length);
           deltaBytes = intArrayBytes(newKeyLen) - oldKeyBytes;
           continue;
+        }
+        if (preserveProofs()) {
+          break;
         }
         if (level > 0 && evictFinerThan(level, deltaBytes)) {
           continue;
