@@ -282,6 +282,67 @@ external results in place after publishing a new full collection.
 Use profiling to identify actual bottlenecks before implementing optimizations.
 **Do not guess** — profile first, optimize second.
 
+### Development image tools
+
+The [development image](../docs/DEVELOPMENT.md) includes Linux profiling and
+debugging tools. On amd64 and arm64 it also includes async-profiler and a
+Capstone-based HotSpot disassembler (hsdis). Run diagnostics under the
+[machine reservation](../docs/DEVELOPMENT.md#exclusive-machine-access).
+To repeat the image smoke check from the repository root, run
+`./tools/machine-run -- docker run --rm -i --entrypoint bash safere-dev < .github/scripts/check-dev-profiling.sh`.
+
+**Check hardware counters** from the same container and account as the workload.
+
+```bash
+perf --version
+perf stat -e cycles:u,instructions:u -- java -version
+```
+
+A missing command indicates a tool or PATH problem. Numeric counts show that
+user-space events work. A permission error means the host kernel policy
+(`/proc/sys/kernel/perf_event_paranoid`), capabilities or container seccomp
+filter may block `perf_event_open`. A VM may also report unsupported events
+when it exposes no performance monitoring unit. Installing perf cannot grant
+access. When available, add `branch-misses:u,cache-misses:u` to the event list
+and replace `java -version` with the workload.
+
+When counters are blocked, sample CPU time with the process timer. Attach as
+the same user to a running JVM in the container, replacing `$pid` with its PID.
+
+```bash
+asprof collect -e itimer -d 30 -o flamegraph -f /tmp/timer.html "$pid"
+```
+
+This gives sampled stacks without hardware event counts. If attach is
+disabled, start [JFR](#java-flight-recorder-jfr) with the JVM instead.
+
+**Inspect compiled code** by adding a print directive for the hot method
+to the target JVM, for example `-XX:CompileCommand=print,org.safere.Matcher::find`.
+Warm up the method and look for instruction mnemonics under its compiled
+method heading. If only raw bytes appear, binutils remains available, e.g.
+`objdump -D -b binary -m i386:x86-64 loop.bin` for extracted x86-64 bytes.
+Copy just the loop instructions, without addresses or HotSpot annotations,
+into `loop.s` and compare model estimates with measurements.
+
+```bash
+# x86-64 examples using AT&T syntax
+llvm-mca -mcpu=skylake loop.s
+llvm-mca -mcpu=znver3 loop.s
+```
+
+**Debug native failures and placement** with the following commands.
+
+```bash
+gdb /path/to/executable /path/to/core
+strace -f -o /tmp/syscalls.log java -version
+numactl --hardware
+numactl --cpunodebind=0 --membind=0 java -version
+```
+
+Live debugging and tracing depend on ptrace permissions. Choose nodes from
+the container's allowed CPU and memory sets. Container policy may deny NUMA
+memory binding even when topology is visible.
+
 ### async-profiler
 
 Use `asprof` when async-profiler is available on PATH. Check availability in the
