@@ -351,6 +351,10 @@ class RoutingMatrixParityTest {
     };
   }
 
+  // Include a long literal so both scalar and Vector UTF-8 searches use LiteralAlternation.
+  // With only short words, Vector can select a multi-literal accelerator instead.
+  private static final String WORD_ALTERNATION = "foo|bar|walking|extraordinary";
+
   private static final List<Witness> WITNESSES =
       List.of(
           // MINLEN across all three families (including literal-alternation shape for matcher-free
@@ -358,7 +362,7 @@ class RoutingMatrixParityTest {
           new Witness(
               "minlen-find", Stage.MINLEN, Family.FIND_FAMILY, "abc\\d{5}", "ab", "abc12345"),
           new Witness(
-              "minlen-la", Stage.MINLEN, Family.FIND_FAMILY, "foo|bar|walking|baz", "ab", "foo"),
+              "minlen-la", Stage.MINLEN, Family.FIND_FAMILY, WORD_ALTERNATION, "ab", "foo"),
           new Witness(
               "minlen-matches", Stage.MINLEN, Family.MATCHES_FAMILY, "abc\\d{5}", "ab", null),
           new Witness(
@@ -429,7 +433,7 @@ class RoutingMatrixParityTest {
               "la-words",
               Stage.LA,
               Family.FIND_FAMILY,
-              "foo|bar|walking|baz",
+              WORD_ALTERNATION,
               "the quick brown fox jumps over the lazy dog ".repeat(8) + "walking",
               "foo "),
           // LIT across all three families
