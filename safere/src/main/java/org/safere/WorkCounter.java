@@ -16,6 +16,7 @@ final class WorkCounter {
     private long programPreparationUnits;
     private long captureMaskEdges;
     private long forwardDfaSteps;
+    private long generalForwardDfaSteps;
     private long reverseDfaSteps;
     private long innerLiteralProbes;
     private long startScanCalls;
@@ -145,6 +146,18 @@ final class WorkCounter {
     Counter counter = COUNTER.get();
     if (counter != null) {
       counter.forwardDfaSteps++;
+    }
+  }
+
+  static long countGeneralForwardDfaStepsForTesting(Runnable task) {
+    return count(task).generalForwardDfaSteps;
+  }
+
+  static void recordGeneralForwardDfaStep() {
+    Counter counter = COUNTER.get();
+    if (counter != null) {
+      counter.forwardDfaSteps++;
+      counter.generalForwardDfaSteps++;
     }
   }
 
