@@ -400,7 +400,12 @@ benchmark classes and data adapters have been removed.
 `findSampledGroup` performs one search per invocation. Its `mode` is `boolean`
 or `capture`; capture mode reads `start(group)` once every `count` invocations,
 including the first. The returned boolean includes participation when a group
-is read. A second input, when supplied in capture mode, primes the compiled
+is read. Validation runs a complete cycle with the declared matcher lifecycle.
+For `count > 1`, the expected string has one bit per invocation in order.
+For example, `0111` means the first invocation returned false and
+the next three returned true.
+
+A second input, when supplied in capture mode, primes the compiled
 Pattern through a successful full match and group access outside timed work.
 Group zero therefore primes no inner-capture history. Retained matchers reset
 between invocations; fresh matchers share only their compiled Pattern. This

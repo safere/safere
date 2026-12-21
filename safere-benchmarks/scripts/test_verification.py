@@ -45,6 +45,16 @@ class VerificationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_expected(self.row, dict(type="integer", value=1))
 
+    def test_sampled_searches_require_a_complete_cycle(self):
+        self.row.update(operation="findSampledGroup", arguments={"count": 4})
+        for expected in [dict(type="boolean", value=True), dict(type="string", value="011"),
+                         dict(type="string", value="01110"), dict(type="string", value="011x")]:
+            with self.assertRaises(ValueError):
+                validate_expected(self.row, expected)
+        validate_expected(self.row, dict(type="string", value="0111"))
+        self.row["arguments"]["count"] = 1
+        validate_expected(self.row, dict(type="boolean", value=False))
+
     def test_compile_requires_both_probes(self):
         self.row["operation"] = "compile"
         self.checks["Test"] = {"hit": "a"}

@@ -56,6 +56,12 @@ def validate_expected(row, expected):
         "boolean": {"boolean"}, "integer": {"integer"}, "string": {"string", "sha256"},
         "stringList": {"stringList"},
     }.get(row["resultConsumption"], set())
+    if row["operation"] == "findSampledGroup" and row["arguments"]["count"] > 1:
+        count = row["arguments"]["count"]
+        allowed = {"string", "sha256"}
+        if kind == "string" and (not isinstance(value, str) or len(value) != count
+                                 or not re.fullmatch("[01]+", value)):
+            raise ValueError(f"Expected {count} sampled results for {key}")
     if row["operation"].endswith("RotatingUtf16"):
         allowed = {"sha256"}
     if row["operation"] in ("findGroup", "compileAndFindGroup"):

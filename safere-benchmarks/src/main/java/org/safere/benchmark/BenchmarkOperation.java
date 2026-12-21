@@ -283,23 +283,9 @@ enum BenchmarkOperation {
                     mode));
       }
       case FIND_SAMPLED_GROUP -> {
-        boolean capture = mode.equals("capture");
-        primeCaptureDemand(pattern, inputs, groups[0], capture);
-        RegexEngineVariant.MatchCursor retained =
-            lifecycle.matcher() == DeclarativeBenchmarkPlan.MatcherReuse.RETAINED
-                ? pattern.matcher(input)
-                : null;
-        int[] invocation = {0};
-        yield blackhole -> {
-          RegexEngineVariant.MatchCursor matcher =
-              retained == null ? pattern.matcher(input) : retained;
-          if (retained != null) {
-            matcher.reset();
-          }
-          boolean readGroup = capture && invocation[0] == 0;
-          invocation[0] = (invocation[0] + 1) % count;
-          blackhole.consume(findSampledGroup(matcher, groups[0], readGroup));
-        };
+        BooleanSupplier search =
+            sampledSearch(pattern, inputs, groups[0], lifecycle, count, mode.equals("capture"));
+        yield blackhole -> blackhole.consume(search.getAsBoolean());
       }
       case FIND_GROUP_PRESENT ->
           blackhole -> blackhole.consume(findGroupPresent(pattern.matcher(input), groups[0]));
@@ -404,8 +390,16 @@ enum BenchmarkOperation {
       }
       case MATCHER_REGION_TOKENIZE -> tokenize(pattern.matcher(input), input.nativeLength(), mode);
       case FIND_SAMPLED_GROUP -> {
-        primeCaptureDemand(pattern, inputs, groups[0], mode.equals("capture"));
-        yield findSampledGroup(pattern.matcher(input), groups[0], mode.equals("capture"));
+        BooleanSupplier search =
+            sampledSearch(pattern, inputs, groups[0], lifecycle, count, mode.equals("capture"));
+        if (count == 1) {
+          yield search.getAsBoolean();
+        }
+        StringBuilder cycle = new StringBuilder(count);
+        for (int i = 0; i < count; i++) {
+          cycle.append(search.getAsBoolean() ? '1' : '0');
+        }
+        yield cycle.toString();
       }
       case FIND_GROUP_PRESENT -> findGroupPresent(pattern.matcher(input), groups[0]);
       case FIND_GROUP -> findGroup(pattern.matcher(input), groups[0]);
@@ -615,9 +609,29 @@ enum BenchmarkOperation {
     }
   }
 
-  private static boolean findSampledGroup(
-      RegexEngineVariant.MatchCursor matcher, int group, boolean readGroup) {
-    return matcher.find() && (!readGroup || matcher.groupParticipated(group));
+  private static BooleanSupplier sampledSearch(
+      RegexEngineVariant.CompiledRegex pattern,
+      List<RegexEngineVariant.RegexInput> inputs,
+      int group,
+      DeclarativeBenchmarkPlan.MatcherLifecycle lifecycle,
+      int count,
+      boolean capture) {
+    var input = inputs.getFirst();
+    primeCaptureDemand(pattern, inputs, group, capture);
+    RegexEngineVariant.MatchCursor retained =
+        lifecycle.matcher() == DeclarativeBenchmarkPlan.MatcherReuse.RETAINED
+            ? pattern.matcher(input)
+            : null;
+    int[] invocation = {0};
+    return () -> {
+      RegexEngineVariant.MatchCursor matcher = retained == null ? pattern.matcher(input) : retained;
+      if (retained != null) {
+        matcher.reset();
+      }
+      boolean readGroup = capture && invocation[0] == 0;
+      invocation[0] = (invocation[0] + 1) % count;
+      return matcher.find() && (!readGroup || matcher.groupParticipated(group));
+    };
   }
 
   private static boolean findGroupPresent(RegexEngineVariant.MatchCursor matcher, int group) {
