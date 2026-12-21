@@ -361,8 +361,7 @@ class RoutingMatrixParityTest {
           // UTF-8 ordering)
           new Witness(
               "minlen-find", Stage.MINLEN, Family.FIND_FAMILY, "abc\\d{5}", "ab", "abc12345"),
-          new Witness(
-              "minlen-la", Stage.MINLEN, Family.FIND_FAMILY, WORD_ALTERNATION, "ab", "foo"),
+          new Witness("minlen-la", Stage.MINLEN, Family.FIND_FAMILY, WORD_ALTERNATION, "ab", "foo"),
           new Witness(
               "minlen-matches", Stage.MINLEN, Family.MATCHES_FAMILY, "abc\\d{5}", "ab", null),
           new Witness(
