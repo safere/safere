@@ -37,12 +37,14 @@ Java-only benchmarks and focused RE2 or PCRE2 runs can skip those packages.
 
 The [Development image workflow](../.github/workflows/development-image.yml)
 builds and tests the Linux x86-64 image on pull requests that change
-[Dockerfile.dev](../Dockerfile.dev) or the workflow. When those changes reach
-`main` in `safere/safere`, the workflow publishes the tested image to GHCR.
+[Dockerfile.dev](../Dockerfile.dev), the
+[profiling smoke test](../.github/scripts/check-dev-profiling.sh), or the
+workflow itself. When those changes reach `main` in `safere/safere`, the
+workflow publishes the tested image to GHCR.
 Manual runs on that branch also publish. Manual runs on other refs or in
 forks only build and test the image.
 
-Each publish updates `sha-<full commit SHA>` and updates `latest` if both
+Each publish updates `sha-<full commit SHA>` and updates `latest` if all three
 files still match `main`. Rebuilding the same commit can pick up newer
 dependencies and move its commit tag. To pin an exact build, use the digest
 printed by `docker pull`, as in `ghcr.io/safere/safere-dev@sha256:<digest>`.
@@ -81,10 +83,19 @@ Temurin. See `/usr/share/maven/{LICENSE,NOTICE}` and `$JAVA_HOME/legal/` for
 license terms. `$JAVA_HOME/release` identifies the JDK source revisions.
 
 Ubuntu supplies the C++, Go, and Rust toolchains, plus Boost and OpenSSL
-headers and Ragel for Hyperscan on Linux x86-64. See
+headers and Ragel for Hyperscan on Linux x86-64. Ubuntu also supplies
+`gdb`, `linux-tools-generic` (perf), `llvm` (llvm-mca), `numactl`, `strace`,
+and the Capstone development package (`libcapstone-dev`) for hsdis. See
 `/usr/share/doc/<package>/copyright` for license terms. Find Ubuntu source
 packages on Launchpad, for example
 [Git](https://launchpad.net/ubuntu/+source/git).
+
+On amd64 and arm64, the image builds
+[hsdis](https://github.com/openjdk/jdk/tree/jdk-26-ga/src/utils/hsdis)
+from OpenJDK sources. The image retains `hsdis.h` and `hsdis-capstone.c` with
+their UPL 1.0 notices in `/usr/local/share/doc/hsdis/`. The Apache 2.0 license
+for [async-profiler](https://github.com/async-profiler/async-profiler/tree/v4.6)
+is at `/opt/async-profiler/LICENSE` on both architectures.
 
 Docker copies the [.NET 11 SDK and runtime](https://github.com/dotnet/dotnet)
 from Microsoft's `mcr.microsoft.com/dotnet/sdk:11.0` image into
