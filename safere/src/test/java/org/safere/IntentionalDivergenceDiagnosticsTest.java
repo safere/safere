@@ -175,6 +175,9 @@ class IntentionalDivergenceDiagnosticsTest {
     assertThat(compiledWithListener.flatReverseDfaProg()).isNotNull();
     assertThat(compiledWithListener.matcher("123 xyb 456").find()).isTrue();
     assertThat(compiledWithListener.reverseInnerAnalysis()).isNotNull();
+    assertThat(compiledWithListener.multiAnchor()).isNotNull();
+    assertThat(compiledWithListener.startPlan()).isNotNull();
+    assertThat(compiledWithListener.rejectPlan()).isNotNull();
     assertThat(seen).isEmpty();
 
     Pattern.setDiagnostics(SafeReMatchDiagnostics.NONE);
@@ -187,6 +190,9 @@ class IntentionalDivergenceDiagnosticsTest {
     assertThat(compiledWithoutListener.matcher("123 xyb 456").find()).isTrue();
     assertThat(compiledWithoutListener.flatReverseDfaProg()).isNotNull();
     assertThat(compiledWithoutListener.reverseInnerAnalysis()).isNotNull();
+    assertThat(compiledWithoutListener.multiAnchor()).isNotNull();
+    assertThat(compiledWithoutListener.startPlan()).isNotNull();
+    assertThat(compiledWithoutListener.rejectPlan()).isNotNull();
     assertThat(compiledWithoutListener.ast()).isNotNull();
     assertThat(seen).isEmpty();
   }

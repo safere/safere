@@ -24,17 +24,26 @@ matcher can discard the memo and resume ordinary search once per sequence. If ex
 returns, the matcher can build a new memo. The single retry bounds the additional overlap by a
 constant multiple of the remaining region.
 
-A continuation after the final match cannot accept on the same input and bounds. Scalar programs
-with independent instructions record each failure by instruction and position. Dense sets use
-bitmaps. The scalar program width can increase the checkpoint spacing by a factor fixed for that
-program. A later search stops when all its live instructions have failed there. Both searches check
-only positions past the previous-match boundary, where any future `\G` assertion fails.
-For programs that need extra state, the key preserves the whole frontier, including thread order,
-progress state, and pending grapheme work. The matcher discards old checkpoints as the cursor
-advances and resumes ordinary search when it passes the scanned range. The fixed program
-bounds the number and size of keys per checkpoint. For a fixed compiled pattern, peak memo
-space is at most linear in input length, including staged observations and the checkpoint
-index. The memo has no fixed byte ceiling.
+A continuation after the final match cannot accept on the same input and bounds. For all
+compiler-emitted programs (without `ALT_MATCH`), acceptability past the final match and
+previous-match boundary is union-closed over per-thread states: instruction IDs for scalar and
+progress-guarded loop programs (queued threads always have enclosing loop registers already set
+and non-enclosing registers reset on entry), plus the 16 visit variants of each `\X` instruction
+at code-point boundaries (skipping memoization at region offset 0 when `\b{g}` is present so all
+memoized searches share positive match start). Dense failure sets use bitmaps, and state-space
+width can increase checkpoint spacing by a factor fixed for that program. A later search stops
+when all its live states have failed at the checkpoint. Programs with `ALT_MATCH` fall back to
+full ordered frontiers. The matcher discards old checkpoints as the cursor advances and resumes
+ordinary search when it passes the scanned range. The fixed program bounds the number and size of
+keys per checkpoint. The memo uses a 1 MiB promotion threshold for staged observations, committed
+checkpoints, and their index. When the estimate exceeds the threshold, it thins the remaining tail
+into coarser hierarchical levels while keeping a sliding fine window ahead of the cursor at each
+level. For genuinely wide programs whose irreducible per-state proofs (or `ALT_MATCH` frontiers)
+exceed the threshold even across those windows, keep those proofs to avoid repeated suffix scans.
+With at most five levels, the last stride covers the largest input in at most eight slots for
+sparse inputs, and dense inputs have at most 8192 positions. The worst-case storage bound therefore
+depends on the program, and the reusable key, unproved-state, and `\X` index scratch buffers are
+additional program-dependent workspace.
 
 Use explicit stacks and worklists for user-controlled nesting. Engine state,
 capture bookkeeping, caches, Unicode context, and fallback work must each have

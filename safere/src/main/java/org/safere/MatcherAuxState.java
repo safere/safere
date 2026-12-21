@@ -38,6 +38,7 @@ final class MatcherAuxState {
 
   // Repeated-find tail memo state for avoiding quadratic rescanning on overlapping tails.
   FindTailMemo findTailMemo;
+  long findTailMemoMaxBytes = FindTailMemo.DEFAULT_MAX_BYTES;
   int findTailEnd;
   long findTailDebt;
   byte shortMemoSearches;

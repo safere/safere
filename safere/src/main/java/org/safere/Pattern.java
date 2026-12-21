@@ -191,7 +191,6 @@ public final class Pattern implements Serializable {
   private final long patternId;
   private transient volatile PatternAnalysis patternAnalysis;
   private transient volatile PatternDescriptor patternDescriptor;
-  private final transient MultiAnchorDescriptor multiAnchor;
 
   /**
    * Whole-input rejection filter for Tier 0 acceleration. Non-null when matching can quickly reject
@@ -419,15 +418,16 @@ public final class Pattern implements Serializable {
     }
 
     this.astAnalysis = astAnalysis;
-    this.multiAnchor = multiAnchor != null ? multiAnchor : MultiAnchorDescriptor.NONE;
-    this.prefix = this.multiAnchor.prefix();
-    this.prefixFoldCase = this.multiAnchor.prefixFoldCase();
-    this.prefixUnicodeFold = this.multiAnchor.prefixUnicodeFold();
+    MultiAnchorDescriptor resolvedMultiAnchor =
+        multiAnchor != null ? multiAnchor : MultiAnchorDescriptor.NONE;
+    this.prefix = resolvedMultiAnchor.prefix();
+    this.prefixFoldCase = resolvedMultiAnchor.prefixFoldCase();
+    this.prefixUnicodeFold = resolvedMultiAnchor.prefixUnicodeFold();
     this.prefixUtf8 =
         this.prefix == null || this.prefix.isEmpty()
             ? null
             : this.prefix.getBytes(StandardCharsets.UTF_8);
-    this.anchoredPrefix = this.multiAnchor.anchoredPrefix();
+    this.anchoredPrefix = resolvedMultiAnchor.anchoredPrefix();
     this.anchoredPrefixUtf8 =
         this.anchoredPrefix == null || this.anchoredPrefix.isEmpty()
             ? null
@@ -435,7 +435,7 @@ public final class Pattern implements Serializable {
     this.matchDescriptor = matchDescriptor != null ? matchDescriptor : MatchDescriptor.NONE;
     this.utf8StartAccelerator =
         Utf8StartAccelerator.create(
-            this.multiAnchor, prog.hasWordBoundary(), prog.lineStartUnixLines());
+            resolvedMultiAnchor, prog.hasWordBoundary(), prog.lineStartUnixLines());
     this.utf8StartPolicy =
         this.utf8StartAccelerator != null ? this.utf8StartAccelerator.policy() : null;
     // Fold the option into prepared literal data so the search methods need no extra guard.
@@ -468,10 +468,11 @@ public final class Pattern implements Serializable {
             ? null
             : StringLiteralSearch.Plan.compile(literalMatch);
     this.startsWithGraphemeClusterBoundary = startsWithGraphemeClusterBoundary;
-    this.charClassPrefix = this.multiAnchor.charClassPrefix();
-    this.anchoredCharClassPrefix = this.multiAnchor.anchoredCharClassPrefix();
+    this.charClassPrefix = resolvedMultiAnchor.charClassPrefix();
+    this.anchoredCharClassPrefix = resolvedMultiAnchor.anchoredCharClassPrefix();
     boolean wideLeadingExpansion =
-        this.multiAnchor.startPlan() instanceof MultiAnchorDescriptor.StartPlan.LeadingExpansion le
+        resolvedMultiAnchor.startPlan()
+                instanceof MultiAnchorDescriptor.StartPlan.LeadingExpansion le
             && MultiAnchorCompiler.isWideLeadingClass(le.leadingClass());
     // A String program that searches every UTF-16 code unit may start at the low half of a
     // surrogate pair. A scalar backward walk can see the excluded pair and miss a valid start at
@@ -480,27 +481,29 @@ public final class Pattern implements Serializable {
         wideLeadingExpansion && prog.searchesEveryUtf16Unit()
             ? null
             : StringStartAccelerator.create(
-                this.multiAnchor,
+                resolvedMultiAnchor,
                 prog.hasWordBoundary(),
                 prog.searchesEveryUtf16Unit(),
                 this.matchDescriptor);
     this.stringStartPolicy =
         this.stringStartAccelerator != null ? this.stringStartAccelerator.policy() : null;
     this.enginePathOptions = enginePathOptions;
-    this.rejectPrefilter = RejectPrefilter.create(this.multiAnchor, prog.searchesEveryUtf16Unit());
+    this.rejectPrefilter =
+        RejectPrefilter.create(resolvedMultiAnchor, prog.searchesEveryUtf16Unit());
     this.innerLiteralSearch =
         enginePathOptions.startAcceleration()
                 && enginePathOptions.literalFastPaths()
                 && this.matchDescriptor.literalMatch() == null
                 && !prog.anchorStart()
-                && this.multiAnchor.startPlan()
+                && resolvedMultiAnchor.startPlan()
                     instanceof MultiAnchorDescriptor.StartPlan.Literal lit
                 && !lit.foldCase()
             ? InnerLiteralSearch.compile(ast, rejectPrefilter)
             : null;
     boolean literalAlternationShape =
         this.matchDescriptor.literalMatch() == null
-            && this.multiAnchor.startPlan() instanceof MultiAnchorDescriptor.StartPlan.MultiLiteral
+            && resolvedMultiAnchor.startPlan()
+                instanceof MultiAnchorDescriptor.StartPlan.MultiLiteral
             && (rejectPrefilter == null
                 || rejectPrefilter instanceof RejectPrefilter.DisjointLiterals);
     // Analyze captures eagerly only for the small programs these runners accept.
@@ -540,7 +543,7 @@ public final class Pattern implements Serializable {
         && !prog.anchorStart()
         // A wide expansion leaves short inputs to the forward search without scanning,
         // so it doesn't cover disjoint literals there.
-        && !FindPlan.isWideLeadingExpansion(this.multiAnchor.startPlan())) {
+        && !FindPlan.isWideLeadingExpansion(resolvedMultiAnchor.startPlan())) {
       utf8FindReject = RejectPrefilter.withoutDisjointLiterals(utf8FindReject);
       if (utf8FindReject != null
           && this.utf8StartAccelerator instanceof Utf8StartAccelerator.FixedOffset fo) {
@@ -549,7 +552,7 @@ public final class Pattern implements Serializable {
     }
     this.findPlan =
         FindPlan.create(
-            this.multiAnchor,
+            resolvedMultiAnchor,
             baseFindReject,
             utf8FindReject,
             enginePathOptions.startAcceleration()
@@ -600,7 +603,7 @@ public final class Pattern implements Serializable {
     this.reverseInnerSearch =
         ReverseInnerSearch.compile(
             prepared.simplifiedSource(),
-            this.multiAnchor.startPlan(),
+            resolvedMultiAnchor.startPlan(),
             reverseInnerPatternRejection(),
             reverseInnerMinInputUnits);
     if (reverseInnerSearch != null) {
@@ -2823,14 +2826,20 @@ public final class Pattern implements Serializable {
     return matchDescriptor;
   }
 
-  /** Returns AST metadata for whole-input rejection. */
+  /**
+   * Recomputes and returns AST metadata for whole-input rejection (not retained after
+   * construction), for tests.
+   */
   MultiAnchorDescriptor.RejectPlan rejectPlan() {
-    return multiAnchor.rejectPlan();
+    return recomputeMultiAnchor().rejectPlan();
   }
 
-  /** Returns AST metadata for start-position acceleration. */
+  /**
+   * Recomputes and returns AST metadata for start-position acceleration (not retained after
+   * construction), for tests.
+   */
   MultiAnchorDescriptor.StartPlan startPlan() {
-    return multiAnchor.startPlan();
+    return recomputeMultiAnchor().startPlan();
   }
 
   /** Returns the reverse-inner literal search plan, or {@code null}. */
@@ -2936,10 +2945,9 @@ public final class Pattern implements Serializable {
 
   /** Re-runs the reverse-inner analysis with every gate's outcome, for tests. */
   ReverseInnerSearch.Analysis reverseInnerAnalysis() {
+    Regexp simplified = Compiler.prepare(reparseAst()).simplifiedSource();
     return ReverseInnerSearch.analyze(
-        Compiler.prepare(reparseAst()).simplifiedSource(),
-        startPlan(),
-        reverseInnerPatternRejection());
+        simplified, recomputeMultiAnchor(simplified).startPlan(), reverseInnerPatternRejection());
   }
 
   /** Returns whole-input rejection prefilter, or {@code null}. */
@@ -3239,8 +3247,22 @@ public final class Pattern implements Serializable {
     return findPlan;
   }
 
+  /**
+   * Recomputes and returns the multi-anchor descriptor (not retained after construction), for
+   * tests.
+   */
   MultiAnchorDescriptor multiAnchor() {
-    return multiAnchor;
+    return recomputeMultiAnchor();
+  }
+
+  private MultiAnchorDescriptor recomputeMultiAnchor() {
+    return recomputeMultiAnchor(Compiler.prepare(reparseAst()).simplifiedSource());
+  }
+
+  private MultiAnchorDescriptor recomputeMultiAnchor(Regexp simplified) {
+    MultiAnchorDescriptor descriptor =
+        MultiAnchorCompiler.compile(simplified, flags, prog.hasWordBoundary());
+    return descriptor != null ? descriptor : MultiAnchorDescriptor.NONE;
   }
 
   Prog flatReverseDfaProg() {
@@ -3753,8 +3775,9 @@ public final class Pattern implements Serializable {
   }
 
   /**
-   * Holds precomputed data for the character-class-match fast path. {@code ranges} may be shared
-   * with the pattern's leading {@link CharClassScanInfo} and must not be modified.
+   * Holds precomputed data for the character-class-match fast path. {@code ranges} is treated as
+   * immutable and may be shared with the source {@link CharClass}, compiled {@link Prog}, or
+   * leading {@link CharClassScanInfo}; callers must not modify it.
    */
   // TODO(#98): Replace int[] with Guava ImmutableIntArray to get proper value semantics.
   @SuppressWarnings("ArrayRecordComponent")
@@ -3822,19 +3845,17 @@ public final class Pattern implements Serializable {
           leadingClass.ranges(), leadingClass.bitmap0(), leadingClass.bitmap1(), allowEmpty);
     }
 
-    // Build flat ranges array and precompute ASCII bitmaps.
-    int numRanges = cc.numRanges();
-    int[] ranges = new int[numRanges * 2];
+    // Reuse the immutable flat ranges array directly and precompute ASCII bitmaps.
+    int[] ranges = cc.flatRanges();
     long b0 = 0;
     long b1 = 0;
-    for (int i = 0; i < numRanges; i++) {
-      int lo = cc.lo(i);
-      int hi = cc.hi(i);
-      ranges[i * 2] = lo;
-      ranges[i * 2 + 1] = hi;
-      int start = Math.max(lo, 0);
-      int end = Math.min(hi, 127);
-      for (int cp = start; cp <= end; cp++) {
+    for (int i = 0; i < ranges.length; i += 2) {
+      int lo = ranges[i];
+      if (lo >= 128) {
+        break;
+      }
+      int end = Math.min(ranges[i + 1], 127);
+      for (int cp = Math.max(lo, 0); cp <= end; cp++) {
         if (cp < 64) {
           b0 |= 1L << cp;
         } else {

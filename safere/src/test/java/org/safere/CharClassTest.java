@@ -469,6 +469,63 @@ class CharClassTest {
   }
 
   @Test
+  void fromCharClassReusesFlatRangesWithoutCopying() {
+    CharClassBuilder smallAsciiBuilder = new CharClassBuilder().addRune('a').addRune('z');
+    CharClass smallAscii = smallAsciiBuilder.build();
+    CharClassScanInfo smallAsciiInfo = CharClassScanInfo.fromCharClass(smallAscii);
+    assertThat(smallAsciiInfo).isInstanceOf(CharClassScanInfo.AsciiSmallSet.class);
+    assertThat(smallAsciiInfo.ranges()).isSameAs(smallAscii.flatRanges());
+
+    // Mutating the builder after build() must not affect the previously built CharClass/ScanInfo.
+    int[] smallAsciiSnapshot = smallAscii.flatRanges().clone();
+    smallAsciiBuilder.addRune('m');
+    CharClass extended = smallAsciiBuilder.build();
+    assertThat(extended.flatRanges()).isNotSameAs(smallAsciiInfo.ranges());
+    assertThat(smallAsciiInfo.ranges()).isEqualTo(smallAsciiSnapshot);
+    assertThat(smallAsciiInfo.contains('m')).isFalse();
+
+    CharClass asciiRanges = new CharClassBuilder().addRange('0', '9').addRange('a', 'z').build();
+    CharClassScanInfo asciiRangesInfo = CharClassScanInfo.fromCharClass(asciiRanges);
+    assertThat(asciiRangesInfo).isInstanceOf(CharClassScanInfo.AsciiRanges.class);
+    assertThat(asciiRangesInfo.ranges()).isSameAs(asciiRanges.flatRanges());
+
+    CharClass asciiBitmap =
+        new CharClassBuilder()
+            .addRune('a')
+            .addRune('c')
+            .addRune('e')
+            .addRune('g')
+            .addRune('i')
+            .build();
+    CharClassScanInfo asciiBitmapInfo = CharClassScanInfo.fromCharClass(asciiBitmap);
+    assertThat(asciiBitmapInfo).isInstanceOf(CharClassScanInfo.AsciiBitmapClass.class);
+    assertThat(asciiBitmapInfo.ranges()).isSameAs(asciiBitmap.flatRanges());
+
+    CharClass unicodeSmall = new CharClassBuilder().addRune('[').addRune(0xFF3B).build();
+    CharClassScanInfo unicodeSmallInfo = CharClassScanInfo.fromCharClass(unicodeSmall);
+    assertThat(unicodeSmallInfo).isInstanceOf(CharClassScanInfo.UnicodeSmallSet.class);
+    assertThat(unicodeSmallInfo.ranges()).isSameAs(unicodeSmall.flatRanges());
+
+    CharClass mixedUnicode =
+        new CharClassBuilder().addRange('a', 'z').addRange(0x0410, 0x042F).build();
+    CharClassScanInfo mixedUnicodeInfo = CharClassScanInfo.fromCharClass(mixedUnicode);
+    assertThat(mixedUnicodeInfo).isInstanceOf(CharClassScanInfo.UnicodeGeneral.class);
+    assertThat(mixedUnicodeInfo.ranges()).isSameAs(mixedUnicode.flatRanges());
+    assertThat(mixedUnicodeInfo.contains('a')).isTrue();
+    assertThat(mixedUnicodeInfo.contains('A')).isFalse();
+    assertThat(mixedUnicodeInfo.contains(0x0410)).isTrue();
+
+    CharClass nonAsciiOnly = new CharClassBuilder().addRange(0x0410, 0x042F).build();
+    CharClassScanInfo nonAsciiOnlyInfo = CharClassScanInfo.fromCharClass(nonAsciiOnly);
+    assertThat(nonAsciiOnlyInfo).isInstanceOf(CharClassScanInfo.UnicodeGeneral.class);
+    assertThat(nonAsciiOnlyInfo.ranges()).isSameAs(nonAsciiOnly.flatRanges());
+    assertThat(nonAsciiOnlyInfo.bitmap0()).isZero();
+    assertThat(nonAsciiOnlyInfo.bitmap1()).isZero();
+    assertThat(nonAsciiOnlyInfo.contains(0x0410)).isTrue();
+    assertThat(nonAsciiOnlyInfo.contains('a')).isFalse();
+  }
+
+  @Test
   void unicodeSmallSetHoldsAtMostTwoNonSurrogateBmpChars() {
     assertThat(scanInfo('[', 0xFF3B)).isInstanceOf(CharClassScanInfo.UnicodeSmallSet.class);
     assertThat(((CharClassScanInfo.SmallSet) scanInfo('[', 0xFF3B)).chars())
