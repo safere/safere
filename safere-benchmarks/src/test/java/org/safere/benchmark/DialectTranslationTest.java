@@ -243,9 +243,12 @@ class DialectTranslationTest {
     for (String template : List.of("$1", "$0-$2", "${name}", "[$1://$2]")) {
       assertThat(DialectTranslation.replacement(profile, template)).isEqualTo(template);
     }
-    assertThatThrownBy(() -> DialectTranslation.replacement(profile, "$1a$12"))
-        .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageContaining("single-digit");
+    for (String template : List.of("$10", "$01", "$123", "$1a$12", "before$10-after")) {
+      assertThatThrownBy(() -> DialectTranslation.replacement(profile, template))
+          .as("%s %s", profile, template)
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("single-digit");
+    }
   }
 
   @Test

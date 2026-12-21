@@ -12,7 +12,7 @@ import org.safere.BenchmarkSyntax;
 /** Mechanical translations for benchmark patterns and replacement templates. */
 final class DialectTranslation {
   private static final Pattern NUMBER = Pattern.compile("\\$([0-9])(?![0-9])");
-  private static final Pattern AMBIGUOUS_REFERENCE = Pattern.compile("\\$[0-9][a-zA-Z_]");
+  private static final Pattern AMBIGUOUS_REFERENCE = Pattern.compile("\\$[0-9][a-zA-Z0-9_]");
   private static final Pattern GO_REFERENCE = Pattern.compile("\\$[0-9][\\p{L}\\p{Nd}_]");
 
   private DialectTranslation() {}
