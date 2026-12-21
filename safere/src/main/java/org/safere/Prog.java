@@ -37,11 +37,14 @@ final class Prog {
   //                EMPTY_WIDTH/LOOP_ENTER, lo for single-rune CHAR_RANGE, extra[] pair offset for
   //                multi-rune CHAR_RANGE and PROGRESS_CHECK, or class-table index for CHAR_CLASS)
   private static final int OUT_MASK = MAX_SIZE - 1;
+  private static final long OUT_MASK_LONG = OUT_MASK;
   private static final int OP_SHIFT = 24;
   private static final int OP_MASK = 0x1F;
   private static final long FLAG_LAST = 1L << 29;
   private static final long FLAG_FOLD_CASE = 1L << 30;
   private static final long FLAG_EXTRA = 1L << 31;
+  private static final long FLAGS_AND_OP_MASK =
+      ((long) OP_MASK << OP_SHIFT) | FLAG_LAST | FLAG_FOLD_CASE | FLAG_EXTRA;
   private static final int ARG_SHIFT = 32;
 
   private static final long[] EMPTY_PACKED = new long[0];
@@ -1160,8 +1163,9 @@ final class Prog {
     PredecessorGraph(int ninst) {
       head = new int[ninst];
       Arrays.fill(head, -1);
-      nextEdge = new int[Math.max(16, ninst * 2)];
-      predInst = new int[Math.max(16, ninst * 2)];
+      int cap = Math.max(16, ninst / 2);
+      nextEdge = new int[cap];
+      predInst = new int[cap];
     }
 
     void addPredecessor(int to, int from) {
@@ -1182,17 +1186,17 @@ final class Prog {
 
   /**
    * Returns a flattened, frozen copy of this program, leaving this program unchanged. When already
-   * flattened and frozen, reuses the immutable packed storage directly; otherwise unpacks or shares
-   * instructions transiently while {@link #flatten()} builds the flattened list.
+   * flattened and frozen, reuses the immutable packed storage directly; when frozen and
+   * unflattened, flattens directly from the packed representation into a new frozen program without
+   * unpacking temporary {@link Inst} objects.
    */
   Prog flattenedCopy() {
-    if (didFlatten && packed != null) {
-      return copyFrozen(this);
+    if (packed != null) {
+      return didFlatten ? copyFrozen(this) : new FrozenFlattener(this).flatten();
     }
     Prog copy = new Prog(this, /* copyInstructions= */ false);
-    copy.flatten();
     copy.freeze();
-    return copy;
+    return didFlatten ? copy : new FrozenFlattener(copy).flatten();
   }
 
   /** Whether ordinary scalar NFA execution can use this program's flattened representation. */
@@ -1217,321 +1221,530 @@ final class Prog {
     if (packed != null) {
       throw new IllegalStateException("cannot flatten frozen program");
     }
-
-    int ninst = instructions.size();
-    int[] rootmap = new int[ninst];
-    Arrays.fill(rootmap, -1);
-    IntArrayList roots = new IntArrayList(ninst);
-    PredecessorGraph predecessors = new PredecessorGraph(ninst);
-
-    boolean[] reachable = new boolean[ninst];
-    IntArrayList reachableList = new IntArrayList(ninst);
-    IntArrayList stack = new IntArrayList(ninst);
-
-    // Pass 1: Mark successor roots and predecessors.
-    markSuccessors(rootmap, roots, predecessors, reachable, reachableList, stack);
-
-    // Pass 2: Mark dominator roots by working backwards.
-    int[] sortedRoots = roots.toArray();
-    Arrays.sort(sortedRoots);
-    for (int i = sortedRoots.length - 1; i >= 0; i--) {
-      int root = sortedRoots[i];
-      markDominator(root, rootmap, roots, predecessors, reachable, reachableList, stack);
-    }
-
-    // Pass 3: Emit lists. Remap outs to root-ids.
-    int[] flatmap = new int[roots.size()];
-    List<Inst> flat = new ArrayList<>(ninst);
-
-    for (int r = 0; r < roots.size(); r++) {
-      int root = roots.get(r);
-      flatmap[r] = flat.size();
-      emitList(root, rootmap, flat, reachable, reachableList, stack);
-      flat.get(flat.size() - 1).last = true;
-    }
-
-    // Pass 4: Remap outs from root-ids to flat-ids.
-    for (Inst inst : flat) {
-      if (inst.op == InstOp.ALT_MATCH) {
-        // AltMatch's outs are already flat offsets (flat.len() and flat.len() + 1)
-      } else if (inst.op == InstOp.PROGRESS_CHECK) {
-        inst.out = flatmap[inst.out];
-        inst.out1 = flatmap[inst.out1];
-      } else {
-        inst.out = flatmap[inst.out];
-      }
-    }
-
-    // Remap startUnanchored and start.
-    if (startUnanchored == 0) {
-      // do nothing
-    } else if (startUnanchored == start) {
-      startUnanchored = flatmap[1];
-      start = flatmap[1];
-    } else {
-      startUnanchored = flatmap[1];
-      start = flatmap[2];
-    }
-    instructions.clear();
-    instructions.addAll(flat);
-    didFlatten = true;
+    Prog temp = new Prog(this, /* copyInstructions= */ false);
+    temp.freeze();
+    Prog flat = new FrozenFlattener(temp).flatten();
+    this.instructions = flat.unpackInstructions();
+    this.start = flat.start;
+    this.startUnanchored = flat.startUnanchored;
+    this.didFlatten = true;
   }
 
-  private void markSuccessors(
-      int[] rootmap,
-      IntArrayList roots,
-      PredecessorGraph predecessors,
-      boolean[] reachable,
-      IntArrayList reachableList,
-      IntArrayList stack) {
+  /**
+   * Flattens a frozen program directly from its packed representation into a new frozen program
+   * without allocating temporary {@link Inst} objects.
+   */
+  private static final class FrozenFlattener {
+    private static final int NO_PRED = 0;
+    private static final int MULTI_PRED = -1;
+    private static final int NOP_PRED = -2;
 
-    // Mark the kInstFail instruction.
-    rootmap[0] = roots.size();
-    roots.add(0);
+    private final Prog source;
+    private final long[] srcPacked;
+    private final int[] srcExtra;
+    private final int[] rootmap;
+    private final IntArrayList roots;
+    private final boolean[] reachable;
+    private final IntArrayList reachableList;
+    private final IntArrayList stack;
+    // Per-instruction epsilon predecessor state from Pass 1:
+    //   NO_PRED (0): no epsilon predecessor recorded yet
+    //   pred + 1 (> 0): single ALT/ALT_MATCH predecessor pred
+    //   NOP_PRED (-2): only NOP predecessor(s) recorded
+    //   MULTI_PRED (-1): ALT/ALT_MATCH plus another distinct epsilon predecessor; all ALT/ALT_MATCH
+    //     predecessors are recorded in predecessors and the instruction is tracked in
+    //     multiPredNodes.
+    private final int[] firstPred;
 
-    // Mark the startUnanchored and start instructions.
-    if (rootmap[startUnanchored] == -1) {
-      rootmap[startUnanchored] = roots.size();
-      roots.add(startUnanchored);
+    private PredecessorGraph predecessors;
+    private IntArrayList multiPredNodes;
+    private long[] flatWords;
+    private int flatSize;
+    private int reachableRangeExtraPairs;
+    private int reachableClasses;
+    private int emittedRangeExtraCount;
+    private int emittedProgressCheckCount;
+    private int emittedClassCount;
+
+    private boolean graphemeSemantics;
+    private boolean graphemeCluster;
+    private boolean wordBoundary;
+    private boolean textAnchor;
+    private boolean emptyWidth;
+    private boolean previousMatchEnd;
+    private boolean scalarTailMemo;
+    private boolean lineStartUnix;
+
+    FrozenFlattener(Prog source) {
+      this.source = source;
+      this.srcPacked = source.packed;
+      this.srcExtra = source.extra;
+      int ninst = srcPacked.length;
+      this.rootmap = new int[ninst];
+      Arrays.fill(this.rootmap, -1);
+      this.roots = new IntArrayList(ninst);
+      this.reachable = new boolean[ninst];
+      int scratchCap = Math.min(ninst, 64);
+      this.reachableList = new IntArrayList(scratchCap);
+      this.stack = new IntArrayList(scratchCap);
+      this.firstPred = new int[ninst];
+      this.textAnchor = source.anchorStart || source.anchorEnd;
+      this.scalarTailMemo = true;
+      this.lineStartUnix = true;
     }
-    if (rootmap[start] == -1) {
-      rootmap[start] = roots.size();
-      roots.add(start);
-    }
 
-    reachableList.clear();
-    stack.clear();
-    stack.add(startUnanchored);
+    Prog flatten() {
+      int ninst = srcPacked.length;
 
-    int nextId = -1;
-    while (!stack.isEmpty() || nextId != -1) {
-      int id = nextId;
-      if (id == -1) {
-        id = stack.removeLast();
+      // Pass 1: Mark successor roots and epsilon predecessors.
+      boolean allInitialRootsVisited = markSuccessors();
+
+      // Pass 2: Mark dominator roots by working backwards, skipped when no non-root can be
+      // promoted.
+      if (needsDominatorPass(allInitialRootsVisited)) {
+        int[] sortedRoots = roots.toArray();
+        Arrays.sort(sortedRoots);
+        for (int i = sortedRoots.length - 1; i >= 0; i--) {
+          markDominator(sortedRoots[i]);
+        }
+      }
+
+      // Pass 3: Emit flattened lists directly as packed words with outs holding root IDs.
+      int rootCount = roots.size();
+      int[] flatmap = new int[rootCount];
+      flatWords = new long[Math.max(1, ninst)];
+      for (int r = 0; r < rootCount; r++) {
+        flatmap[r] = flatSize;
+        emitList(roots.get(r));
+        flatWords[flatSize - 1] |= FLAG_LAST;
+      }
+
+      // Pass 4: Remap outs from root IDs to flat IDs and share or compact side tables.
+      boolean shareExtra =
+          emittedProgressCheckCount == 0
+              && emittedRangeExtraCount > 0
+              && srcExtra != null
+              && reachableRangeExtraPairs == (srcExtra.length >>> 1);
+      int[] flatExtra;
+      if (emittedRangeExtraCount == 0 && emittedProgressCheckCount == 0) {
+        flatExtra = null;
+      } else if (shareExtra) {
+        flatExtra = srcExtra;
       } else {
-        nextId = -1;
+        flatExtra = new int[(emittedRangeExtraCount + emittedProgressCheckCount) * 2];
       }
 
-      if (reachable[id]) {
-        continue;
-      }
-      reachable[id] = true;
-      reachableList.add(id);
-
-      if (WorkCounterConfig.ENABLED) WorkCounter.recordProgramPreparation(1);
-      Inst inst = instructions.get(id);
-      switch (inst.op) {
-        case ALT, ALT_MATCH -> {
-          int out = inst.out;
-          int out1 = inst.out1;
-          predecessors.addPredecessor(out, id);
-          predecessors.addPredecessor(out1, id);
-          stack.add(out1);
-          nextId = out;
-        }
-        case CHAR_RANGE,
-            CHAR_CLASS,
-            CAPTURE,
-            LOOP_ENTER,
-            EMPTY_WIDTH,
-            PREVIOUS_MATCH_END,
-            GRAPHEME_CLUSTER -> {
-          int out = inst.out;
-          if (rootmap[out] == -1) {
-            rootmap[out] = roots.size();
-            roots.add(out);
-          }
-          nextId = out;
-        }
-        case PROGRESS_CHECK -> {
-          int out = inst.out;
-          int out1 = inst.out1;
-          if (rootmap[out] == -1) {
-            rootmap[out] = roots.size();
-            roots.add(out);
-          }
-          if (rootmap[out1] == -1) {
-            rootmap[out1] = roots.size();
-            roots.add(out1);
-          }
-          stack.add(out1);
-          nextId = out;
-        }
-        case NOP -> {
-          nextId = inst.out;
-        }
-        case MATCH, FAIL -> {
-          // terminates
-        }
-      }
-    }
-
-    for (int i = 0; i < reachableList.size(); i++) {
-      reachable[reachableList.get(i)] = false;
-    }
-  }
-
-  private void markDominator(
-      int root,
-      int[] rootmap,
-      IntArrayList roots,
-      PredecessorGraph predecessors,
-      boolean[] reachable,
-      IntArrayList reachableList,
-      IntArrayList stack) {
-
-    reachableList.clear();
-    stack.clear();
-    stack.add(root);
-
-    int nextId = -1;
-    while (!stack.isEmpty() || nextId != -1) {
-      int id = nextId;
-      if (id == -1) {
-        id = stack.removeLast();
+      int[][] srcClassRanges = source.classRanges;
+      long[] srcClassBitmaps = source.classBitmaps;
+      boolean shareClasses =
+          emittedClassCount > 0
+              && srcClassRanges != null
+              && reachableClasses == srcClassRanges.length;
+      int[][] flatClassRanges;
+      long[] flatClassBitmaps;
+      if (emittedClassCount == 0) {
+        flatClassRanges = null;
+        flatClassBitmaps = null;
+      } else if (shareClasses) {
+        flatClassRanges = srcClassRanges;
+        flatClassBitmaps = srcClassBitmaps;
       } else {
-        nextId = -1;
+        flatClassRanges = new int[emittedClassCount][];
+        flatClassBitmaps = new long[emittedClassCount * 2];
       }
 
-      if (reachable[id]) {
-        continue;
+      if ((flatExtra == null || shareExtra) && (flatClassRanges == null || shareClasses)) {
+        for (int i = 0; i < flatSize; i++) {
+          long word = flatWords[i];
+          int op = opCode(word);
+          if (op != InstOp.OP_ALT_MATCH && op != InstOp.OP_MATCH && op != InstOp.OP_FAIL) {
+            flatWords[i] = (word & ~OUT_MASK_LONG) | flatmap[(int) word & OUT_MASK];
+          }
+        }
+      } else {
+        int dstExtra = 0;
+        int dstClass = 0;
+        for (int i = 0; i < flatSize; i++) {
+          long word = flatWords[i];
+          int op = opCode(word);
+          if (op == InstOp.OP_ALT_MATCH || op == InstOp.OP_MATCH || op == InstOp.OP_FAIL) {
+            continue;
+          }
+          int out = flatmap[(int) word & OUT_MASK];
+          if (op == InstOp.OP_PROGRESS_CHECK) {
+            int srcIdx = (int) (word >>> ARG_SHIFT);
+            flatExtra[dstExtra] = flatmap[rootmap[srcExtra[srcIdx]]];
+            flatExtra[dstExtra + 1] = srcExtra[srcIdx + 1];
+            flatWords[i] = ((long) dstExtra << ARG_SHIFT) | (word & FLAGS_AND_OP_MASK) | out;
+            dstExtra += 2;
+          } else if (op == InstOp.OP_CHAR_RANGE && (word & FLAG_EXTRA) != 0 && !shareExtra) {
+            int srcIdx = (int) (word >>> ARG_SHIFT);
+            flatExtra[dstExtra] = srcExtra[srcIdx];
+            flatExtra[dstExtra + 1] = srcExtra[srcIdx + 1];
+            flatWords[i] = ((long) dstExtra << ARG_SHIFT) | (word & FLAGS_AND_OP_MASK) | out;
+            dstExtra += 2;
+          } else if (op == InstOp.OP_CHAR_CLASS && !shareClasses) {
+            int srcIdx = (int) (word >>> ARG_SHIFT);
+            flatClassRanges[dstClass] = srcClassRanges[srcIdx];
+            flatClassBitmaps[dstClass * 2] = srcClassBitmaps[srcIdx * 2];
+            flatClassBitmaps[dstClass * 2 + 1] = srcClassBitmaps[srcIdx * 2 + 1];
+            flatWords[i] = ((long) dstClass << ARG_SHIFT) | (word & FLAGS_AND_OP_MASK) | out;
+            dstClass++;
+          } else {
+            flatWords[i] = (word & ~OUT_MASK_LONG) | out;
+          }
+        }
       }
-      reachable[id] = true;
-      reachableList.add(id);
-      if (WorkCounterConfig.ENABLED) WorkCounter.recordProgramPreparation(1);
 
-      if (id != root && rootmap[id] != -1) {
-        continue;
-      }
+      Prog flat = new Prog((List<Inst>) null);
+      flat.copyMetadataFrom(source);
+      flat.didFlatten = true;
+      flat.startUnanchored = flatmap[rootmap[source.startUnanchored]];
+      flat.start = flatmap[rootmap[source.start]];
+      flat.packed = flatSize == flatWords.length ? flatWords : Arrays.copyOf(flatWords, flatSize);
+      flat.extra = flatExtra;
+      flat.classRanges = flatClassRanges;
+      flat.classBitmaps = flatClassBitmaps;
+      flat.hasGraphemeSemantics = graphemeSemantics;
+      flat.hasGraphemeClusterInstruction = graphemeCluster;
+      flat.hasWordBoundary = wordBoundary;
+      flat.hasTextAnchor = textAnchor;
+      flat.hasEmptyWidth = emptyWidth;
+      flat.hasPreviousMatchEnd = previousMatchEnd;
+      flat.scalarTailMemoSupported = scalarTailMemo;
+      flat.lineStartUnixLines = lineStartUnix;
+      return flat;
+    }
 
-      Inst inst = instructions.get(id);
-      switch (inst.op) {
-        case ALT, ALT_MATCH -> {
-          stack.add(inst.out1);
-          nextId = inst.out;
-        }
-        case NOP -> {
-          nextId = inst.out;
-        }
-        case CHAR_RANGE,
-            CHAR_CLASS,
-            CAPTURE,
-            LOOP_ENTER,
-            EMPTY_WIDTH,
-            PREVIOUS_MATCH_END,
-            GRAPHEME_CLUSTER,
-            PROGRESS_CHECK,
-            MATCH,
-            FAIL -> {
-          // Leaf/non-epsilon
-        }
+    private void addRoot(int id) {
+      if (rootmap[id] == -1) {
+        rootmap[id] = roots.size();
+        roots.add(id);
       }
     }
 
-    for (int idx = 0; idx < reachableList.size(); idx++) {
-      int i = reachableList.get(idx);
-      // An existing root cannot be promoted again. A bounded repeat can reach the same
-      // exit from every optional branch, with one predecessor per branch.
-      if (rootmap[i] != -1) {
-        continue;
+    private PredecessorGraph ensurePredecessors() {
+      if (predecessors == null) {
+        int ninst = srcPacked.length;
+        predecessors = new PredecessorGraph(ninst);
+        multiPredNodes = new IntArrayList(Math.min(ninst, 16));
       }
-      for (int edge = predecessors.head[i]; edge != -1; edge = predecessors.nextEdge[edge]) {
-        int pred = predecessors.predInst[edge];
+      return predecessors;
+    }
+
+    private void recordAltPred(int to, int from) {
+      if (to < 0 || to >= firstPred.length) {
+        return;
+      }
+      int existing = firstPred[to];
+      int encoded = from + 1;
+      if (existing == NO_PRED) {
+        firstPred[to] = encoded;
+      } else if (existing == MULTI_PRED) {
+        predecessors.addPredecessor(to, from);
+      } else if (existing != encoded) {
+        PredecessorGraph graph = ensurePredecessors();
+        if (existing > NO_PRED) {
+          graph.addPredecessor(to, existing - 1);
+        }
+        graph.addPredecessor(to, from);
+        firstPred[to] = MULTI_PRED;
+        multiPredNodes.add(to);
+      }
+    }
+
+    private void recordNopPred(int to) {
+      if (to < 0 || to >= firstPred.length) {
+        return;
+      }
+      int existing = firstPred[to];
+      if (existing == NO_PRED) {
+        firstPred[to] = NOP_PRED;
+      } else if (existing > NO_PRED) {
+        ensurePredecessors().addPredecessor(to, existing - 1);
+        firstPred[to] = MULTI_PRED;
+        multiPredNodes.add(to);
+      }
+    }
+
+    private boolean needsDominatorPass(boolean allInitialRootsVisited) {
+      if (allInitialRootsVisited) {
+        if (predecessors == null) {
+          return false;
+        }
+        for (int i = 0; i < multiPredNodes.size(); i++) {
+          if (rootmap[multiPredNodes.get(i)] == -1) {
+            return true;
+          }
+        }
+        return false;
+      }
+      for (int id = 0; id < firstPred.length; id++) {
+        int pred = firstPred[id];
+        if (pred > NO_PRED) {
+          ensurePredecessors().addPredecessor(id, pred - 1);
+        }
+      }
+      return predecessors != null;
+    }
+
+    private boolean markSuccessors() {
+      // Mark the kInstFail instruction, then startUnanchored and start.
+      addRoot(0);
+      addRoot(source.startUnanchored);
+      addRoot(source.start);
+
+      stack.clear();
+      stack.add(source.startUnanchored);
+
+      int nextId = -1;
+      while (!stack.isEmpty() || nextId != -1) {
+        int id = nextId;
+        if (id == -1) {
+          id = stack.removeLast();
+        } else {
+          nextId = -1;
+        }
+
+        if (reachable[id]) {
+          continue;
+        }
+        reachable[id] = true;
         if (WorkCounterConfig.ENABLED) WorkCounter.recordProgramPreparation(1);
-        if (!reachable[pred]) {
-          rootmap[i] = roots.size();
-          roots.add(i);
-          break;
+
+        long word = srcPacked[id];
+        int op = opCode(word);
+        switch (op) {
+          case InstOp.OP_ALT, InstOp.OP_ALT_MATCH -> {
+            int out = (int) word & OUT_MASK;
+            int out1 = (int) (word >>> ARG_SHIFT);
+            recordAltPred(out, id);
+            recordAltPred(out1, id);
+            stack.add(out1);
+            nextId = out;
+          }
+          case InstOp.OP_CHAR_RANGE,
+              InstOp.OP_CHAR_CLASS,
+              InstOp.OP_CAPTURE,
+              InstOp.OP_LOOP_ENTER,
+              InstOp.OP_EMPTY_WIDTH,
+              InstOp.OP_PREVIOUS_MATCH_END,
+              InstOp.OP_GRAPHEME_CLUSTER -> {
+            if (op == InstOp.OP_CHAR_RANGE && (word & FLAG_EXTRA) != 0) {
+              reachableRangeExtraPairs++;
+            } else if (op == InstOp.OP_CHAR_CLASS) {
+              reachableClasses++;
+            }
+            int out = (int) word & OUT_MASK;
+            addRoot(out);
+            nextId = out;
+          }
+          case InstOp.OP_PROGRESS_CHECK -> {
+            int out = (int) word & OUT_MASK;
+            int out1 = srcExtra[(int) (word >>> ARG_SHIFT)];
+            addRoot(out);
+            addRoot(out1);
+            stack.add(out1);
+            nextId = out;
+          }
+          case InstOp.OP_NOP -> {
+            int out = (int) word & OUT_MASK;
+            recordNopPred(out);
+            nextId = out;
+          }
+          case InstOp.OP_MATCH, InstOp.OP_FAIL -> {
+            // terminates
+          }
+          default -> throw new IllegalStateException("unknown opcode: " + op);
         }
+      }
+
+      boolean allInitialRootsVisited =
+          reachable[source.start] && (opCode(srcPacked[0]) == InstOp.OP_FAIL || reachable[0]);
+      Arrays.fill(reachable, false);
+      return allInitialRootsVisited;
+    }
+
+    private void markDominator(int root) {
+      reachableList.clear();
+      stack.clear();
+      stack.add(root);
+
+      int nextId = -1;
+      while (!stack.isEmpty() || nextId != -1) {
+        int id = nextId;
+        if (id == -1) {
+          id = stack.removeLast();
+        } else {
+          nextId = -1;
+        }
+
+        if (reachable[id]) {
+          continue;
+        }
+        reachable[id] = true;
+        reachableList.add(id);
+        if (WorkCounterConfig.ENABLED) WorkCounter.recordProgramPreparation(1);
+
+        if (id != root && rootmap[id] != -1) {
+          continue;
+        }
+
+        long word = srcPacked[id];
+        int op = opCode(word);
+        switch (op) {
+          case InstOp.OP_ALT, InstOp.OP_ALT_MATCH -> {
+            stack.add((int) (word >>> ARG_SHIFT));
+            nextId = (int) word & OUT_MASK;
+          }
+          case InstOp.OP_NOP -> nextId = (int) word & OUT_MASK;
+          default -> {
+            // Leaf/non-epsilon
+          }
+        }
+      }
+
+      for (int idx = 0; idx < reachableList.size(); idx++) {
+        int i = reachableList.get(idx);
+        // An existing root cannot be promoted again. A bounded repeat can reach the same
+        // exit from every optional branch, with one predecessor per branch.
+        if (rootmap[i] != -1) {
+          continue;
+        }
+        for (int edge = predecessors.head[i]; edge != -1; edge = predecessors.nextEdge[edge]) {
+          int pred = predecessors.predInst[edge];
+          if (WorkCounterConfig.ENABLED) WorkCounter.recordProgramPreparation(1);
+          if (!reachable[pred]) {
+            rootmap[i] = roots.size();
+            roots.add(i);
+            break;
+          }
+        }
+      }
+
+      for (int idx = 0; idx < reachableList.size(); idx++) {
+        reachable[reachableList.get(idx)] = false;
       }
     }
 
-    for (int idx = 0; idx < reachableList.size(); idx++) {
-      reachable[reachableList.get(idx)] = false;
+    private void emitList(int root) {
+      reachableList.clear();
+      stack.clear();
+      stack.add(root);
+
+      int nextId = -1;
+      while (!stack.isEmpty() || nextId != -1) {
+        int id = nextId;
+        if (id == -1) {
+          id = stack.removeLast();
+        } else {
+          nextId = -1;
+        }
+
+        if (reachable[id]) {
+          continue;
+        }
+        reachable[id] = true;
+        reachableList.add(id);
+        if (WorkCounterConfig.ENABLED) WorkCounter.recordProgramPreparation(1);
+
+        if (id != root && rootmap[id] != -1) {
+          appendWord(((long) InstOp.OP_NOP << OP_SHIFT) | rootmap[id]);
+          continue;
+        }
+
+        long word = srcPacked[id];
+        int op = opCode(word);
+        switch (op) {
+          case InstOp.OP_ALT -> {
+            stack.add((int) (word >>> ARG_SHIFT));
+            nextId = (int) word & OUT_MASK;
+          }
+          case InstOp.OP_ALT_MATCH -> {
+            int out = flatSize;
+            int out1 = flatSize + 1;
+            appendWord(
+                ((long) out1 << ARG_SHIFT)
+                    | ((long) InstOp.OP_ALT_MATCH << OP_SHIFT)
+                    | checkOut(out));
+            scalarTailMemo = false;
+            stack.add((int) (word >>> ARG_SHIFT));
+            nextId = (int) word & OUT_MASK;
+          }
+          case InstOp.OP_NOP -> nextId = (int) word & OUT_MASK;
+          case InstOp.OP_CAPTURE -> emitWithRootOut(word);
+          case InstOp.OP_LOOP_ENTER -> {
+            scalarTailMemo = false;
+            emitWithRootOut(word);
+          }
+          case InstOp.OP_EMPTY_WIDTH -> {
+            int arg = (int) (word >>> ARG_SHIFT);
+            emptyWidth = true;
+            if ((arg & EmptyOp.WORD_BOUNDARIES) != 0) {
+              wordBoundary = true;
+            }
+            if ((arg & EmptyOp.TEXT_ANCHORS) != 0) {
+              textAnchor = true;
+            }
+            if ((arg & EmptyOp.GRAPHEME_BOUNDARIES) != 0) {
+              graphemeSemantics = true;
+              scalarTailMemo = false;
+            }
+            if ((arg & EmptyOp.BEGIN_LINE) != 0) {
+              lineStartUnix = false;
+            }
+            emitWithRootOut(word);
+          }
+          case InstOp.OP_PREVIOUS_MATCH_END -> {
+            previousMatchEnd = true;
+            emptyWidth = true;
+            emitWithRootOut(word);
+          }
+          case InstOp.OP_GRAPHEME_CLUSTER -> {
+            graphemeCluster = true;
+            graphemeSemantics = true;
+            scalarTailMemo = false;
+            emitWithRootOut(word);
+          }
+          case InstOp.OP_CHAR_RANGE -> {
+            if ((word & FLAG_EXTRA) != 0) {
+              emittedRangeExtraCount++;
+            }
+            emitWithRootOut(word);
+          }
+          case InstOp.OP_CHAR_CLASS -> {
+            emittedClassCount++;
+            emitWithRootOut(word);
+          }
+          case InstOp.OP_PROGRESS_CHECK -> {
+            emittedProgressCheckCount++;
+            scalarTailMemo = false;
+            emitWithRootOut(word);
+          }
+          case InstOp.OP_MATCH, InstOp.OP_FAIL -> appendWord(word & ~FLAG_LAST);
+          default -> throw new IllegalStateException("unknown opcode: " + op);
+        }
+      }
+
+      for (int idx = 0; idx < reachableList.size(); idx++) {
+        reachable[reachableList.get(idx)] = false;
+      }
     }
-  }
 
-  private void emitList(
-      int root,
-      int[] rootmap,
-      List<Inst> flat,
-      boolean[] reachable,
-      IntArrayList reachableList,
-      IntArrayList stack) {
-
-    reachableList.clear();
-    stack.clear();
-    stack.add(root);
-
-    int nextId = -1;
-    while (!stack.isEmpty() || nextId != -1) {
-      int id = nextId;
-      if (id == -1) {
-        id = stack.removeLast();
-      } else {
-        nextId = -1;
-      }
-
-      if (reachable[id]) {
-        continue;
-      }
-      reachable[id] = true;
-      reachableList.add(id);
-      if (WorkCounterConfig.ENABLED) WorkCounter.recordProgramPreparation(1);
-
-      if (id != root && rootmap[id] != -1) {
-        Inst nop = new Inst();
-        nop.initNop(rootmap[id]);
-        flat.add(nop);
-        continue;
-      }
-
-      Inst inst = instructions.get(id);
-      switch (inst.op) {
-        case ALT -> {
-          stack.add(inst.out1);
-          nextId = inst.out;
-        }
-        case ALT_MATCH -> {
-          Inst flatAltMatch = new Inst();
-          flatAltMatch.op = InstOp.ALT_MATCH;
-          flatAltMatch.opCode = InstOp.OP_ALT_MATCH;
-          flatAltMatch.out = flat.size();
-          flatAltMatch.out1 = flat.size() + 1;
-          flat.add(flatAltMatch);
-
-          stack.add(inst.out1);
-          nextId = inst.out;
-        }
-        case NOP -> {
-          nextId = inst.out;
-        }
-        case PROGRESS_CHECK -> {
-          Inst newInst = new Inst(inst);
-          newInst.out = rootmap[inst.out];
-          newInst.out1 = rootmap[inst.out1];
-          flat.add(newInst);
-        }
-        case CAPTURE,
-            LOOP_ENTER,
-            EMPTY_WIDTH,
-            PREVIOUS_MATCH_END,
-            CHAR_RANGE,
-            CHAR_CLASS,
-            GRAPHEME_CLUSTER -> {
-          Inst newInst = new Inst(inst);
-          newInst.out = rootmap[inst.out];
-          flat.add(newInst);
-        }
-        case MATCH, FAIL -> {
-          Inst newInst = new Inst(inst);
-          flat.add(newInst);
-        }
-      }
+    private void emitWithRootOut(long word) {
+      int outRoot = rootmap[(int) word & OUT_MASK];
+      appendWord((word & ~(FLAG_LAST | OUT_MASK_LONG)) | (outRoot & OUT_MASK_LONG));
     }
 
-    for (int idx = 0; idx < reachableList.size(); idx++) {
-      reachable[reachableList.get(idx)] = false;
+    private void appendWord(long word) {
+      if (flatSize == flatWords.length) {
+        if (flatSize >= MAX_SIZE) {
+          throw new IllegalStateException(
+              "program exceeds maximum size of " + MAX_SIZE + " instructions");
+        }
+        flatWords = Arrays.copyOf(flatWords, Math.min(MAX_SIZE, flatWords.length * 2));
+      }
+      flatWords[flatSize++] = word;
     }
   }
 }
