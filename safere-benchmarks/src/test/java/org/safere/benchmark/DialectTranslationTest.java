@@ -260,7 +260,8 @@ class DialectTranslationTest {
 
   @Test
   void dotnetRejectsSurrogatePairsAsClassMembers() {
-    for (String source : List.of("[\\uD83D\\uDE00]", "[a-\\uD83D\\uDE00]")) {
+    for (String source :
+        List.of("[\\uD83D\\uDE00]", "[a-\\uD83D\\uDE00]", "[😀]", "[^😀]", "[😀-😇]")) {
       assertThatThrownBy(() -> DialectTranslation.pattern("dotnet", source))
           .isInstanceOf(IllegalArgumentException.class)
           .hasMessageContaining("Supplementary");
