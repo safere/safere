@@ -5,6 +5,7 @@ on:
     branches: [ main ]
     paths: &image-paths
       - Dockerfile.dev
+      - .github/scripts/check-dev-profiling.sh
       - .github/workflows/development-image.yml
   push:
     branches: [ main ]
@@ -49,6 +50,9 @@ jobs:
             rustc --version
             dotnet --version
           '
+
+          docker run --rm -i --entrypoint bash safere-dev:check \
+            < .github/scripts/check-dev-profiling.sh
 
       - &test
         name: Test the library, repo-assist, and benchmark runners inside the image
@@ -98,7 +102,7 @@ jobs:
           # Reruns keep their original commit. Ignore unrelated changes on main.
           repo="repos/$GITHUB_REPOSITORY"
           main=$(gh api "$repo/commits/main" --jq .sha)
-          for path in Dockerfile.dev .github/workflows/development-image.yml; do
+          for path in Dockerfile.dev .github/scripts/check-dev-profiling.sh .github/workflows/development-image.yml; do
             current=$(gh api "$repo/contents/$path?ref=$main" --jq .sha)
             built=$(git rev-parse "HEAD:$path")
             if [[ "$built" != "$current" ]]; then
