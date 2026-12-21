@@ -309,6 +309,9 @@ final class Nfa {
       queueStatePool.clear();
       queueLayout = layout;
     }
+    if (WorkCounterConfig.ENABLED) {
+      RouteTrace.enter(RouteStage.NFA);
+    }
     // FindTailMemo is sound only for leftmost-first searches; longest-mode skips lower-priority
     // threads with later start positions, which would misclassify skipped threads as failed.
     assert tailMemo == null || !longest;

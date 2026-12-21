@@ -153,6 +153,9 @@ final class LiteralAlternation {
     if (from != 0) {
       return FALLBACK;
     }
+    if (WorkCounterConfig.ENABLED) {
+      RouteTrace.enter(RouteStage.LA);
+    }
     int end = text.length();
     if (longLiteralWindow != 0) {
       return searchCandidates(text, 0, end, canTryDfa);
@@ -178,6 +181,9 @@ final class LiteralAlternation {
   long find(StringRegionInputScanner region, int from) {
     if (from != 0) {
       return FALLBACK;
+    }
+    if (WorkCounterConfig.ENABLED) {
+      RouteTrace.enter(RouteStage.LA);
     }
     int start = region.offset();
     int end = start + region.length();
@@ -315,6 +321,15 @@ final class LiteralAlternation {
     if (from != 0) {
       return FALLBACK;
     }
+    if (WorkCounterConfig.ENABLED) {
+      if (!(utf8FirstByteScan == null
+          && longLiteralWindow == 0
+          && (VectorScanProviders.vectorProviderAvailable()
+              || text.length() < WINDOW_LENGTH
+              || firstHigh - firstLow > 31))) {
+        RouteTrace.enter(RouteStage.LA);
+      }
+    }
     return findUtf8(text, from, canTryDfa);
   }
 
@@ -409,6 +424,9 @@ final class LiteralAlternation {
   long findAfterDfa(InputScanner scanner, int from) {
     if (longLiteralWindow == 0) {
       return FALLBACK;
+    }
+    if (WorkCounterConfig.ENABLED) {
+      RouteTrace.enter(RouteStage.LA_AFTER);
     }
     if (scanner instanceof StringInputScanner string) {
       return searchCandidates(string.text(), from, string.length(), false);
