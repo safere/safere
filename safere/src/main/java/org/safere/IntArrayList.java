@@ -36,6 +36,10 @@ final class IntArrayList {
     return size;
   }
 
+  int capacity() {
+    return data.length;
+  }
+
   int get(int index) {
     return data[index];
   }

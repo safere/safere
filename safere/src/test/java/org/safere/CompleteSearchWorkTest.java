@@ -16,6 +16,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.Isolated;
@@ -170,6 +171,178 @@ class CompleteSearchWorkTest {
   @MethodSource("repeatedScanOperations")
   void repeatedScanWorkScalesWithInputLength(Scenario scenario, Operation operation) {
     assertLinearWork(scenario, operation);
+  }
+
+  @Test
+  void cappedTailMemoPreservesLinearWorkPastSaturation() {
+    Pattern pattern = Pattern.compile("a.*z|a");
+    // 8 KiB cap: saturates and promotes across 4x size steps.
+    assertCappedLinearWork(pattern, 8_192, new int[] {8_192, 32_768, 131_072}, 6);
+    // 4 KiB tight cap (smaller than one 64-slot block): verify linear 2x scaling past saturation
+    // (quadratic rescanning would grow ~4x).
+    assertCappedLinearWork(pattern, 4_096, new int[] {65_536, 131_072}, 3);
+  }
+
+  @Test
+  void tailMemoPreservesLinearWorkAndBoundsMemoryIncludingScratch() {
+    // 1. Wide nullable-loop + grapheme pattern (default engine): compact per-state proofs keep
+    //    both work linear and full memo memory (including scratch buffers) well under 1 MiB.
+    Pattern wideProgress = Pattern.compile("(?:a?b?)+".repeat(520) + "z|a|\\Xz");
+    assertWholeLoopLinearWorkAndMemory(
+        wideProgress,
+        FindTailMemo.DEFAULT_MAX_BYTES,
+        new int[] {96, 192, 384},
+        3,
+        FindTailMemo.DEFAULT_MAX_BYTES,
+        false,
+        false);
+
+    // 2. Forced NFA on the same wide nullable-loop pattern with a tiny budget smaller than a
+    //    single checkpoint bitmap: preserveProofs() retains proofs past cap so work stays linear,
+    //    while total memory including scratch buffers stays small and bounded.
+    Pattern wideProgressForcedNfa =
+        Pattern.compile(
+            "(?:a?b?)+".repeat(520) + "z|a",
+            0,
+            EnginePathOptions.builder().dfa(false).onePass(false).bitState(false).build());
+    assertWholeLoopLinearWorkAndMemory(
+        wideProgressForcedNfa, 256, new int[] {96, 192, 384}, 3, 128 * 1024L, true, false);
+
+    // 3. Many distinct cyclic phases combined with \X: per-state proofs collapse phases into a
+    //    single bitmap per checkpoint, keeping work linear and total memory (including scratch)
+    //    under 1 MiB.
+    Pattern distinctPhases = Pattern.compile("(?:a{251})*z|(?:\\X)*y|a");
+    assertWholeLoopLinearWorkAndMemory(
+        distinctPhases,
+        FindTailMemo.DEFAULT_MAX_BYTES,
+        new int[] {16_384, 32_768},
+        3,
+        FindTailMemo.DEFAULT_MAX_BYTES,
+        false,
+        false);
+
+    // 4. Many smaller checkpoints filling a tight 8 KiB budget on a wide scalar program: promotes
+    //    across levels, preserves linear work, and bounds total memory including scratch buffers.
+    Pattern wideProgram =
+        Pattern.compile(
+            "a(?:[a-y]{0,250}0|[a-y])*z|a|b{0,1000}c|d{0,1000}e|f{0,1000}g"
+                + "|h{0,1000}i|j{0,1000}k|l{0,1000}m");
+    assertWholeLoopLinearWorkAndMemory(
+        wideProgram, 8_192, new int[] {8_192, 16_384, 32_768}, 3, 64 * 1024L, false, true);
+  }
+
+  private static void assertWholeLoopLinearWorkAndMemory(
+      Pattern pattern,
+      long cap,
+      int[] sizes,
+      int maxRatio,
+      long maxTotalBytesIncludingScratch,
+      boolean expectEstimatedExceedsCap,
+      boolean expectPromotes) {
+    // Warm lazy engines outside the measurement.
+    Matcher warmup = pattern.matcher("a".repeat(64));
+    while (warmup.find()) {
+      // warm
+    }
+    long previousWork = 0;
+    for (int size : sizes) {
+      String input = "a".repeat(size);
+      long[] peakEstimated = {0L};
+      long[] peakTotal = {0L};
+      long[] peakScratch = {0L};
+      int[] maxLevels = {0};
+      boolean[] stoppedEarly = {false};
+      long work =
+          WorkCounter.countWithForwardDfaStepsForTesting(() -> {
+            Matcher matcher = pattern.matcher(input);
+            matcher.setFindTailMemoMaxBytesForTesting(cap);
+            int count = 0;
+            while (matcher.find()) {
+              count++;
+              FindTailMemo memo = matcher.findTailMemoForTesting();
+              if (memo != null) {
+                long est = memo.peakEstimatedBytes();
+                long scratch = memo.scratchBytesForTesting();
+                peakEstimated[0] = Math.max(peakEstimated[0], est);
+                peakScratch[0] = Math.max(peakScratch[0], scratch);
+                peakTotal[0] = Math.max(peakTotal[0], est + scratch);
+                maxLevels[0] = Math.max(maxLevels[0], memo.numLevelsForTesting());
+                if (memo.stoppedEarly()) {
+                  stoppedEarly[0] = true;
+                }
+              }
+            }
+            assertThat(count).isEqualTo(size);
+          });
+      assertThat(stoppedEarly[0])
+          .as("tail memo stopped later searches at cap=%d size=%d", cap, size)
+          .isTrue();
+      assertThat(peakScratch[0])
+          .as("scratch bytes measured at cap=%d size=%d", cap, size)
+          .isPositive();
+      assertThat(peakTotal[0])
+          .as("peak total bytes (including scratch) at cap=%d size=%d", cap, size)
+          .isPositive()
+          .isLessThanOrEqualTo(maxTotalBytesIncludingScratch);
+      if (expectEstimatedExceedsCap) {
+        assertThat(peakEstimated[0])
+            .as("oversized checkpoint exercises preserveProofs() past cap=%d at size=%d", cap, size)
+            .isGreaterThan(cap);
+      }
+      if (expectPromotes) {
+        assertThat(maxLevels[0])
+            .as("hierarchy promoted at cap=%d size=%d", cap, size)
+            .isGreaterThan(1);
+      }
+      if (previousWork > 0) {
+        assertThat(work)
+            .as("work at cap=%d size=%d after %d at previous size", cap, size, previousWork)
+            .isLessThanOrEqualTo(maxRatio * previousWork + 32);
+      }
+      previousWork = work;
+    }
+  }
+
+  private static void assertCappedLinearWork(Pattern pattern, long cap, int[] sizes, int maxRatio) {
+    long previousWork = 0;
+    for (int size : sizes) {
+      String input = "a".repeat(size);
+      // Warm lazy engines outside the measurement.
+      Matcher warmup = pattern.matcher("a".repeat(64));
+      while (warmup.find()) {
+        // warm
+      }
+      long[] peak = {0L};
+      int[] levels = {0};
+      long work =
+          WorkCounter.countWithForwardDfaStepsForTesting(() -> {
+            Matcher matcher = pattern.matcher(input);
+            matcher.setFindTailMemoMaxBytesForTesting(cap);
+            int count = 0;
+            while (matcher.find()) {
+              count++;
+              FindTailMemo memo = matcher.findTailMemoForTesting();
+              if (memo != null) {
+                peak[0] = Math.max(peak[0], memo.peakEstimatedBytes());
+                levels[0] = Math.max(levels[0], memo.numLevelsForTesting());
+              }
+            }
+            assertThat(count).isEqualTo(size);
+          });
+      assertThat(levels[0])
+          .as("hierarchy promoted past saturation at cap=%d size=%d", cap, size)
+          .isGreaterThan(1);
+      assertThat(peak[0])
+          .as("peak memo bytes at cap=%d size=%d", cap, size)
+          .isPositive()
+          .isLessThanOrEqualTo(cap);
+      if (previousWork > 0) {
+        assertThat(work)
+            .as("work at cap=%d size=%d after %d at previous size", cap, size, previousWork)
+            .isLessThanOrEqualTo(maxRatio * previousWork + 32);
+      }
+      previousWork = work;
+    }
   }
 
   private static void assertLinearWork(Scenario scenario, Operation operation) {
