@@ -159,9 +159,8 @@ final class FixedOffsetCaptures {
     int[] predCount = new int[n];
     while (qHead < qTail) {
       int u = queue[qHead++];
-      Inst inst = prog.inst(u);
-      int s0 = succ0(inst, n);
-      int s1 = succ1(inst, n);
+      int s0 = succ0(prog, u, n);
+      int s1 = succ1(prog, u, n);
       if (s0 > 0) {
         predCount[s0]++;
         if (!reachable[s0]) {
@@ -188,9 +187,8 @@ final class FixedOffsetCaptures {
       if (!reachable[i]) {
         continue;
       }
-      Inst inst = prog.inst(i);
-      int s0 = succ0(inst, n);
-      int s1 = succ1(inst, n);
+      int s0 = succ0(prog, i, n);
+      int s1 = succ1(prog, i, n);
       if (s0 > 0) {
         predEdges[predCursor[s0]++] = i;
       }
@@ -203,7 +201,7 @@ final class FixedOffsetCaptures {
     qHead = 0;
     qTail = 0;
     for (int i = 1; i < n; i++) {
-      if (reachable[i] && prog.inst(i).op == InstOp.MATCH) {
+      if (reachable[i] && prog.op(i) == InstOp.MATCH) {
         live[i] = true;
         queue[qTail++] = i;
       }
@@ -237,9 +235,8 @@ final class FixedOffsetCaptures {
       if (!live[i]) {
         continue;
       }
-      Inst inst = prog.inst(i);
-      if (inst.op == InstOp.CAPTURE && inst.arg >= 2) {
-        int r = inst.arg;
+      if (isUserCapture(prog, i)) {
+        int r = prog.arg(i);
         if (r >= numRegs || capInst[r] != 0) {
           return AnalysisResult.rejected(RejectionReason.D3_NON_UNIQUE_CAPTURE);
         }
@@ -306,13 +303,12 @@ final class FixedOffsetCaptures {
         int edgeIdx = dfsEdge[dfsTop - 1];
         if (edgeIdx < 2) {
           dfsEdge[dfsTop - 1] = edgeIdx + 1;
-          Inst inst = prog.inst(u);
-          int v = edgeIdx == 0 ? succ0(inst, n) : succ1(inst, n);
+          int v = edgeIdx == 0 ? succ0(prog, u, n) : succ1(prog, u, n);
           if (v <= 0 || !live[v]) {
             continue;
           }
           if (v == u) {
-            if (isUserCapture(inst)) {
+            if (isUserCapture(prog, u)) {
               return false;
             }
             continue;
@@ -344,7 +340,7 @@ final class FixedOffsetCaptures {
               int w = tarjanStack[--tarjanTop];
               onStack[w] = false;
               sccSize++;
-              if (isUserCapture(prog.inst(w))) {
+              if (isUserCapture(prog, w)) {
                 hasUserCapture = true;
               }
               if (w == u) {
@@ -384,10 +380,9 @@ final class FixedOffsetCaptures {
         qHead = 0;
       }
       inQueue[u] = false;
-      Inst inst = prog.inst(u);
-      long out = inMask[u] | captureGenMask(inst);
+      long out = inMask[u] | captureGenMask(prog, u);
       for (int edge = 0; edge < 2; edge++) {
-        int v = edge == 0 ? succ0(inst, n) : succ1(inst, n);
+        int v = edge == 0 ? succ0(prog, u, n) : succ1(prog, u, n);
         if (v <= 0 || !live[v]) {
           continue;
         }
@@ -409,7 +404,7 @@ final class FixedOffsetCaptures {
       }
     }
     for (int i = 1; i < n; i++) {
-      if (live[i] && prog.inst(i).op == InstOp.MATCH) {
+      if (live[i] && prog.op(i) == InstOp.MATCH) {
         if ((inMask[i] & allUserRegs) != allUserRegs) {
           return false;
         }
@@ -431,7 +426,7 @@ final class FixedOffsetCaptures {
     int[] widths = new int[n];
     for (int i = 1; i < n; i++) {
       if (live[i]) {
-        widths[i] = instWidth(prog.inst(i), utf8);
+        widths[i] = instWidth(prog, i, utf8);
       }
     }
 
@@ -453,9 +448,8 @@ final class FixedOffsetCaptures {
       }
       inQueue[u] = false;
       int step = add(off[u], widths[u]);
-      Inst inst = prog.inst(u);
-      int v0 = succ0(inst, n);
-      int v1 = succ1(inst, n);
+      int v0 = succ0(prog, u, n);
+      int v1 = succ1(prog, u, n);
       if (v0 > 0 && live[v0]) {
         int joined = join(off[v0], step);
         if (joined != off[v0]) {
@@ -491,7 +485,7 @@ final class FixedOffsetCaptures {
     qHead = 0;
     qTail = 0;
     for (int i = 1; i < n; i++) {
-      if (live[i] && prog.inst(i).op == InstOp.MATCH) {
+      if (live[i] && prog.op(i) == InstOp.MATCH) {
         toEnd[i] = 0;
         queue[qTail++] = i;
         inQueue[i] = true;
@@ -570,11 +564,11 @@ final class FixedOffsetCaptures {
     return new Table(offsets, minSpan);
   }
 
-  private static int instWidth(Inst inst, boolean utf8) {
-    return switch (inst.op) {
+  private static int instWidth(Prog prog, int id, boolean utf8) {
+    return switch (prog.op(id)) {
       case CHAR_CLASS -> {
         int mask = 0;
-        int[] ranges = inst.ranges;
+        int[] ranges = prog.charClassRanges(id);
         for (int i = 0; i < ranges.length; i += 2) {
           mask |= rangeWidthMask(ranges[i], ranges[i + 1], utf8);
           if ((mask & (mask - 1)) != 0) {
@@ -584,15 +578,18 @@ final class FixedOffsetCaptures {
         yield singleWidthFromMask(mask);
       }
       case CHAR_RANGE -> {
-        if (inst.foldCase && inst.hi - inst.lo > FOLD_ENUM_LIMIT) {
+        int lo = prog.charRangeLo(id);
+        int hi = prog.charRangeHi(id);
+        boolean foldCase = prog.foldCase(id);
+        if (foldCase && hi - lo > FOLD_ENUM_LIMIT) {
           yield TOP;
         }
-        int mask = rangeWidthMask(inst.lo, inst.hi, utf8);
+        int mask = rangeWidthMask(lo, hi, utf8);
         if ((mask & (mask - 1)) != 0) {
           yield TOP;
         }
-        if (inst.foldCase) {
-          for (int r = inst.lo; r <= inst.hi; r++) {
+        if (foldCase) {
+          for (int r = lo; r <= hi; r++) {
             int folded = Inst.simpleFold(r);
             while (folded != r) {
               mask |= codePointWidthMask(folded, utf8);
@@ -693,16 +690,16 @@ final class FixedOffsetCaptures {
     return TOP;
   }
 
-  private static boolean isUserCapture(Inst inst) {
-    return inst.op == InstOp.CAPTURE && inst.arg >= 2;
+  private static boolean isUserCapture(Prog prog, int id) {
+    return prog.op(id) == InstOp.CAPTURE && prog.arg(id) >= 2;
   }
 
-  private static long captureGenMask(Inst inst) {
-    return isUserCapture(inst) ? (1L << inst.arg) : 0L;
+  private static long captureGenMask(Prog prog, int id) {
+    return isUserCapture(prog, id) ? (1L << prog.arg(id)) : 0L;
   }
 
-  private static int succ0(Inst inst, int size) {
-    return switch (inst.op) {
+  private static int succ0(Prog prog, int id, int size) {
+    return switch (prog.op(id)) {
       case MATCH, FAIL -> 0;
       case ALT,
           ALT_MATCH,
@@ -715,13 +712,13 @@ final class FixedOffsetCaptures {
           PROGRESS_CHECK,
           LOOP_ENTER,
           PREVIOUS_MATCH_END ->
-          validTarget(inst.out, size);
+          validTarget(prog.out(id), size);
     };
   }
 
-  private static int succ1(Inst inst, int size) {
-    return switch (inst.op) {
-      case ALT, ALT_MATCH, PROGRESS_CHECK -> validTarget(inst.out1, size);
+  private static int succ1(Prog prog, int id, int size) {
+    return switch (prog.op(id)) {
+      case ALT, ALT_MATCH, PROGRESS_CHECK -> validTarget(prog.out1(id), size);
       case CHAR_RANGE,
           CAPTURE,
           EMPTY_WIDTH,

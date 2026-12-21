@@ -131,8 +131,9 @@ state left by the JDK's failed full-match attempt. Calling `reset()` before
 repeated captures, greedy and reluctant quantifiers, empty matches,
 supplementary characters, and nonzero region starts. These expectations are
 disabled only in generated JDK crosscheck tests because the difference is
-intentional. This policy concerns the initial search; it does not redefine
-continuation after an earlier successful match.
+intentional. This policy concerns the initial search; continuation after an
+earlier successful match is documented separately under
+[Continuation `find()` after a Failed Full Match](#continuation-find-after-a-failed-full-match).
 
 The same initial-state boundary also appears after failed `find(int)` and
 `lookingAt()` operations for some pattern shapes. For example, on `"ab"`,
@@ -188,6 +189,52 @@ further differential operations. Separate SafeRE model sequences retain failure
 history and check that the successful boundary survives. `OracleDefectsTest`
 pins the JDK observation so that the oracle-domain restriction is reviewed if
 that behavior changes.
+
+## Continuation `find()` after a Failed Full Match
+
+Issue reference: #1165.
+
+After a successful `find()`, a failed `matches()` invalidates the current
+match result but preserves the end of the last successful match. The next
+`find()` resumes there, as described in the
+[JDK 26 `Matcher.find()` specification](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/regex/Matcher.html#find()),
+unless the matcher has been reset.
+
+If the last successful match consumed input and `find()` then exhausted the
+region, a failed `matches()` leaves the matcher exhausted. An empty match at
+the end of the region can recur. For example, with `$` on `"x"`, `find()`
+matches at `[1, 1)`. The next `find()` and `matches()` both fail. A further
+`find()` matches at `[1, 1)` again in both SafeRE and OpenJDK.
+
+Observed OpenJDK behavior can overwrite its saved continuation position during
+a failed `matches()` attempt, causing a subsequent `find()` to overlap an
+earlier match or rediscover an already-seen match after exhaustion:
+
+```java
+// Overlapping continuation after a failed full match
+var m = Pattern.compile("a?a").matcher("aaa!");
+m.find();    // true: [0, 2)
+m.matches(); // false
+m.find();    // SafeRE: true [2, 3); OpenJDK 26.0.2: true [1, 3)
+
+// Rediscovery after exhaustion
+var e = Pattern.compile("S(a?)*E").matcher("SaExSaE");
+while (e.find()) {} // matches [0, 3) and [4, 7), then returns false
+e.matches();        // false
+e.find();           // SafeRE: false; OpenJDK 26.0.2: true [4, 7)
+```
+
+In both cases, rewriting the pattern to an equivalent spelling (`(?:a|)a` and
+`Sa*E`) eliminates the discrepancy on the JDK, showing that the observed
+behavior depends on internal repetition bookkeeping rather than regex
+semantics. SafeRE intentionally preserves continuation independently of the
+invalidated match result rather than copying that temporary-state leakage.
+
+`FailedFullMatchFindTest` covers continuation, exhaustion, result invalidation,
+repeated failed full matches, equivalent pattern spellings, nonzero regions,
+supplementary Unicode characters, and both `String` and UTF-8 matchers.
+`OracleDefectsTest` pins both JDK observations so they can be reviewed if
+upstream behavior changes.
 
 ## Unsupported Backtracking Features
 
@@ -378,35 +425,38 @@ definition.
 
 ## Character Class Intersection and Ampersand Literals
 
-Issue reference: #796.
+Issue references: #796, #868.
 
 Upstream JDK bug:
 [JDK-8391732: Pattern inconsistency with comments mode][jdk-8391732].
 
 [jdk-8391732]: https://bugs.openjdk.org/browse/JDK-8391732
 
-SafeRE models character classes using principled boolean algebra. The intersection
-operator `&&` is strictly an infix binary operator that requires non-empty left
-and right operands. A single ampersand `&` is always treated strictly as a
-literal character, not as a partial operator token.
+The [JDK 26 `Pattern` specification][jdk-pattern-classes] defines `&&` as set
+intersection and ranks it below implicit union, but does not specify how to
+parse leading or trailing operators, empty operands, or raw ampersand runs.
+The [SafeRE grammar](docs/CHARACTER_CLASS_INTERSECTION_GRAMMAR.md) requires
+at least one item on each side of `&&`. This is a syntax choice. A nested
+class counts as an item even when it matches nothing.
 
-Consequently, SafeRE rejects malformed character class intersection syntax with
-`PatternSyntaxException`, including:
-- Leading `&&` without a left operand (e.g. `[&&a]`, `[^&&a]`)
-- Trailing `&&` without a right operand (e.g. `[a&&]`, `[a-z&&]`)
-- Repeated operator runs of three or more ampersands (e.g. `[a&&&b]`, `[a&&&&b]`)
-- Empty operands created by empty quotes or empty nested classes (e.g. `[a&&\Q\E&&b]`)
-- Ambiguous unescaped hyphens directly following intersection operators (e.g. `[a&&-b]`)
+[jdk-pattern-classes]: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/regex/Pattern.html#cc
 
-Observed JDK behavior accepts repeated ampersands, leading and trailing
-ampersands, and exhibits idiosyncratic parser leakiness where solitary `&`
-characters inside right-hand operands can leak out of nested character classes into
-outer unions. Furthermore, this leakiness in the JDK is asymmetrical across the 8-bit
-boundary: characters <= 0xFF leak from `BitClass` into the outer match set (causing
-`[b&&[a]&]` to match `b`), whereas characters >= 0x100 bypass the bitmap and do not
-leak (so `[\u0100&&[a]&]` fails to match `\u0100`). SafeRE treats all Unicode code
-points uniformly according to boolean set algebra rather than reproducing JDK parser
-bugs and implementation accidents.
+The JDK accepts `[&&a]`, `[a&&]`, and `[a&&&&b]`. SafeRE rejects them because
+each lacks an operand. An empty quote supplies no item, so SafeRE also rejects
+`[a&&\Q\E]`. At an item boundary, the parser consumes two raw ampersands as
+one operator. A remaining single ampersand is a scalar. Thus `[a&&&b]` matches
+nothing, since neither `&` nor `b` belongs to the left operand. The JDK matches
+`a`, `b`, and `&` in this case.
+
+A leading hyphen follows the same rules in every operand. For example,
+`[a&&-b]` matches nothing, `[-a&&-b]` matches `-`, and `[a&&--b]` matches
+`a` because the second hyphen forms a range from `-` through `b`.
+
+SafeRE applies intersection uniformly across Unicode. The JDK lets members
+of its 8-bit bitmap escape the intersection in some nested classes. For
+example, `[b&&[a]&]` matches both `b` and `&` on the JDK, but replacing `b`
+with U+0100 excludes U+0100. In SafeRE both intersections are empty because
+neither left operand belongs to the union of `a` and `&`.
 
 ## Class Negation after Ignored Text
 

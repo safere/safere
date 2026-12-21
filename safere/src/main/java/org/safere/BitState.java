@@ -364,7 +364,6 @@ final class BitState {
   // -------------------------------------------------------------------------
 
   private final Prog prog;
-  private final Inst[] instructions;
   private InputScanner text;
   private int textLen;
   private int endPos;
@@ -443,11 +442,13 @@ final class BitState {
 
   private final LazyRuneLoop[] lazyRuneLoops;
 
-  /** Progress checks immediately following captures, or null when none exist. */
-  private final Inst[] captureProgressChecks;
+  /**
+   * Progress check IDs immediately following captures (-1 when absent), or null when none exist.
+   */
+  private final int[] captureProgressChecks;
 
-  /** Consuming bodies of simple greedy loops, or null when none exist. */
-  private final Inst[] greedyRunes;
+  /** Consuming body IDs of simple greedy loops (-1 when absent), or null when none exist. */
+  private final int[] greedyRunes;
 
   private static final byte NOT_ALT = 0;
   private static final byte ALT = 1;
@@ -489,7 +490,7 @@ final class BitState {
       int ncap,
       boolean longest,
       boolean endMatch,
-      Inst[] greedyRunes) {
+      int[] greedyRunes) {
     this(
         prog,
         text,
@@ -510,10 +511,9 @@ final class BitState {
       int ncap,
       boolean longest,
       boolean endMatch,
-      Inst[] greedyRunes,
+      int[] greedyRunes,
       int previousMatchEnd) {
     this.prog = prog;
-    this.instructions = prog.frozenInstructions();
     this.text = text;
     this.previousMatchEnd = previousMatchEnd;
     this.textLen = text.length();
@@ -529,11 +529,10 @@ final class BitState {
     boolean[] cycleAlts = prog.epsilonCycleAlts();
     this.altKind = new byte[progSize];
     for (int i = 0; i < progSize; i++) {
-      Inst instruction = prog.inst(i);
       if (cycleAlts[i]) {
         altKind[i] = CYCLE_ALT;
       } else {
-        int op = instruction.opCode;
+        int op = prog.opCode(i);
         if (op == InstOp.OP_ALT || op == InstOp.OP_ALT_MATCH) {
           altKind[i] = ALT;
         }
@@ -729,14 +728,15 @@ final class BitState {
           break;
         }
 
-        Inst ip = instructions[id];
-        switch (ip.opCode) {
+        switch (prog.opCode(id)) {
           case InstOp.OP_FAIL -> {}
 
           case InstOp.OP_ALT, InstOp.OP_ALT_MATCH -> {
-            Inst rune = greedyRunes == null ? null : greedyRunes[id];
-            if (rune != null) {
-              runGreedyLoop(id, ip, rune, pos);
+            int out = prog.out(id);
+            int out1 = prog.out1(id);
+            int runeId = greedyRunes == null ? -1 : greedyRunes[id];
+            if (runeId >= 0) {
+              runGreedyLoop(id, out, out1, runeId, pos);
               if (budgetExceeded || windowExceeded) {
                 return false;
               }
@@ -753,25 +753,27 @@ final class BitState {
               }
             }
             // Push second alternative first (it will be tried if first fails).
-            if (shouldVisit(ip.out1, pos)) {
-              push(ip.out1, pos);
+            if (shouldVisit(out1, pos)) {
+              push(out1, pos);
             }
             // Follow the first alternative immediately at higher priority.
-            if (shouldVisit(ip.out, pos)) {
-              id = ip.out;
+            if (shouldVisit(out, pos)) {
+              id = out;
               continue;
             }
           }
 
           case InstOp.OP_NOP -> {
-            if (shouldVisit(ip.out, pos)) {
-              id = ip.out;
+            int out = prog.out(id);
+            if (shouldVisit(out, pos)) {
+              id = out;
               continue;
             }
           }
 
           case InstOp.OP_CAPTURE -> {
-            int reg = ip.arg;
+            int reg = prog.arg(id);
+            int out = prog.out(id);
             if (reg < ncap) {
               // Push restore sentinel: if we backtrack past this, undo the capture.
               push(-(reg + 1), cap[reg]);
@@ -798,12 +800,7 @@ final class BitState {
                     return false;
                   }
                 }
-                Inst rune = fused.rune();
-                boolean matches =
-                    rune.opCode == InstOp.OP_CHAR_RANGE
-                        ? rune.matchesChar(cp)
-                        : rune.matchesCharClass(cp);
-                if (matches) {
+                if (prog.matchesConsumer(fused.runeId(), cp)) {
                   if (!stepWithinBudget()) {
                     return false;
                   }
@@ -823,44 +820,46 @@ final class BitState {
                 return false;
               }
             } else {
-              Inst check = captureProgressChecks == null ? null : captureProgressChecks[id];
-              if (check != null) {
+              int checkId = captureProgressChecks == null ? -1 : captureProgressChecks[id];
+              if (checkId >= 0) {
                 // CAPTURE has already installed its undo. The adjacent check cannot be pruned,
                 // so execute it with the same work charge and register/alternative ordering.
                 if (!stepWithinBudget()) {
                   return false;
                 }
-                int next = progressContinuation(check, pos);
+                int next = progressContinuation(checkId, pos);
                 if (next >= 0) {
                   id = next;
                   continue;
                 }
-              } else if (shouldVisit(ip.out, pos)) {
-                id = ip.out;
+              } else if (shouldVisit(out, pos)) {
+                id = out;
                 continue;
               }
             }
           }
 
           case InstOp.OP_PREVIOUS_MATCH_END -> {
-            if (pos == previousMatchEnd && shouldVisit(ip.out, pos)) {
-              id = ip.out;
+            int out = prog.out(id);
+            if (pos == previousMatchEnd && shouldVisit(out, pos)) {
+              id = out;
               continue;
             }
           }
 
           case InstOp.OP_EMPTY_WIDTH -> {
+            int requiredFlags = prog.arg(id);
+            int out = prog.out(id);
             int curFlags = Nfa.emptyFlags(text, pos, prog.hasGraphemeSemantics(), graphemeContext);
-            if ((ip.arg & ~curFlags) == 0) {
-              if (shouldVisit(ip.out, pos)) {
-                id = ip.out;
-                continue;
-              }
+            if ((requiredFlags & ~curFlags) == 0 && shouldVisit(out, pos)) {
+              id = out;
+              continue;
             }
           }
 
           case InstOp.OP_LOOP_ENTER -> {
-            int reg = ip.arg;
+            int reg = prog.arg(id);
+            int out = prog.out(id);
             push(-(ncap + reg + 1), loopRegs[reg]);
             loopRegs[reg] = -1;
             LoopEntry entry = loopEntries == null ? null : loopEntries[id];
@@ -888,14 +887,14 @@ final class BitState {
               }
               break;
             }
-            if (shouldVisit(ip.out, pos)) {
-              id = ip.out;
+            if (shouldVisit(out, pos)) {
+              id = out;
               continue;
             }
           }
 
           case InstOp.OP_PROGRESS_CHECK -> {
-            int next = progressContinuation(ip, pos);
+            int next = progressContinuation(id, pos);
             if (next >= 0) {
               id = next;
               continue;
@@ -915,9 +914,10 @@ final class BitState {
                   return false;
                 }
               }
-              if (ip.matchesChar(cp)) {
-                if (shouldVisit(ip.out, nextPos)) {
-                  id = ip.out;
+              if (prog.matchesChar(id, cp)) {
+                int out = prog.out(id);
+                if (shouldVisit(out, nextPos)) {
+                  id = out;
                   pos = nextPos;
                   continue;
                 }
@@ -941,9 +941,10 @@ final class BitState {
                   return false;
                 }
               }
-              if (ip.matchesCharClass(cp)) {
-                if (shouldVisit(ip.out, nextPos)) {
-                  id = ip.out;
+              if (prog.matchesCharClass(id, cp)) {
+                int out = prog.out(id);
+                if (shouldVisit(out, nextPos)) {
+                  id = out;
                   pos = nextPos;
                   continue;
                 }
@@ -994,12 +995,23 @@ final class BitState {
    * each logical instruction so pruning activation and the work limit remain unchanged. Keep the
    * helper small because HotSpot can inline it into the main interpreter loop when it is hot.
    */
-  private void runGreedyLoop(int id, Inst alt, Inst rune, int pos) {
+  private void runGreedyLoop(int id, int altOut, int altOut1, int runeId, int pos) {
+    if (prog.opCode(runeId) == InstOp.OP_CHAR_CLASS) {
+      runGreedyCharClassLoop(id, altOut, altOut1, runeId, pos);
+    } else {
+      runGreedyCharRangeLoop(id, altOut, altOut1, runeId, pos);
+    }
+  }
+
+  private void runGreedyCharClassLoop(int id, int altOut, int altOut1, int runeId, int pos) {
+    int classIdx = prog.charClassIndex(runeId);
+    long bitmap0 = prog.charClassBitmap0(classIdx);
+    long bitmap1 = prog.charClassBitmap1(classIdx);
     while (true) {
-      if (shouldVisit(alt.out1, pos)) {
-        push(alt.out1, pos);
+      if (shouldVisit(altOut1, pos)) {
+        push(altOut1, pos);
       }
-      if (!shouldVisit(alt.out, pos) || !stepWithinBudget()) {
+      if (!shouldVisit(altOut, pos) || !stepWithinBudget()) {
         return;
       }
       if (pos >= endPos) {
@@ -1009,49 +1021,128 @@ final class BitState {
         return;
       }
       int cp = WorkCounterConfig.ENABLED ? -1 : text.asciiAt(pos);
-      int nextPos = pos + 1;
-      if (cp < 0) {
-        long decoded = text.decodeForward(pos);
-        cp = InputScanner.codePoint(decoded);
-        nextPos = InputScanner.position(decoded);
-        if (speculative && nextPos > endPos) {
-          windowExceeded = true;
+      int nextPos;
+      if (cp >= 0) {
+        if (((cp < 64 ? bitmap0 : bitmap1) & (1L << cp)) == 0) {
+          return;
+        }
+        nextPos = pos + 1;
+      } else {
+        nextPos = stepNonAsciiCharClass(classIdx, pos);
+        if (nextPos < 0) {
           return;
         }
       }
-      boolean matches =
-          rune.opCode == InstOp.OP_CHAR_RANGE ? rune.matchesChar(cp) : rune.matchesCharClass(cp);
-      if (!matches || !shouldVisit(id, nextPos) || !stepWithinBudget()) {
+      if (!shouldVisit(id, nextPos) || !stepWithinBudget()) {
         return;
       }
       pos = nextPos;
     }
   }
 
+  private int stepNonAsciiCharClass(int classIdx, int pos) {
+    long decoded = text.decodeForward(pos);
+    int cp = InputScanner.codePoint(decoded);
+    int nextPos = InputScanner.position(decoded);
+    if (speculative && nextPos > endPos) {
+      windowExceeded = true;
+      return -1;
+    }
+    boolean matches =
+        (cp & ~127) == 0
+            ? (((cp < 64 ? prog.charClassBitmap0(classIdx) : prog.charClassBitmap1(classIdx))
+                    & (1L << cp))
+                != 0)
+            : Inst.matchesCharClassRanges(prog.charClassRangesByIndex(classIdx), cp);
+    return matches ? nextPos : -1;
+  }
+
+  private void runGreedyCharRangeLoop(int id, int altOut, int altOut1, int runeId, int pos) {
+    int lo = prog.charRangeLo(runeId);
+    int hi = prog.charRangeHi(runeId);
+    boolean foldCase = prog.foldCase(runeId);
+    while (true) {
+      if (shouldVisit(altOut1, pos)) {
+        push(altOut1, pos);
+      }
+      if (!shouldVisit(altOut, pos) || !stepWithinBudget()) {
+        return;
+      }
+      if (pos >= endPos) {
+        if (speculative && endPos < textLen) {
+          windowExceeded = true;
+        }
+        return;
+      }
+      int cp = WorkCounterConfig.ENABLED ? -1 : text.asciiAt(pos);
+      int nextPos;
+      if (cp >= 0) {
+        if (!((cp >= lo && cp <= hi) || (foldCase && Inst.matchesCharFolded(lo, hi, cp)))) {
+          return;
+        }
+        nextPos = pos + 1;
+      } else {
+        nextPos = stepNonAsciiCharRange(lo, hi, foldCase, pos);
+        if (nextPos < 0) {
+          return;
+        }
+      }
+      if (!shouldVisit(id, nextPos) || !stepWithinBudget()) {
+        return;
+      }
+      pos = nextPos;
+    }
+  }
+
+  private int stepNonAsciiCharRange(int lo, int hi, boolean foldCase, int pos) {
+    long decoded = text.decodeForward(pos);
+    int cp = InputScanner.codePoint(decoded);
+    int nextPos = InputScanner.position(decoded);
+    if (speculative && nextPos > endPos) {
+      windowExceeded = true;
+      return -1;
+    }
+    boolean matches = (cp >= lo && cp <= hi) || (foldCase && Inst.matchesCharFolded(lo, hi, cp));
+    return matches ? nextPos : -1;
+  }
+
   /** Skips only exits that necessarily fail before any assertion or branch can be reached. */
   private int skipFailedLazyExits(LazyRuneLoop loop, int id, int pos) {
-    Inst rune = loop.rune();
+    int runeId = loop.runeId();
+    // The body is fixed for this ASCII scan. Decode its bounds or bitmaps once per entry.
+    boolean range = prog.opCode(runeId) == InstOp.OP_CHAR_RANGE;
+    int lo = range ? prog.charRangeLo(runeId) : 0;
+    int hi = range ? prog.charRangeHi(runeId) : 0;
+    boolean foldCase = range && prog.foldCase(runeId);
+    int classIdx = range ? 0 : prog.charClassIndex(runeId);
+    long bitmap0 = range ? 0 : prog.charClassBitmap0(classIdx);
+    long bitmap1 = range ? 0 : prog.charClassBitmap1(classIdx);
     int steps = 0;
     while (pos < endPos) {
       int cp = text.asciiAt(pos);
-      if (cp < 0
-          || cp == loop.exitChar()
-          || !(rune.opCode == InstOp.OP_CHAR_RANGE
-              ? rune.matchesChar(cp)
-              : rune.matchesCharClass(cp))) {
+      if (cp < 0 || cp == loop.exitChar()) {
+        break;
+      }
+      boolean matches =
+          range
+              ? (cp >= lo && cp <= hi) || (foldCase && Inst.matchesCharFolded(lo, hi, cp))
+              : ((cp < 64 ? bitmap0 : bitmap1) & (1L << cp)) != 0;
+      if (!matches) {
         break;
       }
       if (steps == 0) {
         // The failed literal and the body each take one step. Walk the compiled exit once
         // to count its NOPs, captures, and restores of active capture registers.
         steps = 2;
-        Inst exit = instructions[loop.exitStart()];
-        while (exit.opCode == InstOp.OP_CAPTURE || exit.opCode == InstOp.OP_NOP) {
+        int exitId = loop.exitStart();
+        int exitOp = prog.opCode(exitId);
+        while (exitOp == InstOp.OP_CAPTURE || exitOp == InstOp.OP_NOP) {
           steps++;
-          if (exit.opCode == InstOp.OP_CAPTURE && exit.arg < ncap) {
+          if (exitOp == InstOp.OP_CAPTURE && prog.arg(exitId) < ncap) {
             steps++;
           }
-          exit = instructions[exit.out];
+          exitId = prog.out(exitId);
+          exitOp = prog.opCode(exitId);
         }
       }
       if (WorkCounterConfig.ENABLED) {
@@ -1075,23 +1166,26 @@ final class BitState {
   }
 
   /** Executes one progress check, returning a continuation or -1 when none is eligible. */
-  private int progressContinuation(Inst check, int pos) {
-    int reg = check.arg;
+  private int progressContinuation(int checkId, int pos) {
+    int reg = prog.arg(checkId);
+    int out = prog.out(checkId);
+    int out1 = prog.out1(checkId);
+    boolean nonGreedy = prog.foldCase(checkId);
     int saved = loopRegs[reg];
     if (saved == -1) {
       // First visit: must enter the body at least once.
       push(-(ncap + reg + 1), saved);
       loopRegs[reg] = pos;
-      return shouldVisit(check.out, pos) ? check.out : -1;
+      return shouldVisit(out, pos) ? out : -1;
     }
     if (saved == pos) {
       // Zero-width body match: only exit.
-      return shouldVisit(check.out1, pos) ? check.out1 : -1;
+      return shouldVisit(out1, pos) ? out1 : -1;
     }
     push(-(ncap + reg + 1), saved);
     loopRegs[reg] = pos;
-    int preferred = check.foldCase ? check.out1 : check.out;
-    int deferred = check.foldCase ? check.out : check.out1;
+    int preferred = nonGreedy ? out1 : out;
+    int deferred = nonGreedy ? out : out1;
     if (shouldVisit(deferred, pos)) {
       push(deferred, pos);
     }

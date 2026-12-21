@@ -113,13 +113,9 @@ public final class Matcher implements MatchResult {
   private CharSequence inputSequence;
   private String text;
   private InputScanner textScanner;
-  // Reuse the independent region input across successive searches and repeated region resets.
-  private InputScanner cachedRegionScanner;
-  private RegionClassSearch regionClassSearch;
-  private int cachedRegionStart;
-  private int cachedRegionEnd;
+  // Lazily allocated cold state for region views, replacement, and repeated-find tail memoization.
+  private MatcherAuxState aux;
   private int[] groups;
-  private int[] matchOffsets;
   private boolean hasMatch;
   private ResultStatus resultStatus = ResultStatus.RESET_NO_ATTEMPT;
   private int searchFrom;
@@ -127,7 +123,6 @@ public final class Matcher implements MatchResult {
   private int previousMatchEnd;
   // Fixed for the whole attempt, including narrowed searches and capture extraction.
   private int operationPreviousMatchEnd;
-  private int appendPos;
   private boolean transparentBounds;
   private boolean anchoringBounds = true;
   private int regionStart;
@@ -487,16 +482,12 @@ public final class Matcher implements MatchResult {
   // Reused matchers retain this signal across reset() and usePattern().
   private boolean findBoundsObserved;
 
-  /** Opaque input view retained only until the current region match is consumed or discarded. */
-  private InputScanner deferredRegionScanner;
-
-  private int deferredRegionOffset;
-
   /**
-   * Whether the current String replacement requires inner captures during exact fallback search.
-   * Scoped to that invocation; historical consumption belongs to the Pattern, not this matcher.
+   * Whether the current match has deferred captures inside an independent region view stored in
+   * {@link MatcherAuxState#deferredRegionScanner}. Kept inline so {@link
+   * #clearDeferredCaptureState()} touches no cold-state fields on zero-allocation paths.
    */
-  private boolean replacementNeedsCaptures;
+  private boolean deferredInRegion;
 
   /**
    * Cached DFA references to avoid repeated per-thread cache lookups in find-all loops. Populated
@@ -678,6 +669,30 @@ public final class Matcher implements MatchResult {
     clearDeferredCaptureState();
   }
 
+  private MatcherAuxState aux() {
+    MatcherAuxState state = aux;
+    if (state == null) {
+      state = new MatcherAuxState();
+      aux = state;
+    }
+    return state;
+  }
+
+  /** Returns the lazily allocated cold-state holder without allocating it, for tests. */
+  MatcherAuxState auxState() {
+    return aux;
+  }
+
+  private int appendPos() {
+    MatcherAuxState state = aux;
+    return state != null ? state.appendPos : 0;
+  }
+
+  private boolean replacementNeedsCaptures() {
+    MatcherAuxState state = aux;
+    return state != null && state.replacementNeedsCaptures;
+  }
+
   private void clearDeferredCaptureState() {
     capturesResolved = true;
     groupZeroResolved = true;
@@ -685,12 +700,14 @@ public final class Matcher implements MatchResult {
     deferredMatchEnd = 0;
     deferredEndMatch = false;
     deferredFind = false;
-    deferredRegionScanner = null;
-    deferredRegionOffset = 0;
+    deferredInRegion = false;
   }
 
   private void resetReplacementState() {
-    appendPos = 0;
+    MatcherAuxState state = aux;
+    if (state != null) {
+      state.appendPos = 0;
+    }
   }
 
   private void resetWindowBackoff() {
@@ -747,8 +764,9 @@ public final class Matcher implements MatchResult {
     if (inputSequence != null) {
       if (!(inputSequence instanceof String)) {
         textScanner = null;
-        cachedRegionScanner = null;
-        regionClassSearch = null;
+        if (aux != null) {
+          aux.invalidateInputViews();
+        }
         graphemeContextInput = null;
         graphemeContext = null;
       }
@@ -770,8 +788,11 @@ public final class Matcher implements MatchResult {
   }
 
   private void invalidatePatternCaches() {
-    clearFindTail();
-    regionClassSearch = null;
+    MatcherAuxState state = aux;
+    if (state != null) {
+      state.clearFindTail();
+      state.regionClassSearch = null;
+    }
     resetWindowBackoff();
     threadCache = null;
     cachedForwardFirstMatchDfa = null;
@@ -800,8 +821,9 @@ public final class Matcher implements MatchResult {
 
   private void invalidateInputDependentCaches() {
     textScanner = null;
-    cachedRegionScanner = null;
-    regionClassSearch = null;
+    if (aux != null) {
+      aux.invalidateInputViews();
+    }
     bitStateBorrowed = false;
     cachedBitState = null;
     bitStateResult = null;
@@ -1351,6 +1373,9 @@ public final class Matcher implements MatchResult {
   }
 
   private boolean literalRegionMatches(String literal, int offset, int length) {
+    if (offset < 0 || offset > text.length() - length) {
+      return false;
+    }
     if (parentPattern.literalUnicodeFold()) {
       return Utf16.regionMatchesUnicodeIgnoreCase(text, offset, literal);
     }
@@ -2167,35 +2192,17 @@ public final class Matcher implements MatchResult {
   private int findBitStateEndBound;
   private long findBitStateWork;
   private int findNativeScanUnits;
-  // Per-search counters above decide whether overlap warrants tracking across searches.
-  private FindTailState findTailState;
-
-  private static final class FindTailState {
-    private FindTailMemo memo;
-    private int end;
-    private long debt;
-    private byte shortMemoSearches;
-    private boolean retryUsed;
-
-    private void discardMemo() {
-      memo = null;
-      end = 0;
-      debt = 0;
-      shortMemoSearches = 0;
-    }
-  }
 
   private void clearFindTail() {
-    FindTailState state = findTailState;
-    if (state != null && (state.end != 0 || state.retryUsed)) {
-      // Retain the small holder so a reset followed by another overlap can reuse it.
-      state.retryUsed = false;
-      state.discardMemo();
+    MatcherAuxState state = aux;
+    if (state != null) {
+      state.clearFindTail();
     }
   }
 
   private boolean hasFindTailMemo() {
-    return findTailState != null && findTailState.memo != null;
+    MatcherAuxState state = aux;
+    return state != null && state.findTailMemo != null;
   }
 
   private void startFindWork(int start) {
@@ -2207,7 +2214,8 @@ public final class Matcher implements MatchResult {
   }
 
   private int findInputOffset(InputScanner scanner) {
-    return scanner == cachedRegionScanner ? regionStart : 0;
+    MatcherAuxState state = aux;
+    return state != null && scanner == state.regionScanner ? regionStart : 0;
   }
 
   private void recordFindScanEnd(InputScanner scanner, int end) {
@@ -2274,40 +2282,38 @@ public final class Matcher implements MatchResult {
     if (excess <= 0) {
       return;
     }
-    FindTailState state = findTailState;
-    if (state == null) {
-      state = new FindTailState();
-      findTailState = state;
-    }
-    if (state.memo == null) {
-      if (state.end - end <= FIND_LOOKAHEAD_LIMIT) {
-        state.debt = 0;
+    MatcherAuxState state = aux();
+    if (state.findTailMemo == null) {
+      if (state.findTailEnd - end <= FIND_LOOKAHEAD_LIMIT) {
+        state.findTailDebt = 0;
       }
-      state.debt += excess;
+      state.findTailDebt += excess;
       long budget =
-          (long) weight * (dfaEligible ? DFA_TAIL_OVERLAPS : 1) * Math.max(tail, state.end - end);
-      if (state.debt >= budget) {
-        state.memo = new FindTailMemo(parentPattern.nfaProg(prog), regionEnd - regionStart);
+          (long) weight
+              * (dfaEligible ? DFA_TAIL_OVERLAPS : 1)
+              * Math.max(tail, state.findTailEnd - end);
+      if (state.findTailDebt >= budget) {
+        state.findTailMemo = new FindTailMemo(parentPattern.nfaProg(prog), regionEnd - regionStart);
       }
     }
-    state.end = Math.max(state.end, scanEnd);
+    state.findTailEnd = Math.max(state.findTailEnd, scanEnd);
   }
 
   /** Keeps the memo only while the next candidate is inside the failed tail. */
   private boolean keepFindTailMemoFor(InputScanner scanner, int start) {
-    FindTailState state = findTailState;
-    if (state == null || state.memo == null) {
+    MatcherAuxState state = aux;
+    if (state == null || state.findTailMemo == null) {
       return false;
     }
-    if (start + findInputOffset(scanner) >= state.end) {
-      state.discardMemo();
+    if (start + findInputOffset(scanner) >= state.findTailEnd) {
+      state.discardFindTailMemo();
       return false;
     }
-    if (!state.retryUsed && state.shortMemoSearches >= 2) {
+    if (!state.findTailRetryUsed && state.shortMemoSearches >= 2) {
       // Let the usual engines resume. This can restart a long scan, so spend at most
       // one retry across the entire sequence, even if a later tail activates the memo.
-      state.retryUsed = true;
-      state.discardMemo();
+      state.findTailRetryUsed = true;
+      state.discardFindTailMemo();
       return false;
     }
     return true;
@@ -2384,8 +2390,7 @@ public final class Matcher implements MatchResult {
     } finally {
       if (regionSubstituted) {
         if (hasMatch && !capturesResolved) {
-          deferredRegionScanner = activeScanner();
-          deferredRegionOffset = regionStart;
+          deferRegionCaptures();
         }
         text = savedText;
         textScanner = savedTextScanner;
@@ -2400,6 +2405,13 @@ public final class Matcher implements MatchResult {
       }
       fullTextRegionContext = false;
     }
+  }
+
+  private void deferRegionCaptures() {
+    MatcherAuxState state = aux();
+    state.deferredRegionScanner = activeScanner();
+    state.deferredRegionOffset = regionStart;
+    deferredInRegion = true;
   }
 
   private boolean needsFullTextRegionContext(boolean regionActive) {
@@ -2418,21 +2430,22 @@ public final class Matcher implements MatchResult {
 
   /** Installs one independent input view for every opaque region operation. */
   private void useRegionInput(InputScanner savedScanner) {
-    if (cachedRegionScanner == null
-        || cachedRegionStart != regionStart
-        || cachedRegionEnd != regionEnd) {
-      cachedRegionScanner =
+    MatcherAuxState state = aux();
+    if (state.regionScanner == null
+        || state.regionScannerStart != regionStart
+        || state.regionScannerEnd != regionEnd) {
+      state.regionScanner =
           text != null
               ? new StringRegionInputScanner(text, regionStart, regionEnd)
               : ((Utf8InputScanner) savedScanner).slice(regionStart, regionEnd);
-      cachedRegionStart = regionStart;
-      cachedRegionEnd = regionEnd;
+      state.regionScannerStart = regionStart;
+      state.regionScannerEnd = regionEnd;
     }
     if (text != null) {
       // Raw String fast paths require zero-based storage; bounded paths use the scanner.
       text = null;
     }
-    textScanner = cachedRegionScanner;
+    textScanner = state.regionScanner;
   }
 
   /**
@@ -2519,12 +2532,13 @@ public final class Matcher implements MatchResult {
       EnginePathOptions options = enginePathOptions();
       RejectPrefilter rejection = parentPattern.findPlan().stringReject();
       if (options.charClassMatchFastPaths() && rejection != null) {
-        if (regionClassSearch == null) {
-          regionClassSearch = new RegionClassSearch();
+        MatcherAuxState state = aux();
+        if (state.regionClassSearch == null) {
+          state.regionClassSearch = new RegionClassSearch();
         }
         MatchStrategy strategy =
             rejection.regionCharClassRejectionStrategy(
-                scanner, searchFrom, regionEnd, regionClassSearch);
+                scanner, searchFrom, regionEnd, state.regionClassSearch);
         if (strategy != null) {
           diagnosticParticipation(strategy, StrategyRole.REJECT_PREFILTER);
           diagnosticBoundary(strategy);
@@ -2615,7 +2629,7 @@ public final class Matcher implements MatchResult {
         && !regionActive
         && diagnosticOperation == null
         && !findBoundsObserved
-        && !replacementNeedsCaptures
+        && !replacementNeedsCaptures()
         && !parentPattern.innerCapturesObserved()
         && options.lazyCaptureExtraction();
   }
@@ -2985,7 +2999,7 @@ public final class Matcher implements MatchResult {
     // use eager extraction.
     boolean lazyFallbackCaptures =
         independentInput
-            && !replacementNeedsCaptures
+            && !replacementNeedsCaptures()
             && !parentPattern.innerCapturesObserved()
             && !prog.hasGraphemeSemantics()
             && !prog.hasPreviousMatchEnd()
@@ -3690,7 +3704,7 @@ public final class Matcher implements MatchResult {
 
   private int previousMatchEndOnInput(InputScanner scanner) {
     // Region views use local coordinates; full-context engines retain input coordinates.
-    return operationPreviousMatchEnd - (scanner == cachedRegionScanner ? regionStart : 0);
+    return operationPreviousMatchEnd - findInputOffset(scanner);
   }
 
   private int[] searchNfa(
@@ -3719,8 +3733,8 @@ public final class Matcher implements MatchResult {
   }
 
   private int[] findWithTailMemo(InputScanner scanner, int start, int end, int nsubmatch) {
-    FindTailState state = findTailState;
-    FindTailMemo memo = state.memo;
+    MatcherAuxState state = aux;
+    FindTailMemo memo = state.findTailMemo;
     memo.beginSearch(regionStart - findInputOffset(scanner), start);
     int[] result =
         searchNfa(
@@ -4046,11 +4060,14 @@ public final class Matcher implements MatchResult {
   }
 
   @MaxBytecodeSize(
-      value = 430,
+      value = 480,
       reason = "Entry: replaceAll() and replaceFirst() dispatch, once per call.")
   private String replaceImpl(String replacement, int limit) {
     Objects.requireNonNull(replacement, "replacement");
     reset();
+    if (cannotMatchLength(text.length())) {
+      return text;
+    }
     if (!parentPattern.prog().anchorStart()) {
       // As in doFindCore, the end-anchored search runs before the whole-input reject prefilter: it
       // can reject from the end of the input, and when it proposes a start a match is likely, so
@@ -4106,8 +4123,10 @@ public final class Matcher implements MatchResult {
       }
     }
 
-    if (isFullyAnchoredOnePassPattern()) {
-      String anchoredOnePassResult = replaceAnchoredOnePass(replacement, limit > 1);
+    OnePass anchoredOnePass = fullyAnchoredOnePass();
+    if (anchoredOnePass != null) {
+      String anchoredOnePassResult =
+          replaceAnchoredOnePass(anchoredOnePass, replacement, limit > 1);
       if (anchoredOnePassResult != null) {
         return anchoredOnePassResult;
       }
@@ -4122,12 +4141,13 @@ public final class Matcher implements MatchResult {
     // Restart once so the authoritative fallback also replaces those earlier matches.
     reset();
     LazyTemplate template = replacementTemplate(replacement);
-    boolean savedRequirement = replacementNeedsCaptures;
-    replacementNeedsCaptures = template.needsCaptures();
+    MatcherAuxState state = aux();
+    boolean savedRequirement = state.replacementNeedsCaptures;
+    state.replacementNeedsCaptures = template.needsCaptures();
     try {
       return replaceFallback(replacement, limit, template);
     } finally {
-      replacementNeedsCaptures = savedRequirement;
+      state.replacementNeedsCaptures = savedRequirement;
     }
   }
 
@@ -4144,13 +4164,14 @@ public final class Matcher implements MatchResult {
     }
     ReplacementSegment[] compiledTemplate = template.get();
     boolean needsCaptures = template.needsCaptures();
+    MatcherAuxState state = aux();
     do {
       if (deferredFind || (needsCaptures && !groupZeroResolved)) {
         resolveMatchBounds();
       }
       int matchStart = groupZeroResolved ? groups[0] : deferredMatchStart;
       int matchEnd = groupZeroResolved ? groups[1] : deferredMatchEnd;
-      sb.append(text, appendPos, matchStart);
+      sb.append(text, state.appendPos, matchStart);
       if (needsCaptures) {
         applyReplacementTemplate(sb, compiledTemplate);
       } else {
@@ -4158,29 +4179,30 @@ public final class Matcher implements MatchResult {
         groups[1] = matchEnd;
         applyReplacementTemplate(sb, compiledTemplate);
       }
-      appendPos = matchEnd;
+      state.appendPos = matchEnd;
     } while (findAndRecordReplacementMatch());
     appendTail(sb);
     return sb.toString();
   }
 
   /**
-   * Returns whether the pattern itself admits {@link #replaceAnchoredOnePass}: OnePass-eligible and
-   * anchored at both ends. These are compile-time properties, so {@code replaceImpl} checks them
-   * before calling in and {@code replaceAnchoredOnePass} only checks the per-call conditions.
+   * Returns a strong reference to the OnePass automaton when the pattern admits {@link
+   * #replaceAnchoredOnePass}: anchored at both ends and OnePass-eligible. Checks anchoring first so
+   * partially anchored patterns do not build OnePass here.
    */
-  private boolean isFullyAnchoredOnePassPattern() {
+  private OnePass fullyAnchoredOnePass() {
     Prog prog = parentPattern.prog();
-    return parentPattern.canOnePassFind()
-        && prog.anchorStart()
-        && (prog.anchorEnd() || prog.dollarAnchorEnd());
+    if (!prog.anchorStart() || (!prog.anchorEnd() && !prog.dollarAnchorEnd())) {
+      return null;
+    }
+    return parentPattern.onePassForFind();
   }
 
-  /** Callers must first check {@link #isFullyAnchoredOnePassPattern()}. */
+  /** Callers must pass the non-null automaton returned by {@link #fullyAnchoredOnePass()}. */
   @MaxBytecodeSize(
       value = 460,
       reason = "Loop root: replacement over anchored one-pass matches, compiled on its own.")
-  private String replaceAnchoredOnePass(String replacement, boolean replaceAll) {
+  private String replaceAnchoredOnePass(OnePass onePass, String replacement, boolean replaceAll) {
     boolean regionActive = (regionStart != 0 || regionEnd != text.length());
     if (regionActive || searchFrom != 0) {
       return null;
@@ -4204,8 +4226,7 @@ public final class Matcher implements MatchResult {
     diagnosticParticipation(MatchStrategy.ONE_PASS, StrategyRole.CANDIDATE_VERIFICATION);
 
     InputScanner scanner = activeScanner();
-    int[] result =
-        parentPattern.onePass().search(scanner, 0, text.length(), false, numCaptures, groups);
+    int[] result = onePass.search(scanner, 0, text.length(), false, numCaptures, groups);
 
     if (result == null) {
       diagnosticBoundary(MatchStrategy.ONE_PASS);
@@ -4226,7 +4247,7 @@ public final class Matcher implements MatchResult {
     sb.append(text, 0, matchStart);
     applyReplacementTemplate(sb, template.get());
     sb.append(text, matchEnd, text.length());
-    appendPos = matchEnd;
+    aux().appendPos = matchEnd;
     if (replaceAll) {
       previousMatchEnd = matchEnd;
       applyFailedMatchResult();
@@ -4281,6 +4302,8 @@ public final class Matcher implements MatchResult {
     if (groups == null || groups.length < 2 * numCaptures) {
       groups = new int[2 * numCaptures];
     }
+    MatcherAuxState auxState = aux;
+    int[] matchOffsets = auxState.matchOffsets;
     applyDeferredMatchResult(matchOffsets[0], matchOffsets[1], numCaptures, true, false);
 
     LazyTemplate template = replacementTemplate(replacement);
@@ -4292,8 +4315,8 @@ public final class Matcher implements MatchResult {
     }
     FixedOffsetCaptures fixed =
         needsCaptures ? parentPattern.fixedOffsetCaptures() : FixedOffsetCaptures.NONE;
-    boolean useOnePass =
-        needsCaptures && !fixed.derivable(false) && parentPattern.canOnePassSubmatch();
+    OnePass onePass =
+        needsCaptures && !fixed.derivable(false) ? parentPattern.onePassForSubmatch() : null;
 
     int textLen = text.length();
     StringBuilder sb = new StringBuilder(textLen);
@@ -4319,13 +4342,10 @@ public final class Matcher implements MatchResult {
         } else {
           Arrays.fill(groups, 2, groups.length, -1);
           int[] resultGroups = null;
-          if (useOnePass) {
+          if (onePass != null) {
             // The DFA fixed this match's bounds; requiring the match to end there matches the exact
             // submatch contract and skips per-position match checks.
-            resultGroups =
-                parentPattern
-                    .onePass()
-                    .search(text, matchStart, matchEnd, true, numCaptures, groups);
+            resultGroups = onePass.search(text, matchStart, matchEnd, true, numCaptures, groups);
             if (resultGroups != null) {
               diagnosticCapture(MatchStrategy.ONE_PASS);
             }
@@ -4386,12 +4406,12 @@ public final class Matcher implements MatchResult {
     if (limit == 1) {
       applyDeferredMatchResult(
           firstMatchStart, firstMatchEnd, parentPattern.prog().numCaptures(), true, false);
-      this.appendPos = firstMatchEnd;
+      auxState.appendPos = firstMatchEnd;
     } else {
       applyFailedMatchResult();
       clearFindTail();
       previousMatchEnd = builderAppendPos;
-      this.appendPos = textLen;
+      auxState.appendPos = textLen;
       this.searchFrom = builderAppendPos;
     }
     diagnosticBoundary(MatchStrategy.DFA);
@@ -4422,9 +4442,9 @@ public final class Matcher implements MatchResult {
   }
 
   /**
-   * Finds the next replacement match from {@code cursor.pos} into {@link #matchOffsets}. Returns 1
-   * for a match, 0 when there are no more matches, and -1 when the DFA engines cannot decide and
-   * the caller must restart on the exact path.
+   * Finds the next replacement match from {@code cursor.pos} into {@link
+   * MatcherAuxState#matchOffsets}. Returns 1 for a match, 0 when there are no more matches, and -1
+   * when the DFA engines cannot decide and the caller must restart on the exact path.
    *
    * <p>Start acceleration matches {@link #doFindCore}: every replacement search runs the same start
    * accelerator and candidate verification as {@link #find()}, keeping one backoff budget across
@@ -4473,11 +4493,14 @@ public final class Matcher implements MatchResult {
     if (cursor.repeated) {
       prepareFindTailMemo(matchEnd);
     }
-    if (matchOffsets == null) {
-      matchOffsets = new int[2];
+    MatcherAuxState state = aux();
+    int[] offsets = state.matchOffsets;
+    if (offsets == null) {
+      offsets = new int[2];
+      state.matchOffsets = offsets;
     }
-    matchOffsets[0] = unpackStart(bounds);
-    matchOffsets[1] = matchEnd;
+    offsets[0] = unpackStart(bounds);
+    offsets[1] = matchEnd;
     return 1;
   }
 
@@ -4622,7 +4645,9 @@ public final class Matcher implements MatchResult {
 
     boolean isStartAnchored = parentPattern.prog().anchorStart();
     if (isStartAnchored) {
-      if (searchFrom > 0 || !literalRegionMatches(literal, 0, literal.length())) {
+      if (searchFrom > 0
+          || literal.length() > text.length()
+          || !literalRegionMatches(literal, 0, literal.length())) {
         if (accumulator != null) {
           accumulator.boundary(MatchStrategy.LITERAL);
         }
@@ -4642,7 +4667,7 @@ public final class Matcher implements MatchResult {
         sb.append(replacement);
       }
       int appendPosition = matchEnd;
-      this.appendPos = appendPosition;
+      aux().appendPos = appendPosition;
       sb.append(text, appendPosition, text.length());
       if (limit == 1) {
         if (groupCount() == 0) {
@@ -4793,7 +4818,7 @@ public final class Matcher implements MatchResult {
       return text;
     }
 
-    this.appendPos = appendPosition;
+    aux().appendPos = appendPosition;
     sb.append(text, appendPosition, text.length());
 
     if (limit == 1) {
@@ -4924,7 +4949,7 @@ public final class Matcher implements MatchResult {
       return text;
     }
 
-    this.appendPos = appendPos;
+    aux().appendPos = appendPos;
     sb.append(text, appendPos, textLen);
 
     if (limit == 1) {
@@ -4973,7 +4998,7 @@ public final class Matcher implements MatchResult {
       StringBuilder result = new StringBuilder(textLen + replacement.length());
       result.append(replacement);
       result.append(text, firstMatchEnd, textLen);
-      appendPos = firstMatchEnd;
+      aux().appendPos = firstMatchEnd;
       return result.toString();
     }
 
@@ -5000,7 +5025,7 @@ public final class Matcher implements MatchResult {
     }
     result.append(replacement);
 
-    appendPos = textLen;
+    aux().appendPos = textLen;
     previousMatchEnd = textLen;
     searchFrom = regionEnd + 1;
     applyFailedMatchResult();
@@ -5040,13 +5065,13 @@ public final class Matcher implements MatchResult {
     // IllegalArgumentException rolls back the partial output; other exceptions leave it in place.
     int restoreLength = sb.length();
     try {
-      sb.append(text, appendPos, start());
+      sb.append(text, appendPos(), start());
       appendReplacementBody(sb, replacement);
     } catch (IllegalArgumentException e) {
       sb.setLength(restoreLength);
       throw e;
     }
-    appendPos = end();
+    aux().appendPos = end();
     return this;
   }
 
@@ -5058,7 +5083,7 @@ public final class Matcher implements MatchResult {
    * @return the string builder
    */
   public StringBuilder appendTail(StringBuilder sb) {
-    sb.append(text, appendPos, text.length());
+    sb.append(text, appendPos(), text.length());
     return sb;
   }
 
@@ -5077,10 +5102,10 @@ public final class Matcher implements MatchResult {
     checkMatch();
     // Build into a temporary StringBuilder, then transfer to the StringBuffer.
     StringBuilder tmp = new StringBuilder();
-    tmp.append(text, appendPos, start());
+    tmp.append(text, appendPos(), start());
     appendReplacementBody(tmp, replacement);
     sb.append(tmp);
-    appendPos = end();
+    aux().appendPos = end();
     return this;
   }
 
@@ -5092,7 +5117,7 @@ public final class Matcher implements MatchResult {
    * @return the string buffer
    */
   public StringBuffer appendTail(StringBuffer sb) {
-    sb.append(text, appendPos, text.length());
+    sb.append(text, appendPos(), text.length());
     return sb;
   }
 
@@ -5251,7 +5276,9 @@ public final class Matcher implements MatchResult {
       clearCurrentResult();
     }
     invalidatePatternCaches();
-    replacementNeedsCaptures = false;
+    if (aux != null) {
+      aux.replacementNeedsCaptures = false;
+    }
     if (preservedGroupZero) {
       Pattern.diagnostics().onIntentionalDivergence(IntentionalDivergence.USE_PATTERN_GROUP_ZERO);
     }
@@ -5428,7 +5455,7 @@ public final class Matcher implements MatchResult {
         return;
       }
     }
-    if (deferredRegionScanner == null) {
+    if (!deferredInRegion) {
       resolveCapturesOnActiveInput();
     } else {
       resolveRegionCaptures();
@@ -5442,17 +5469,20 @@ public final class Matcher implements MatchResult {
   }
 
   private void resolveRegionCaptures() {
-    int offset = deferredRegionOffset;
-    if (!tryDeriveFixedOffsetCaptures(deferredRegionScanner instanceof Utf8InputScanner)) {
-      resolveCapturesOnInput(deferredRegionScanner);
+    MatcherAuxState state = aux;
+    InputScanner regionScanner = state.deferredRegionScanner;
+    int offset = state.deferredRegionOffset;
+    if (!tryDeriveFixedOffsetCaptures(regionScanner instanceof Utf8InputScanner)) {
+      resolveCapturesOnInput(regionScanner);
     }
     for (int i = 0; i < groups.length; i++) {
       if (groups[i] >= 0) {
         groups[i] += offset;
       }
     }
-    deferredRegionScanner = null;
-    deferredRegionOffset = 0;
+    deferredInRegion = false;
+    state.deferredRegionScanner = null;
+    state.deferredRegionOffset = 0;
   }
 
   private boolean tryDeriveFixedOffsetCaptures(boolean utf8) {
@@ -5483,22 +5513,21 @@ public final class Matcher implements MatchResult {
     // grapheme programs, and disabled OnePass options. Lazy quantifiers are allowed: OnePass must
     // end at deferredMatchEnd, and a one-pass program has at most one path to it.
     int[] result = null;
-    if (parentPattern.canOnePassSubmatch()) {
+    OnePass onePass = parentPattern.onePassForSubmatch();
+    if (onePass != null) {
       int ncap = 2 * Math.max(prog.numCaptures(), 1);
       if (onePassScratchCap == null || onePassScratchCap.length < ncap) {
         onePassScratchCap = new int[ncap];
       }
       result =
-          parentPattern
-              .onePass()
-              .search(
-                  scanner,
-                  deferredMatchStart,
-                  deferredMatchEnd,
-                  true,
-                  prog.numCaptures(),
-                  groups,
-                  onePassScratchCap);
+          onePass.search(
+              scanner,
+              deferredMatchStart,
+              deferredMatchEnd,
+              true,
+              prog.numCaptures(),
+              groups,
+              onePassScratchCap);
       if (result != null) {
         diagnosticCapture(MatchStrategy.ONE_PASS);
       }
@@ -5584,7 +5613,7 @@ public final class Matcher implements MatchResult {
     if (deferredEndMatch
         || deferredMatchEnd != scanner.length()
         || deferredMatchEnd - deferredMatchStart < 64
-        || (deferredRegionScanner == null && (transparentBounds || !anchoringBounds))
+        || (!deferredInRegion && (transparentBounds || !anchoringBounds))
         || !enginePathOptions().reverseDfa()
         || !canUseReverseDfa()) {
       return deferredMatchStart;
@@ -5946,6 +5975,9 @@ public final class Matcher implements MatchResult {
       value = 325,
       reason = "Inlining into Pattern.split lets a rejected input avoid allocating match state.")
   int findSplitPositions(int limit, SplitBuffer buffer) {
+    if (cannotMatchLength(text.length())) {
+      return 0;
+    }
     if (parentPattern.prog().hasPreviousMatchEnd()) {
       // Splitting must retain the previous match boundary between delimiter searches.
       while (find()) {
@@ -6033,6 +6065,9 @@ public final class Matcher implements MatchResult {
   }
 
   private int probeFirstSplitDelimiter(boolean incremental) {
+    if (cannotMatchLength(text.length())) {
+      return -1;
+    }
     if (parentPattern.prog().anchorStart()) {
       return END_ANCHORED_START_UNKNOWN;
     }
@@ -7096,8 +7131,13 @@ public final class Matcher implements MatchResult {
 
     @Override
     public boolean find(Matcher matcher, boolean regionActive) {
-      if (!matcher.parentPattern.canOnePassFind()
+      Pattern pattern = matcher.parentPattern;
+      if (!pattern.prog().anchorStart()
           || matcher.activeScanner().length() > matcher.onePassTextLimit()) {
+        return matcher.doFindCore(regionActive);
+      }
+      OnePass onePass = pattern.onePassForFind();
+      if (onePass == null) {
         return matcher.doFindCore(regionActive);
       }
       if (matcher.searchFrom > 0
@@ -7107,17 +7147,14 @@ public final class Matcher implements MatchResult {
       }
       matcher.diagnosticBoundary(MatchStrategy.ONE_PASS);
       int[] result =
-          matcher
-              .parentPattern
-              .onePass()
-              .search(
-                  matcher.activeScanner(),
-                  0,
-                  matcher.activeScanner().length(),
-                  false,
-                  numCaptures,
-                  matcher.groups);
-      if (result != null && matcher.parentPattern.numGroups() > 0) {
+          onePass.search(
+              matcher.activeScanner(),
+              0,
+              matcher.activeScanner().length(),
+              false,
+              numCaptures,
+              matcher.groups);
+      if (result != null && pattern.numGroups() > 0) {
         matcher.diagnosticCapture(MatchStrategy.ONE_PASS);
       }
       return matcher.applyFullMatchResult(result);
@@ -7130,11 +7167,11 @@ public final class Matcher implements MatchResult {
       }
       matcher.capturesResolved = true;
       Pattern pattern = matcher.parentPattern;
-      if (pattern.canOnePassPrimary()) {
+      OnePass onePass = pattern.onePassForPrimary();
+      if (onePass != null) {
         if (matcher.terminalPrefilterRejects(0)) {
           return matcher.applyFailedMatchResult();
         }
-        OnePass onePass = pattern.onePass();
         matcher.diagnosticBoundary(MatchStrategy.ONE_PASS);
         int[] result =
             matcher.text != null
@@ -7156,20 +7193,19 @@ public final class Matcher implements MatchResult {
       matcher.capturesResolved = true;
       Pattern pattern = matcher.parentPattern;
       Prog prog = pattern.prog();
-      if (pattern.canOnePassPrimary()
-          && !prog.hasGraphemeSemantics()
-          && !prog.anchorEnd()
-          && !prog.dollarAnchorEnd()) {
-        matcher.diagnosticBoundary(MatchStrategy.ONE_PASS);
-        OnePass onePass = pattern.onePass();
-        int[] result =
-            matcher.text != null
-                ? onePass.search(matcher.text, false, numCaptures, matcher.groups)
-                : onePass.search(matcher.activeScanner(), false, numCaptures, matcher.groups);
-        if (result != null && pattern.numGroups() > 0) {
-          matcher.diagnosticCapture(MatchStrategy.ONE_PASS);
+      if (!prog.hasGraphemeSemantics() && !prog.anchorEnd() && !prog.dollarAnchorEnd()) {
+        OnePass onePass = pattern.onePassForPrimary();
+        if (onePass != null) {
+          matcher.diagnosticBoundary(MatchStrategy.ONE_PASS);
+          int[] result =
+              matcher.text != null
+                  ? onePass.search(matcher.text, false, numCaptures, matcher.groups)
+                  : onePass.search(matcher.activeScanner(), false, numCaptures, matcher.groups);
+          if (result != null && pattern.numGroups() > 0) {
+            matcher.diagnosticCapture(MatchStrategy.ONE_PASS);
+          }
+          return matcher.applyFullMatchResult(result);
         }
-        return matcher.applyFullMatchResult(result);
       }
       return matcher.lookingAtCore();
     }

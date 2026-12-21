@@ -215,13 +215,19 @@ final class Ascii {
     return Math.min(a, b);
   }
 
-  /** Returns whether a string matches a pattern prefix ignoring ASCII case. */
+  /**
+   * Returns whether a string matches a pattern prefix ignoring ASCII case. Callers must ensure
+   * {@code offset >= 0 && offset <= text.length() - prefixLen} and {@code prefixLen <=
+   * prefix.length()}.
+   */
   static boolean regionMatchesIgnoreCase(String text, int offset, String prefix, int prefixLen) {
     return regionMatchesIgnoreCase(text, offset, prefix, 0, prefixLen);
   }
 
   /**
-   * Returns whether a string matches a pattern prefix ignoring ASCII case, starting from startFrom.
+   * Returns whether a string matches a pattern prefix ignoring ASCII case, starting from {@code
+   * startFrom}. Callers must ensure {@code offset >= 0 && offset <= text.length() - prefixLen} and
+   * {@code 0 <= startFrom <= prefixLen <= prefix.length()}.
    */
   static boolean regionMatchesIgnoreCase(
       String text, int offset, String prefix, int startFrom, int prefixLen) {
@@ -236,7 +242,11 @@ final class Ascii {
     return true;
   }
 
-  /** Returns whether a byte array matches a pattern prefix ignoring ASCII case. */
+  /**
+   * Returns whether a byte array matches a pattern prefix ignoring ASCII case. Callers must ensure
+   * {@code offset >= 0 && offset <= bytes.length - prefixLen} and {@code prefixLen <=
+   * prefix.length()}.
+   */
   static boolean regionMatchesIgnoreCase(byte[] bytes, int offset, String prefix, int prefixLen) {
     for (int i = 0; i < prefixLen; i++) {
       int b = bytes[offset + i] & 0xFF;
@@ -249,7 +259,10 @@ final class Ascii {
     return true;
   }
 
-  /** Returns whether a byte array matches an exact ASCII pattern prefix. */
+  /**
+   * Returns whether a byte array matches an exact ASCII pattern prefix. Callers must ensure {@code
+   * offset >= 0 && offset <= bytes.length - prefixLen} and {@code prefixLen <= prefix.length()}.
+   */
   static boolean regionMatches(byte[] bytes, int offset, String prefix, int prefixLen) {
     for (int i = 0; i < prefixLen; i++) {
       if ((bytes[offset + i] & 0xFF) != prefix.charAt(i)) {

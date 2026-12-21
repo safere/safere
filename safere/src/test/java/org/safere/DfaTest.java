@@ -2155,4 +2155,43 @@ class DfaTest {
       DfaInvariants.check(reverse);
     }
   }
+
+  @Test
+  void reverseDfaEmptyInputDoesNotPoisonEndOfTextSentinelCache() {
+    String regex = "(?m)^\\s*$";
+    for (boolean emptyFirst : new boolean[] {true, false}) {
+      Dfa reverse = Pattern.compile(regex).reverseDfa();
+      assertThat(reverse).isNotNull();
+
+      for (InputScanner[] pair :
+          new InputScanner[][] {
+            {new StringInputScanner(""), new StringInputScanner("\r")},
+            {new Utf8InputScanner("".getBytes(UTF_8)), new Utf8InputScanner("\r".getBytes(UTF_8))},
+            {new StringRegionInputScanner("xx", 1, 1), new StringRegionInputScanner("x\rx", 1, 2)}
+          }) {
+        InputScanner empty = pair[0];
+        InputScanner cr = pair[1];
+        if (emptyFirst) {
+          Dfa.SearchResult emptyResult = reverse.doSearchReverse(empty, 0, 0, true, true);
+          assertThat(emptyResult).isNotNull();
+          assertThat(emptyResult.matched()).isFalse();
+
+          Dfa.SearchResult crResult = reverse.doSearchReverse(cr, 1, 0, true, true);
+          assertThat(crResult).isNotNull();
+          assertThat(crResult.matched()).isTrue();
+          assertThat(crResult.pos()).isZero();
+        } else {
+          Dfa.SearchResult crResult = reverse.doSearchReverse(cr, 1, 0, true, true);
+          assertThat(crResult).isNotNull();
+          assertThat(crResult.matched()).isTrue();
+          assertThat(crResult.pos()).isZero();
+
+          Dfa.SearchResult emptyResult = reverse.doSearchReverse(empty, 0, 0, true, true);
+          assertThat(emptyResult).isNotNull();
+          assertThat(emptyResult.matched()).isFalse();
+        }
+        DfaInvariants.check(reverse);
+      }
+    }
+  }
 }

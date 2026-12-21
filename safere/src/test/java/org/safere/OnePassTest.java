@@ -463,14 +463,14 @@ class OnePassTest {
         probes.add(0);
         probes.add(Character.MAX_CODE_POINT);
         for (int id = 0; id < prog.size(); id++) {
-          Inst inst = prog.inst(id);
-          if (inst.op == InstOp.CHAR_CLASS) {
-            for (int endpoint : inst.ranges) {
+          int op = prog.opCode(id);
+          if (op == InstOp.OP_CHAR_CLASS) {
+            for (int endpoint : prog.charClassRanges(id)) {
               addEndpointProbes(probes, endpoint);
             }
-          } else if (inst.op == InstOp.CHAR_RANGE) {
-            addEndpointProbes(probes, inst.lo);
-            addEndpointProbes(probes, inst.hi);
+          } else if (op == InstOp.OP_CHAR_RANGE) {
+            addEndpointProbes(probes, prog.charRangeLo(id));
+            addEndpointProbes(probes, prog.charRangeHi(id));
           }
         }
         for (int cp : probes) {
@@ -876,6 +876,521 @@ class OnePassTest {
             .as("%s group(%d) /%s/ on \"%s\"", op, g, regex, text)
             .isEqualTo(expected.group(g));
       }
+    }
+
+    @Test
+    void terminalMatchEarlyExitsAndStrippedDollarAgreeWithNfa() {
+      // Terminal patterns (no match state has an outgoing transition) take the terminal fast path
+      // regardless of endMatch; non-terminal patterns take it for endMatch=true or stripped $
+      // without a trailing line terminator, and fall back to generic search otherwise.
+      List<String> terminalPatterns =
+          List.of("", "(a)bc", "^b*x(?:(?<retained>a)?b)*y", "(a)\\bb", "(a)\\b", "(a)b$");
+      List<String> nonTerminalPatterns =
+          List.of(
+              "^[a-zA-Z0-9_.-]+$", "^([a-zA-Z]+)://([^:/]+):([0-9]+)$", "^a+$", "^a+\\z", "^a+");
+
+      for (String regex : terminalPatterns) {
+        OnePass onePass = build(regex);
+        assertThat(onePass).as("/%s/ should be one-pass", regex).isNotNull();
+        assertThat(onePass.hasNonTerminalMatch())
+            .as("/%s/ should have only terminal matches", regex)
+            .isFalse();
+      }
+      for (String regex : nonTerminalPatterns) {
+        OnePass onePass = build(regex);
+        assertThat(onePass).as("/%s/ should be one-pass", regex).isNotNull();
+        assertThat(onePass.hasNonTerminalMatch())
+            .as("/%s/ should have a non-terminal match", regex)
+            .isTrue();
+      }
+
+      List<String> allPatterns = new ArrayList<>(terminalPatterns);
+      allPatterns.addAll(nonTerminalPatterns);
+      List<String> inputs =
+          List.of(
+              "",
+              "a",
+              "aa",
+              "aa\n",
+              "aa\r\n",
+              "ab",
+              "ab!",
+              "ab\n",
+              "ab\r\n",
+              "abc",
+              "abcd",
+              "ax",
+              "bx",
+              "bbbbxabbby",
+              "bbbbxabbbyZZ",
+              "bbbbxabbbz",
+              "https://example.com:8080",
+              "https://example.com:8080\n",
+              "https://example.com:8080\r\n",
+              "https://example.com:8080/extra",
+              "abc_123-456.789",
+              "abc_123-456.789\n",
+              "abc_123-456.789\r\n",
+              "abc_123!789");
+
+      for (String regex : allPatterns) {
+        Prog prog = Compiler.compile(Parser.parse(regex, ParseFlags.LIKE_PERL));
+        OnePass onePass = OnePass.build(prog);
+        assertThat(onePass).as("/%s/ should be one-pass", regex).isNotNull();
+
+        for (String text : inputs) {
+          byte[] rawUtf8 = text.getBytes(UTF_8);
+          byte[] paddedUtf8 = new byte[rawUtf8.length + 6];
+          paddedUtf8[0] = 'P';
+          paddedUtf8[1] = 'Q';
+          paddedUtf8[2] = '\n';
+          System.arraycopy(rawUtf8, 0, paddedUtf8, 3, rawUtf8.length);
+          paddedUtf8[3 + rawUtf8.length] = '\r';
+          paddedUtf8[4 + rawUtf8.length] = '\n';
+          paddedUtf8[5 + rawUtf8.length] = 'Z';
+
+          List<InputScanner> scanners =
+              List.of(
+                  new StringInputScanner(text),
+                  new Utf8InputScanner(rawUtf8),
+                  new Utf8InputScanner(paddedUtf8, 3, rawUtf8.length),
+                  new StringRegionInputScanner("P\n" + text + "\r\nZ", 2, 2 + text.length()));
+
+          for (InputScanner scanner : scanners) {
+            int len = scanner.length();
+            for (boolean endMatch : new boolean[] {false, true}) {
+              for (int nsub : new int[] {1, prog.numCaptures()}) {
+                int[] reuse = new int[2 * Math.max(nsub, 1)];
+                int[] scratch = new int[2 * Math.max(nsub, 1)];
+                int[] actual = onePass.search(scanner, 0, len, endMatch, nsub, reuse, scratch);
+                int[] expected =
+                    Nfa.search(
+                        prog,
+                        scanner,
+                        0,
+                        len,
+                        len,
+                        0,
+                        Nfa.Anchor.ANCHORED,
+                        endMatch ? Nfa.MatchKind.FULL_MATCH : Nfa.MatchKind.FIRST_MATCH,
+                        nsub,
+                        null);
+                assertThat(actual)
+                    .as(
+                        "/%s/ on \"%s\" (%s, endMatch=%s, nsub=%d)",
+                        regex, text, scanner.getClass().getSimpleName(), endMatch, nsub)
+                    .isEqualTo(expected);
+              }
+            }
+          }
+        }
+      }
+
+      // Bounded endPos < length on a stripped-$ non-terminal pattern with and without trailing \n.
+      Prog urlProg =
+          Compiler.compile(Parser.parse("^([a-zA-Z]+)://([^:/]+):([0-9]+)$", ParseFlags.LIKE_PERL));
+      OnePass urlOnePass = OnePass.build(urlProg);
+      assertThat(urlOnePass).isNotNull();
+      assertThat(urlOnePass.hasNonTerminalMatch()).isTrue();
+      int[] expectedUrl = new int[] {0, 11, 0, 5, 8, 9, 10, 11};
+      for (String text : List.of("https://a:1\n", "https://a:1\r\n")) {
+        byte[] raw = text.getBytes(UTF_8);
+        for (InputScanner scanner :
+            List.of(new StringInputScanner(text), new Utf8InputScanner(raw))) {
+          assertThat(urlOnePass.search(scanner, 0, 11, false, urlProg.numCaptures()))
+              .isEqualTo(expectedUrl);
+          assertThat(urlOnePass.search(scanner, 0, 11, true, urlProg.numCaptures()))
+              .isEqualTo(expectedUrl);
+          assertThat(urlOnePass.search(scanner, 0, scanner.length(), false, urlProg.numCaptures()))
+              .isEqualTo(expectedUrl);
+          assertThat(urlOnePass.search(scanner, 0, scanner.length(), true, urlProg.numCaptures()))
+              .isNull();
+        }
+      }
+      for (InputScanner scanner :
+          List.of(
+              new StringInputScanner("https://a:1\n\r\n"),
+              new Utf8InputScanner("https://a:1\n\r\n".getBytes(UTF_8)))) {
+        assertThat(urlOnePass.search(scanner, 0, 12, false, urlProg.numCaptures())).isNull();
+      }
+      for (InputScanner scanner :
+          List.of(
+              new StringInputScanner("https://a:1\r\n"),
+              new Utf8InputScanner("https://a:1\r\n".getBytes(UTF_8)))) {
+        assertThat(urlOnePass.search(scanner, 0, 12, false, urlProg.numCaptures()))
+            .isEqualTo(expectedUrl);
+      }
+
+      // Lazy one-pass full-match capture extraction (endMatch=true) on String and sliced UTF-8.
+      String lazyRegex = "^b*x(?:(?<retained>a)?b)*?y";
+      Prog lazyProg = Compiler.compile(Parser.parse(lazyRegex, ParseFlags.LIKE_PERL));
+      OnePass lazyOnePass = OnePass.build(lazyProg);
+      assertThat(lazyOnePass).isNotNull();
+      assertThat(lazyOnePass.hasNonTerminalMatch()).isFalse();
+      for (String text : List.of("xabbby", "bbbbxabbby", "bbbbxbbby", "bbbbxabbbz")) {
+        byte[] raw = text.getBytes(UTF_8);
+        byte[] padded = new byte[raw.length + 4];
+        System.arraycopy(raw, 0, padded, 2, raw.length);
+        for (InputScanner scanner :
+            List.of(new StringInputScanner(text), new Utf8InputScanner(padded, 2, raw.length))) {
+          int[] actual = lazyOnePass.search(scanner, true, lazyProg.numCaptures());
+          int[] expected =
+              Nfa.search(
+                  lazyProg,
+                  scanner,
+                  0,
+                  scanner.length(),
+                  scanner.length(),
+                  0,
+                  Nfa.Anchor.ANCHORED,
+                  Nfa.MatchKind.FULL_MATCH,
+                  lazyProg.numCaptures(),
+                  null);
+          assertThat(actual)
+              .as("lazy /%s/ on \"%s\" (%s)", lazyRegex, text, scanner.getClass().getSimpleName())
+              .isEqualTo(expected);
+        }
+      }
+    }
+
+    @Test
+    void latin1BoundariesAndSlowTransitionsAgreeWithNfa() {
+      List<String> patterns =
+          List.of(
+              "^([\\x80-\\xff]+):([\\x00-\\x7f]+)$",
+              "^(\\u00e9+)\\u00ff([\\u0080-\\u00ff]*)\\u0100$",
+              "^(?i)caf\\u00e9(\\u00ff+)$",
+              "^[^\\u00ff]+\\u00ff$",
+              "^\\x7f(\\x80+)\\xff$");
+      List<String> inputs =
+          List.of(
+              "\u0080\u00e9\u00ff:abc\u007f",
+              "\u0080\u00ff:abc\u0080",
+              "\u00e9\u00e9\u00ff\u0080\u00fe\u0100",
+              "\u00e9\u00ff\u0100",
+              "\u00e9\u00ff\u0101",
+              "CAF\u00c9\u00ff\u00ff",
+              "caf\u00e9\u00ff",
+              "abc\u0080\u00fe\u00ff",
+              "abc\u00ffdef",
+              "\u007f\u0080\u0080\u00ff",
+              "\u007f\u007f\u00ff");
+
+      for (String regex : patterns) {
+        Prog prog = Compiler.compile(Parser.parse(regex, ParseFlags.LIKE_PERL));
+        OnePass onePass = OnePass.build(prog);
+        assertThat(onePass).as("/%s/ should be one-pass", regex).isNotNull();
+
+        for (String text : inputs) {
+          byte[] utf8 = text.getBytes(UTF_8);
+          byte[] padded = new byte[utf8.length + 4];
+          padded[0] = (byte) 0xC3;
+          padded[1] = (byte) 0xA9;
+          System.arraycopy(utf8, 0, padded, 2, utf8.length);
+          for (InputScanner scanner :
+              List.of(
+                  new StringInputScanner(text),
+                  new Utf8InputScanner(utf8),
+                  new Utf8InputScanner(padded, 2, utf8.length))) {
+            for (boolean endMatch : new boolean[] {false, true}) {
+              int[] actual = onePass.search(scanner, endMatch, prog.numCaptures());
+              int[] expected =
+                  Nfa.search(
+                      prog,
+                      scanner,
+                      0,
+                      scanner.length(),
+                      scanner.length(),
+                      0,
+                      Nfa.Anchor.ANCHORED,
+                      endMatch ? Nfa.MatchKind.FULL_MATCH : Nfa.MatchKind.FIRST_MATCH,
+                      prog.numCaptures(),
+                      null);
+              assertThat(actual)
+                  .as(
+                      "Latin-1 /%s/ on \"%s\" (%s, endMatch=%s)",
+                      regex, text, scanner.getClass().getSimpleName(), endMatch)
+                  .isEqualTo(expected);
+            }
+          }
+        }
+      }
+    }
+
+    @Test
+    void surrogateAndNonAsciiTransitionsAcrossSlowActionsAgreeWithNfa() {
+      List<String> patterns =
+          List.of(
+              "^([a-z]*)(\uD83D\uDE00+)([a-z]*)$",
+              "^a*(\u4E2D+)b*$",
+              "^(\\p{L}+):([^:]+)$",
+              "(?U)\\b([\\p{L}]+)\\b",
+              "^([a-z]+)\\uD83D\\uDE00([0-9]+)",
+              "^a(.)b$");
+      List<String> inputs =
+          List.of(
+              "ab\uD83D\uDE00\uD83D\uDE00cd",
+              "\uD83D\uDE00",
+              "ab\uD83D\uDE00!",
+              "aaa\u4E2D\u4E2Dbbb",
+              "\u4E2D",
+              "caf\u00e9:\uD83D\uDE00\u4E2D!",
+              "\u4E2D\u6587:\u00e9",
+              "привет",
+              "привет!",
+              "abc\uD83D\uDE00123",
+              "abc\uD83D\uDE00123\u4E2D",
+              "a\uD83D\uDE00b",
+              "a\u4E2Db",
+              "a\u00e9b",
+              "a\uD800b",
+              "a\uDC00b",
+              "a\uD83Db");
+
+      for (String regex : patterns) {
+        Prog prog = Compiler.compile(Parser.parse(regex, ParseFlags.LIKE_PERL));
+        OnePass onePass = OnePass.build(prog);
+        assertThat(onePass).as("/%s/ should be one-pass", regex).isNotNull();
+
+        for (String text : inputs) {
+          boolean hasLoneSurrogate =
+              text.indexOf('\uD800') >= 0 || text.indexOf('\uDC00') >= 0 || text.equals("a\uD83Db");
+          List<InputScanner> scanners = new ArrayList<>();
+          scanners.add(new StringInputScanner(text));
+          scanners.add(new StringRegionInputScanner("X" + text + "Y", 1, 1 + text.length()));
+          if (!hasLoneSurrogate) {
+            byte[] utf8 = text.getBytes(UTF_8);
+            byte[] padded = new byte[utf8.length + 4];
+            System.arraycopy(utf8, 0, padded, 2, utf8.length);
+            scanners.add(new Utf8InputScanner(utf8));
+            scanners.add(new Utf8InputScanner(padded, 2, utf8.length));
+          }
+
+          for (InputScanner scanner : scanners) {
+            for (boolean endMatch : new boolean[] {false, true}) {
+              int[] actual = onePass.search(scanner, endMatch, prog.numCaptures());
+              int[] expected =
+                  Nfa.search(
+                      prog,
+                      scanner,
+                      0,
+                      scanner.length(),
+                      scanner.length(),
+                      0,
+                      Nfa.Anchor.ANCHORED,
+                      endMatch ? Nfa.MatchKind.FULL_MATCH : Nfa.MatchKind.FIRST_MATCH,
+                      prog.numCaptures(),
+                      null);
+              assertThat(actual)
+                  .as(
+                      "non-ASCII /%s/ on \"%s\" (%s, endMatch=%s)",
+                      regex, text, scanner.getClass().getSimpleName(), endMatch)
+                  .isEqualTo(expected);
+            }
+          }
+        }
+      }
+
+      // Bounded endPos splitting a surrogate pair (String) or multi-byte sequence (UTF-8).
+      Prog dotProg = Compiler.compile(Parser.parse(".", ParseFlags.LIKE_PERL));
+      OnePass dotOnePass = OnePass.build(dotProg);
+      assertThat(dotOnePass).isNotNull();
+      assertThat(dotOnePass.hasNonTerminalMatch()).isFalse();
+      assertThat(dotOnePass.search("\uD83D\uDE00", 0, 1, false, 1)).containsExactly(0, 1);
+      assertThat(dotOnePass.search("\uD83D\uDE00", 0, 1, true, 1)).containsExactly(0, 1);
+      Utf8InputScanner splitUtf8 = new Utf8InputScanner("\u00e9".getBytes(UTF_8));
+      assertThat(dotOnePass.search(splitUtf8, 0, 1, false, 1)).isNull();
+      assertThat(dotOnePass.search(splitUtf8, 0, 1, true, 1)).isNull();
+    }
+
+    @Test
+    void maxCaptureGroupRegister31SignBitWorksInTerminalLoops() {
+      // 15 user groups + group 0 = 16 groups (registers 0..31); trailing literal places reg 31
+      // (bit 31, making int capMask negative) on the 'z' slow transition inside the terminal loops.
+      String regex = "(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)(l)(m)(n)(o)z";
+      String text = "abcdefghijklmnoz";
+      Prog prog = Compiler.compile(Parser.parse(regex, ParseFlags.LIKE_PERL));
+      OnePass onePass = OnePass.build(prog);
+      assertThat(onePass).isNotNull();
+      assertThat(onePass.hasNonTerminalMatch()).isFalse();
+      for (InputScanner scanner :
+          List.of(new StringInputScanner(text), new Utf8InputScanner(text.getBytes(UTF_8)))) {
+        for (boolean endMatch : new boolean[] {false, true}) {
+          int[] actual = onePass.search(scanner, endMatch, prog.numCaptures());
+          int[] expected =
+              Nfa.search(
+                  prog,
+                  scanner,
+                  0,
+                  scanner.length(),
+                  scanner.length(),
+                  0,
+                  Nfa.Anchor.ANCHORED,
+                  endMatch ? Nfa.MatchKind.FULL_MATCH : Nfa.MatchKind.FIRST_MATCH,
+                  prog.numCaptures(),
+                  null);
+          assertThat(actual)
+              .as("reg 31 (%s, endMatch=%s)", scanner.getClass().getSimpleName(), endMatch)
+              .isEqualTo(expected);
+          assertThat(actual[30]).isEqualTo(14);
+          assertThat(actual[31]).isEqualTo(15);
+        }
+      }
+    }
+
+    @Test
+    void terminalStrippedDollarLineTerminatorsAndUnixLinesAgreeWithNfa() {
+      List<String> patterns = List.of("^(a)$", "(?d)^(a)$", "(?d)^a\\r$", "^(a)b$");
+      List<String> inputs =
+          List.of(
+              "a",
+              "a\n",
+              "a\r",
+              "a\r\n",
+              "a\u0085",
+              "a\u2028",
+              "a\u2029",
+              "ab",
+              "ab\n",
+              "ab\r",
+              "ab\r\n",
+              "ab\u0085",
+              "ab\u2028",
+              "ab\u2029");
+      for (String regex : patterns) {
+        Prog prog = Compiler.compile(Parser.parse(regex, ParseFlags.LIKE_PERL));
+        OnePass onePass = OnePass.build(prog);
+        assertThat(onePass).isNotNull();
+        assertThat(onePass.hasNonTerminalMatch()).isFalse();
+        for (String text : inputs) {
+          byte[] raw = text.getBytes(UTF_8);
+          byte[] padded = new byte[raw.length + 4];
+          System.arraycopy(raw, 0, padded, 2, raw.length);
+          for (InputScanner scanner :
+              List.of(
+                  new StringInputScanner(text),
+                  new Utf8InputScanner(raw),
+                  new Utf8InputScanner(padded, 2, raw.length))) {
+            for (boolean endMatch : new boolean[] {false, true}) {
+              int[] actual = onePass.search(scanner, endMatch, prog.numCaptures());
+              int[] expected =
+                  Nfa.search(
+                      prog,
+                      scanner,
+                      0,
+                      scanner.length(),
+                      scanner.length(),
+                      0,
+                      Nfa.Anchor.ANCHORED,
+                      endMatch ? Nfa.MatchKind.FULL_MATCH : Nfa.MatchKind.FIRST_MATCH,
+                      prog.numCaptures(),
+                      null);
+              assertThat(actual)
+                  .as(
+                      "terminal $ /%s/ on \"%s\" (%s, endMatch=%s)",
+                      regex, text, scanner.getClass().getSimpleName(), endMatch)
+                  .isEqualTo(expected);
+            }
+          }
+        }
+      }
+    }
+
+    @Test
+    void malformedUtf8AndSlicedSubrangesRespectSliceBounds() {
+      // Malformed UTF-8 bytes hit b < 0 -> stepNonAsciiUtf8 -> U+FFFD and agree with NFA.
+      byte[] malformed = new byte[] {'a', (byte) 0xFF, (byte) 0xC3, (byte) 0x80, 'b'};
+      byte[] paddedMalformed = new byte[malformed.length + 4];
+      paddedMalformed[0] = 'X';
+      paddedMalformed[1] = (byte) 0xFF;
+      System.arraycopy(malformed, 0, paddedMalformed, 2, malformed.length);
+      paddedMalformed[2 + malformed.length] = (byte) 0xC3;
+      paddedMalformed[3 + malformed.length] = (byte) 0xA9;
+
+      for (String regex : List.of("^a(\uFFFD+)b$", "^a([^b]+)b$", "^a(.)")) {
+        Prog prog = Compiler.compile(Parser.parse(regex, ParseFlags.LIKE_PERL));
+        OnePass onePass = OnePass.build(prog);
+        assertThat(onePass).isNotNull();
+        for (InputScanner scanner :
+            List.of(
+                new Utf8InputScanner(malformed),
+                new Utf8InputScanner(paddedMalformed, 2, malformed.length))) {
+          for (boolean endMatch : new boolean[] {false, true}) {
+            int[] actual = onePass.search(scanner, endMatch, prog.numCaptures());
+            int[] expected =
+                Nfa.search(
+                    prog,
+                    scanner,
+                    0,
+                    scanner.length(),
+                    scanner.length(),
+                    0,
+                    Nfa.Anchor.ANCHORED,
+                    endMatch ? Nfa.MatchKind.FULL_MATCH : Nfa.MatchKind.FIRST_MATCH,
+                    prog.numCaptures(),
+                    null);
+            assertThat(actual)
+                .as(
+                    "malformed UTF-8 /%s/ (%s, endMatch=%s)",
+                    regex, scanner.getClass().getSimpleName(), endMatch)
+                .isEqualTo(expected);
+          }
+        }
+      }
+
+      // Non-zero startPos and bounded endPos < length on sliced UTF-8 (Matcher.resolveCaptures).
+      String full = "ZZZbbbbxabbbyQQQ";
+      byte[] raw = full.getBytes(UTF_8);
+      byte[] padded = new byte[raw.length + 6];
+      System.arraycopy(raw, 0, padded, 3, raw.length);
+      Utf8InputScanner sliced = new Utf8InputScanner(padded, 3, raw.length);
+      Prog lazyProg =
+          Compiler.compile(Parser.parse("b*x(?:(?<retained>a)?b)*?y", ParseFlags.LIKE_PERL));
+      OnePass lazyOnePass = OnePass.build(lazyProg);
+      assertThat(lazyOnePass).isNotNull();
+      assertThat(lazyOnePass.search(sliced, 3, 13, true, lazyProg.numCaptures()))
+          .containsExactly(3, 13, 8, 9);
+
+      // Out-of-slice endPos and negative startPos must not read past [offset, offset + length).
+      byte[] asciiBuf = "abCD".getBytes(UTF_8);
+      Utf8InputScanner asciiSlice = new Utf8InputScanner(asciiBuf, 0, 2);
+      OnePass abcd = build("abCD");
+      assertThat(abcd).isNotNull();
+      assertThat(abcd.search(asciiSlice, 0, 4, true, 1)).isNull();
+
+      byte[] trailingNonAscii = new byte[] {'a', 'b', (byte) 0xC3, (byte) 0xA9};
+      Utf8InputScanner nonAsciiSlice = new Utf8InputScanner(trailingNonAscii, 0, 2);
+      OnePass abDot = build("ab.");
+      assertThat(abDot).isNotNull();
+      assertThat(abDot.search(nonAsciiSlice, 0, 3, true, 1)).isNull();
+
+      byte[] offsetBuf = "ZZab".getBytes(UTF_8);
+      Utf8InputScanner offsetSlice = new Utf8InputScanner(offsetBuf, 2, 2);
+      OnePass zab = build("Zab");
+      assertThat(zab).isNotNull();
+      assertThat(zab.search(offsetSlice, -1, 2, true, 1)).isNull();
+    }
+
+    @Test
+    void aliasedReuseGroupsAndScratchCapDoNotCorruptCaptures() {
+      Prog prog = Compiler.compile(Parser.parse("a+(?:(b)c)?", ParseFlags.LIKE_PERL));
+      OnePass onePass = OnePass.build(prog);
+      assertThat(onePass).isNotNull();
+      assertThat(onePass.hasNonTerminalMatch()).isTrue();
+      int[] aliased = new int[4];
+      int[] result =
+          onePass.search(new StringInputScanner("aab"), 0, 3, false, 2, aliased, aliased);
+      assertThat(result).containsExactly(0, 2, -1, -1);
+
+      // Miss on terminal path must not corrupt caller's reuseGroups buffer when aliased.
+      Prog termProg = Compiler.compile(Parser.parse("(a)bc", ParseFlags.LIKE_PERL));
+      OnePass termOnePass = OnePass.build(termProg);
+      assertThat(termOnePass).isNotNull();
+      int[] sentinel = new int[] {7, 8, 9, 10};
+      assertThat(
+              termOnePass.search(new StringInputScanner("abX"), 0, 3, false, 2, sentinel, sentinel))
+          .isNull();
+      assertThat(sentinel).containsExactly(7, 8, 9, 10);
     }
   }
 }

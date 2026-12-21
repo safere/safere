@@ -151,7 +151,7 @@ class EngineChargeContractTest {
     String input = "a".repeat(INPUT_UNITS) + ":7";
     List<OperationDiagnostics> events = captureOperations();
 
-    // Full String matches() exercises OnePass.fullStringEndState.
+    // Full String matches() exercises OnePass.terminalStringEndState.
     WorkCounter.Breakdown matchesWork =
         WorkCounter.countAllForTesting(() -> assertThat(pattern.matcher(input).matches()).isTrue());
     assertThat(events)
@@ -171,7 +171,7 @@ class EngineChargeContractTest {
         .satisfies(e -> assertThat(e.boundaryStrategy()).isEqualTo(MatchStrategy.ONE_PASS));
     assertThat(lookingAtWork.units()).isGreaterThanOrEqualTo(MIN_CHARGE);
 
-    // UTF-8 matches() exercises the non-String branch of OnePass.search.
+    // UTF-8 matches() exercises OnePass.terminalUtf8EndState.
     Utf8Input utf8 = Utf8Input.validated(input.getBytes(UTF_8));
     events.clear();
     WorkCounter.Breakdown utf8Work =
@@ -180,6 +180,17 @@ class EngineChargeContractTest {
         .singleElement()
         .satisfies(e -> assertThat(e.boundaryStrategy()).isEqualTo(MatchStrategy.ONE_PASS));
     assertThat(utf8Work.units()).isGreaterThanOrEqualTo(MIN_CHARGE);
+
+    // UTF-8 lookingAt() on a non-terminal pattern exercises the non-String branch of
+    // OnePass.search.
+    events.clear();
+    WorkCounter.Breakdown utf8LookingAtWork =
+        WorkCounter.countAllForTesting(
+            () -> assertThat(lookingAtPattern.matcher(utf8).lookingAt()).isTrue());
+    assertThat(events)
+        .singleElement()
+        .satisfies(e -> assertThat(e.boundaryStrategy()).isEqualTo(MatchStrategy.ONE_PASS));
+    assertThat(utf8LookingAtWork.units()).isGreaterThanOrEqualTo(MIN_CHARGE);
   }
 
   @Test

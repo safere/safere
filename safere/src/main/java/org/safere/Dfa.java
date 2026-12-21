@@ -479,9 +479,8 @@ final class Dfa {
     int[] boundaries = buildBoundaries(prog);
     boolean splitUnicodeWordClasses = false;
     for (int i = 0; i < prog.size(); i++) {
-      Inst inst = prog.inst(i);
-      if (inst.opCode == InstOp.OP_EMPTY_WIDTH
-          && (inst.arg & (EmptyOp.UNICODE_WORD_BOUNDARY | EmptyOp.UNICODE_NON_WORD_BOUNDARY))
+      if (prog.opCode(i) == InstOp.OP_EMPTY_WIDTH
+          && (prog.arg(i) & (EmptyOp.UNICODE_WORD_BOUNDARY | EmptyOp.UNICODE_NON_WORD_BOUNDARY))
               != 0) {
         splitUnicodeWordClasses = true;
         break;
@@ -607,9 +606,8 @@ final class Dfa {
     // matchEndAssertion is included conservatively even though OP_MATCH resolves it directly.
     int usedEmptyFlags = matchEndAssertion;
     for (int i = 0; i < prog.size(); i++) {
-      Inst inst = prog.inst(i);
-      if (inst.opCode == InstOp.OP_EMPTY_WIDTH) {
-        usedEmptyFlags |= inst.arg;
+      if (prog.opCode(i) == InstOp.OP_EMPTY_WIDTH) {
+        usedEmptyFlags |= prog.arg(i);
       }
     }
     this.hasCrLfContext = (usedEmptyFlags & (EmptyOp.BEGIN_LINE | EmptyOp.END_LINE)) != 0;
@@ -755,31 +753,33 @@ final class Dfa {
     boolean hasWordBoundary = false;
     boolean hasLineBoundary = false;
     for (int i = 0; i < prog.size(); i++) {
-      Inst inst = prog.inst(i);
-      switch (inst.opCode) {
+      switch (prog.opCode(i)) {
         case InstOp.OP_CHAR_RANGE -> {
-          addRangeBoundaries(bounds, inst.lo, inst.hi);
-          if (inst.foldCase) {
-            addCaseFoldBoundaries(bounds, inst.lo, inst.hi);
+          int lo = prog.charRangeLo(i);
+          int hi = prog.charRangeHi(i);
+          addRangeBoundaries(bounds, lo, hi);
+          if (prog.foldCase(i)) {
+            addCaseFoldBoundaries(bounds, lo, hi);
           }
         }
         case InstOp.OP_CHAR_CLASS -> {
-          for (int j = 0; j < inst.ranges.length; j += 2) {
-            bounds.add(inst.ranges[j]);
-            if (inst.ranges[j + 1] < Utils.MAX_RUNE) {
-              bounds.add(inst.ranges[j + 1] + 1);
+          int[] ranges = prog.charClassRanges(i);
+          for (int j = 0; j < ranges.length; j += 2) {
+            bounds.add(ranges[j]);
+            if (ranges[j + 1] < Utils.MAX_RUNE) {
+              bounds.add(ranges[j + 1] + 1);
             }
           }
         }
         case InstOp.OP_EMPTY_WIDTH -> {
-          if ((inst.arg & (EmptyOp.WORD_BOUNDARY | EmptyOp.NON_WORD_BOUNDARY)) != 0) {
+          int arg = prog.arg(i);
+          if ((arg & (EmptyOp.WORD_BOUNDARY | EmptyOp.NON_WORD_BOUNDARY)) != 0) {
             hasWordBoundary = true;
           }
-          if ((inst.arg & (EmptyOp.UNICODE_WORD_BOUNDARY | EmptyOp.UNICODE_NON_WORD_BOUNDARY))
-              != 0) {
+          if ((arg & (EmptyOp.UNICODE_WORD_BOUNDARY | EmptyOp.UNICODE_NON_WORD_BOUNDARY)) != 0) {
             hasWordBoundary = true;
           }
-          if ((inst.arg
+          if ((arg
                   & (EmptyOp.BEGIN_LINE
                       | EmptyOp.END_LINE
                       | EmptyOp.UNIX_BEGIN_LINE
@@ -949,29 +949,29 @@ final class Dfa {
       }
       visitedGen[id] = gen;
 
-      Inst ip = prog.inst(id);
+      int op = prog.opCode(id);
 
       if (flat) {
         // Flat program list iteration
-        if (!ip.last) {
+        if (!prog.isLast(id)) {
           stack[stackTop++] = id + 1;
         }
 
-        switch (ip.opCode) {
+        switch (op) {
           case InstOp.OP_FAIL -> {}
           case InstOp.OP_ALT, InstOp.OP_ALT_MATCH -> {
             // AltMatch and ALT only transition to id + 1 (already pushed above)
           }
           case InstOp.OP_NOP, InstOp.OP_CAPTURE, InstOp.OP_LOOP_ENTER -> {
-            stack[stackTop++] = ip.out;
+            stack[stackTop++] = prog.out(id);
           }
           case InstOp.OP_PROGRESS_CHECK -> {
-            stack[stackTop++] = ip.out1;
-            stack[stackTop++] = ip.out;
+            stack[stackTop++] = prog.out1(id);
+            stack[stackTop++] = prog.out(id);
           }
           case InstOp.OP_EMPTY_WIDTH -> {
-            if ((ip.arg & ~emptyFlags) == 0) {
-              stack[stackTop++] = ip.out;
+            if ((prog.arg(id) & ~emptyFlags) == 0) {
+              stack[stackTop++] = prog.out(id);
             } else {
               frontier[frontierSize++] = id;
             }
@@ -989,22 +989,22 @@ final class Dfa {
         }
       } else {
         // Standard unflattened program traversal
-        switch (ip.opCode) {
+        switch (op) {
           case InstOp.OP_FAIL -> {}
           case InstOp.OP_ALT, InstOp.OP_ALT_MATCH -> {
-            stack[stackTop++] = ip.out1;
-            stack[stackTop++] = ip.out;
+            stack[stackTop++] = prog.out1(id);
+            stack[stackTop++] = prog.out(id);
           }
           case InstOp.OP_NOP, InstOp.OP_CAPTURE, InstOp.OP_LOOP_ENTER -> {
-            stack[stackTop++] = ip.out;
+            stack[stackTop++] = prog.out(id);
           }
           case InstOp.OP_PROGRESS_CHECK -> {
-            stack[stackTop++] = ip.out1;
-            stack[stackTop++] = ip.out;
+            stack[stackTop++] = prog.out1(id);
+            stack[stackTop++] = prog.out(id);
           }
           case InstOp.OP_EMPTY_WIDTH -> {
-            if ((ip.arg & ~emptyFlags) == 0) {
-              stack[stackTop++] = ip.out;
+            if ((prog.arg(id) & ~emptyFlags) == 0) {
+              stack[stackTop++] = prog.out(id);
             } else {
               frontier[frontierSize++] = id;
             }
@@ -1049,7 +1049,7 @@ final class Dfa {
   /** Returns true if any instruction ID in the sorted array is a MATCH instruction. */
   private boolean hasMatch(int[] insts) {
     for (int id : insts) {
-      if (prog.inst(id).opCode == InstOp.OP_MATCH) {
+      if (prog.opCode(id) == InstOp.OP_MATCH) {
         return true;
       }
     }
@@ -1060,7 +1060,7 @@ final class Dfa {
   private int[] stripMatch(int[] insts) {
     int count = 0;
     for (int id : insts) {
-      if (prog.inst(id).opCode != InstOp.OP_MATCH) {
+      if (prog.opCode(id) != InstOp.OP_MATCH) {
         count++;
       }
     }
@@ -1070,7 +1070,7 @@ final class Dfa {
     int[] result = new int[count];
     int idx = 0;
     for (int id : insts) {
-      if (prog.inst(id).opCode != InstOp.OP_MATCH) {
+      if (prog.opCode(id) != InstOp.OP_MATCH) {
         result[idx++] = id;
       }
     }
@@ -1120,7 +1120,7 @@ final class Dfa {
   private int[] collectMatchIds(int[] insts) {
     int count = 0;
     for (int id : insts) {
-      if (prog.inst(id).opCode == InstOp.OP_MATCH) {
+      if (prog.opCode(id) == InstOp.OP_MATCH) {
         count++;
       }
     }
@@ -1130,9 +1130,8 @@ final class Dfa {
     int[] ids = new int[count];
     int idx = 0;
     for (int id : insts) {
-      Inst ip = prog.inst(id);
-      if (ip.opCode == InstOp.OP_MATCH) {
-        ids[idx++] = ip.arg;
+      if (prog.opCode(id) == InstOp.OP_MATCH) {
+        ids[idx++] = prog.arg(id);
       }
     }
     return ids;
@@ -1141,12 +1140,11 @@ final class Dfa {
   /** Records all match IDs (MATCH instruction arg values) from a DFA state's NFA instructions. */
   private BitSet collectMatchIds(int[] insts, BitSet seen) {
     for (int id : insts) {
-      Inst ip = prog.inst(id);
-      if (ip.opCode == InstOp.OP_MATCH) {
+      if (prog.opCode(id) == InstOp.OP_MATCH) {
         if (seen == null) {
           seen = new BitSet();
         }
-        seen.set(ip.arg);
+        seen.set(prog.arg(id));
       }
     }
     return seen;
@@ -1204,7 +1202,7 @@ final class Dfa {
     StateKey key = new StateKey(insts, flags, wordBoundaryMatchIds);
     boolean isHighestPriorityMatch =
         (anyMatch && (flags & FLAG_MATCH) != 0)
-            || (insts.length > 0 && prog.inst(insts[0]).opCode == InstOp.OP_MATCH);
+            || (insts.length > 0 && prog.opCode(insts[0]) == InstOp.OP_MATCH);
     StateAccelerator accelerator = analyzeStateAcceleration(insts, flags, isHighestPriorityMatch);
     if (acceptsAnyRemainingPrefix(insts, flags)) {
       flags |= FLAG_UNIVERSAL_PREFIX;
@@ -1700,9 +1698,8 @@ final class Dfa {
       int codePoint = boundaries[index];
       int count = 0;
       for (int id : insts) {
-        Inst instruction = prog.inst(id);
-        if (instMatches(instruction, codePoint)) {
-          seeds[count++] = instruction.out;
+        if (instMatches(id, codePoint)) {
+          seeds[count++] = prog.out(id);
         }
       }
       if (count == 0 || !Arrays.equals(insts, expand(seeds, count, 0))) {
@@ -1719,8 +1716,8 @@ final class Dfa {
       return null;
     }
     for (int id : insts) {
-      Inst ip = prog.inst(id);
-      if (ip.opCode == InstOp.OP_EMPTY_WIDTH || ip.opCode == InstOp.OP_MATCH) {
+      int op = prog.opCode(id);
+      if (op == InstOp.OP_EMPTY_WIDTH || op == InstOp.OP_MATCH) {
         return null;
       }
     }
@@ -1732,9 +1729,8 @@ final class Dfa {
     for (int ch = 0; ch < 128; ch++) {
       int seedCount = 0;
       for (int id : insts) {
-        Inst ip = prog.inst(id);
-        if (instMatches(ip, ch)) {
-          seeds[seedCount++] = ip.out;
+        if (instMatches(id, ch)) {
+          seeds[seedCount++] = prog.out(id);
         }
       }
       if (seedCount == 0 || !Arrays.equals(expand(seeds, seedCount, 0), insts)) {
@@ -1758,9 +1754,8 @@ final class Dfa {
       }
       int seedCount = 0;
       for (int id : insts) {
-        Inst ip = prog.inst(id);
-        if (instMatches(ip, ch)) {
-          seeds[seedCount++] = ip.out;
+        if (instMatches(id, ch)) {
+          seeds[seedCount++] = prog.out(id);
         }
       }
       if (seedCount == 0 || !Arrays.equals(expand(seeds, seedCount, 0), insts)) {
@@ -1808,12 +1803,13 @@ final class Dfa {
     return null;
   }
 
-  private static boolean instMatches(Inst ip, int ch) {
-    if (ip.opCode == InstOp.OP_CHAR_RANGE || ip.opCode == InstOp.OP_ALT_MATCH) {
-      return ip.matchesChar(ch);
+  private boolean instMatches(int id, int ch) {
+    int op = prog.opCode(id);
+    if (op == InstOp.OP_CHAR_RANGE) {
+      return prog.matchesChar(id, ch);
     }
-    if (ip.opCode == InstOp.OP_CHAR_CLASS) {
-      return ip.matchesCharClass(ch);
+    if (op == InstOp.OP_CHAR_CLASS) {
+      return prog.matchesCharClass(id, ch);
     }
     return false;
   }
@@ -2012,7 +2008,9 @@ final class Dfa {
    *
    * <p>For most of the text, transitions are cached normally. Only the last 1–3 character
    * transitions (near end-of-text) bypass the cache. The end-of-text sentinel ({@code cp < 0}) is
-   * always safe to cache because it always represents "at text end".
+   * safe to cache in forward search and on non-empty reverse inputs; on empty input in reverse
+   * search, position 0 is also end-of-text so {@code BEGIN_LINE}/{@code UNIX_BEGIN_LINE} (reversed
+   * {@code END_LINE}/{@code UNIX_END_LINE}) are absent and the sentinel must bypass the cache.
    */
   private int positionDependentThreshold(InputScanner text) {
     if (!hasPositionDependentTransitions) {
@@ -2094,9 +2092,8 @@ final class Dfa {
       // Re-expand from the successors of EMPTY_WIDTH instructions that now pass.
       int seedCount = 0;
       for (int id : s.insts) {
-        Inst ip = prog.inst(id);
-        if (ip.opCode == InstOp.OP_EMPTY_WIDTH && (ip.arg & ~emptyFlags) == 0) {
-          computeBuf[seedCount++] = ip.out;
+        if (prog.opCode(id) == InstOp.OP_EMPTY_WIDTH && (prog.arg(id) & ~emptyFlags) == 0) {
+          computeBuf[seedCount++] = prog.out(id);
         }
       }
       if (seedCount == 0) {
@@ -2205,9 +2202,8 @@ final class Dfa {
     boolean isMatchValid = false;
 
     for (int id : instsWithoutMatch) {
-      Inst ip = prog.inst(id);
-      if (ip.opCode == InstOp.OP_EMPTY_WIDTH && (ip.arg & ~reExpandEmptyFlags) == 0) {
-        int[] expanded = expand(new int[] {ip.out}, 1, reExpandEmptyFlags);
+      if (prog.opCode(id) == InstOp.OP_EMPTY_WIDTH && (prog.arg(id) & ~reExpandEmptyFlags) == 0) {
+        int[] expanded = expand(new int[] {prog.out(id)}, 1, reExpandEmptyFlags);
         if (hasMatch(expanded)) {
           hasMatchFromDeferred = true;
           if (collectAllMatches) {
@@ -2218,7 +2214,7 @@ final class Dfa {
           }
           // Add non-MATCH instructions from this expansion.
           for (int x : expanded) {
-            if (prog.inst(x).opCode != InstOp.OP_MATCH) {
+            if (prog.opCode(x) != InstOp.OP_MATCH) {
               if (tempCount == tempExpanded.length) {
                 tempExpanded = Arrays.copyOf(tempExpanded, tempExpanded.length * 2);
               }
@@ -2268,18 +2264,14 @@ final class Dfa {
     boolean hasUnanchoredLoopTransition = false;
     int unanchoredStart = prog.anchorStart() ? 0 : prog.startUnanchored();
     for (int id : expandedInsts) {
-      Inst ip = prog.inst(id);
-      if (ip.opCode == InstOp.OP_CHAR_RANGE && ip.matchesChar(cp)) {
-        if (unanchoredStart != 0 && ip.out == unanchoredStart) {
+      int op = prog.opCode(id);
+      if ((op == InstOp.OP_CHAR_RANGE && prog.matchesChar(id, cp))
+          || (op == InstOp.OP_CHAR_CLASS && prog.matchesCharClass(id, cp))) {
+        int out = prog.out(id);
+        if (unanchoredStart != 0 && out == unanchoredStart) {
           hasUnanchoredLoopTransition = true;
         } else {
-          computeBuf[successorCount++] = ip.out;
-        }
-      } else if (ip.opCode == InstOp.OP_CHAR_CLASS && ip.matchesCharClass(cp)) {
-        if (unanchoredStart != 0 && ip.out == unanchoredStart) {
-          hasUnanchoredLoopTransition = true;
-        } else {
-          computeBuf[successorCount++] = ip.out;
+          computeBuf[successorCount++] = out;
         }
       }
     }
@@ -3353,12 +3345,15 @@ final class Dfa {
 
       // Bypass cache for position-dependent transitions (same invariant as doSearch). A code point
       // that only supplies context before startLimit still ends its transition at its own start:
-      // the transition is cached, so its destination must not depend on startLimit.
+      // the transition is cached, so its destination must not depend on startLimit. On empty
+      // input, the cp < 0 sentinel at pos == 0 omits BEGIN_LINE (reversed END_LINE), so bypass the
+      // cache to avoid poisoning the shared sentinel slot.
       int effectivePrevPos = cp < 0 ? startLimit : prevPos;
       State ns;
       if ((hasSurrogateWordContext(cp)
               && !(text.isCodePointBoundary(pos) && text.isCodePointBoundary(effectivePrevPos)))
-          || transitionDependsOnPosition(cp, effectivePrevPos, posDepThreshold)) {
+          || transitionDependsOnPosition(cp, effectivePrevPos, posDepThreshold)
+          || (cp < 0 && hasPositionDependentTransitions && text.length() == 0)) {
         ns = computeNextOrReset(s, cp, text, effectivePrevPos, pos);
         if (ns == null) {
           return completeSearch(null, pos); // budget exceeded
@@ -3654,7 +3649,7 @@ final class Dfa {
     int firstMatch = -1;
     int firstActive = -1;
     for (int i = 0; i < expanded.length; i++) {
-      int op = prog.inst(expanded[i]).opCode;
+      int op = prog.opCode(expanded[i]);
       if (op == InstOp.OP_MATCH) {
         if (firstMatch == -1) {
           firstMatch = i;
@@ -3683,18 +3678,17 @@ final class Dfa {
     }
     int cp = codePointAt(text, pos);
     for (int id : s.insts) {
-      Inst inst = prog.inst(id);
-      switch (inst.opCode) {
+      switch (prog.opCode(id)) {
         case InstOp.OP_MATCH -> {
           return true;
         }
         case InstOp.OP_CHAR_RANGE -> {
-          if (cp >= 0 && inst.matchesChar(cp)) {
+          if (cp >= 0 && prog.matchesChar(id, cp)) {
             return false;
           }
         }
         case InstOp.OP_CHAR_CLASS -> {
-          if (cp >= 0 && inst.matchesCharClass(cp)) {
+          if (cp >= 0 && prog.matchesCharClass(id, cp)) {
             return false;
           }
         }

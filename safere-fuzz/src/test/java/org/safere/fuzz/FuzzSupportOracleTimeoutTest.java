@@ -46,7 +46,7 @@ final class FuzzSupportOracleTimeoutTest {
   @Test
   @DisplayName("intentional syntax rejection remains an exploratory finding")
   void intentionalSyntaxRejectionRemainsAnExploratoryFinding() {
-    for (String regex : new String[] {"[a&&&b]", "(?x:[a& & &b])", "(?ix)[a& & &b]"}) {
+    for (String regex : new String[] {"[a&&&&b]", "(?x:[a& & & &b])", "(?ix)[a& & & &b]"}) {
       assertThatThrownBy(() -> org.safere.Pattern.compile(regex))
           .isInstanceOf(java.util.regex.PatternSyntaxException.class);
       assertThatThrownBy(() -> FuzzSupport.compileCompatibleOrSkip(regex, 0))

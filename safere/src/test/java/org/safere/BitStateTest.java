@@ -91,6 +91,10 @@ class BitStateTest {
     for (String regex :
         List.of(
             "(.*?)z",
+            "(?s)(.*?)z",
+            "([b-d]*?)z",
+            "([?-@a-cx-z]*?)z",
+            "((?iu:k)*?)z",
             "(.*?)(z)",
             "x([ab]*?)z",
             "(a*?)b",
@@ -111,6 +115,12 @@ class BitStateTest {
               "aazabz",
               "AAAb",
               "aaaa\nz",
+              "bcdz",
+              "bbaz",
+              "bbez",
+              "KkKz",
+              "?@az",
+              "?Aaz",
               "é😀az",
               "zz",
               "x" + "a".repeat(100) + "z",

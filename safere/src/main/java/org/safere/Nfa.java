@@ -846,10 +846,9 @@ final class Nfa {
     key.add(queue.size);
     for (int i = 0; i < queue.size; i++) {
       NfaThread thread = queue.threads[i];
-      Inst inst = prog.inst(thread.id);
       key.add(thread.id);
       if (prog.hasGraphemeSemantics()) {
-        if (inst.op == InstOp.GRAPHEME_CLUSTER) {
+        if (prog.opCode(thread.id) == InstOp.OP_GRAPHEME_CLUSTER) {
           key.add(
               GraphemeSupport.visitVariant(
                   context.text(),
@@ -909,7 +908,7 @@ final class Nfa {
     for (int i = 0; i < source.size; i++) {
       NfaThread t = source.threads[i];
       boolean visited;
-      if (prog.inst(t.id).op == InstOp.GRAPHEME_CLUSTER) {
+      if (prog.opCode(t.id) == InstOp.OP_GRAPHEME_CLUSTER) {
         long key = visitKey(t.id, text, pos, t.graphemeStart);
         visited = !destination.visitedGrapheme.add(key);
       } else {
@@ -1060,42 +1059,43 @@ final class Nfa {
       if (q.visitedInst[instructionId] == q.visitedGeneration) {
         continue;
       }
-      Inst ip = prog.inst(instructionId);
-      switch (ip.opCode) {
+      int op = prog.opCode(instructionId);
+      switch (op) {
         case InstOp.OP_FAIL -> {}
 
         case InstOp.OP_ALT -> {
           visitEpsilon(q, stack, instructionId);
-          stack.pushInstruction(ip.out1, consumedInput);
-          id = ip.out;
+          stack.pushInstruction(prog.out1(instructionId), consumedInput);
+          id = prog.out(instructionId);
         }
 
         case InstOp.OP_ALT_MATCH -> {
           q.markVisited(instructionId);
           addThread(q, instructionId, t0, -1);
-          stack.pushInstruction(ip.out, consumedInput);
-          id = ip.out1;
+          stack.pushInstruction(prog.out(instructionId), consumedInput);
+          id = prog.out1(instructionId);
         }
 
         case InstOp.OP_NOP -> {
           visitEpsilon(q, stack, instructionId);
-          id = ip.out;
+          id = prog.out(instructionId);
         }
 
         case InstOp.OP_CAPTURE -> {
           visitEpsilon(q, stack, instructionId);
-          if (ip.arg < ncapture) {
-            int opos = t0[ip.arg];
-            t0[ip.arg] = pos;
-            stack.pushRestore(ip.arg, opos);
+          int reg = prog.arg(instructionId);
+          if (reg < ncapture) {
+            int opos = t0[reg];
+            t0[reg] = pos;
+            stack.pushRestore(reg, opos);
           }
-          id = ip.out;
+          id = prog.out(instructionId);
         }
 
         case InstOp.OP_PREVIOUS_MATCH_END -> {
           if (pos == context.previousMatchEnd()) {
             visitEpsilon(q, stack, instructionId);
-            id = ip.out;
+            id = prog.out(instructionId);
           } else {
             q.markVisited(instructionId);
           }
@@ -1119,9 +1119,9 @@ final class Nfa {
                     prog.hasWordBoundary(),
                     prog.hasTextAnchor());
           }
-          if ((ip.arg & ~cachedFlags) == 0) {
+          if ((prog.arg(instructionId) & ~cachedFlags) == 0) {
             visitEpsilon(q, stack, instructionId);
-            id = ip.out;
+            id = prog.out(instructionId);
           } else {
             q.markVisited(instructionId);
           }
@@ -1135,33 +1135,34 @@ final class Nfa {
           // same loop is higher priority than that expansion's remaining alternatives, so it is
           // expanded. Without this, alternating lazy/greedy nesting re-expands each inner loop
           // once per enclosing iteration, exponentially in the nesting depth.
-          int regIdx = ncapture + ip.arg;
+          int regIdx = ncapture + prog.arg(instructionId);
           int saved = t0[regIdx];
           t0[regIdx] = -1;
           stack.pushCompletion(instructionId);
           stack.pushRestore(regIdx, saved);
-          id = ip.out;
+          id = prog.out(instructionId);
         }
 
         case InstOp.OP_PROGRESS_CHECK -> {
-          int reg = ip.arg;
-          int regIdx = ncapture + reg;
+          int regIdx = ncapture + prog.arg(instructionId);
           int saved = t0[regIdx];
+          int out = prog.out(instructionId);
+          int out1 = prog.out1(instructionId);
           if (saved == -1) {
             t0[regIdx] = pos;
             stack.pushRestore(regIdx, -1);
-            id = ip.out;
+            id = out;
           } else if (saved == pos) {
-            id = ip.out1;
+            id = out1;
           } else {
             t0[regIdx] = pos;
             stack.pushRestore(regIdx, saved);
-            if (ip.foldCase) {
-              stack.pushInstruction(ip.out, consumedInput);
-              id = ip.out1;
+            if (prog.foldCase(instructionId)) {
+              stack.pushInstruction(out, consumedInput);
+              id = out1;
             } else {
-              stack.pushInstruction(ip.out1, consumedInput);
-              id = ip.out;
+              stack.pushInstruction(out1, consumedInput);
+              id = out;
             }
           }
         }
@@ -1171,9 +1172,10 @@ final class Nfa {
           // A consumer that cannot match this scalar cannot contribute any accepting path.
           // Keep its visited mark, but avoid materializing capture state and a queue entry.
           if (queueCp != Integer.MIN_VALUE
-              && ((ip.opCode == InstOp.OP_CHAR_RANGE && (queueCp < 0 || !ip.matchesChar(queueCp)))
-                  || (ip.opCode == InstOp.OP_CHAR_CLASS
-                      && (queueCp < 0 || !ip.matchesCharClass(queueCp))))) {
+              && ((op == InstOp.OP_CHAR_RANGE
+                      && (queueCp < 0 || !prog.matchesChar(instructionId, queueCp)))
+                  || (op == InstOp.OP_CHAR_CLASS
+                      && (queueCp < 0 || !prog.matchesCharClass(instructionId, queueCp))))) {
             break;
           }
           addThread(q, instructionId, t0, -1);
@@ -1230,14 +1232,13 @@ final class Nfa {
         continue;
       }
       q.visitedInst[instructionId] = q.visitedGeneration;
-      Inst ip = prog.inst(instructionId);
-      int next = ip.last ? 0 : instructionId + 1;
-      switch (ip.opCode) {
+      int next = prog.isLast(instructionId) ? 0 : instructionId + 1;
+      switch (prog.opCode(instructionId)) {
         case InstOp.OP_NOP -> {
           if (next != 0) {
             stack.pushInstruction(next, consumedInput);
           }
-          id = ip.out;
+          id = prog.out(instructionId);
         }
         case InstOp.OP_CAPTURE -> {
           // Explore the continuation before the next alternative. Restore the capture before
@@ -1245,11 +1246,12 @@ final class Nfa {
           if (next != 0) {
             stack.pushInstruction(next, consumedInput);
           }
-          if (ip.arg < ncapture) {
-            stack.pushRestore(ip.arg, captures[ip.arg]);
-            captures[ip.arg] = pos;
+          int reg = prog.arg(instructionId);
+          if (reg < ncapture) {
+            stack.pushRestore(reg, captures[reg]);
+            captures[reg] = pos;
           }
-          id = ip.out;
+          id = prog.out(instructionId);
         }
         case InstOp.OP_EMPTY_WIDTH -> {
           if (next != 0) {
@@ -1272,18 +1274,18 @@ final class Nfa {
                     prog.hasWordBoundary(),
                     prog.hasTextAnchor());
           }
-          if ((ip.arg & ~cachedFlags) == 0) {
-            id = ip.out;
+          if ((prog.arg(instructionId) & ~cachedFlags) == 0) {
+            id = prog.out(instructionId);
           }
         }
         case InstOp.OP_CHAR_RANGE -> {
-          if (cp >= 0 && ip.matchesChar(cp)) {
+          if (cp >= 0 && prog.matchesChar(instructionId, cp)) {
             addFlatThread(q, instructionId, captures);
           }
           id = next;
         }
         case InstOp.OP_CHAR_CLASS -> {
-          if (cp >= 0 && ip.matchesCharClass(cp)) {
+          if (cp >= 0 && prog.matchesCharClass(instructionId, cp)) {
             addFlatThread(q, instructionId, captures);
           }
           id = next;
@@ -1293,7 +1295,9 @@ final class Nfa {
           id = next;
         }
         case InstOp.OP_FAIL -> id = next;
-        default -> throw new IllegalStateException("Unsupported flattened NFA opcode: " + ip.op);
+        default ->
+            throw new IllegalStateException(
+                "Unsupported flattened NFA opcode: " + prog.op(instructionId));
       }
     }
   }
@@ -1345,28 +1349,28 @@ final class Nfa {
         continue;
       }
 
-      Inst ip = prog.inst(id);
-      switch (ip.opCode) {
+      int op = prog.opCode(id);
+      switch (op) {
         case InstOp.OP_CHAR_RANGE -> {
-          if (cp >= 0 && ip.matchesChar(cp)) {
+          if (cp >= 0 && prog.matchesChar(id, cp)) {
             QueueState destination =
                 prog.hasGraphemeSemantics()
                     ? delayedQueueAt(delayedGrapheme, nextPos)
                     : delayedQueueAt(delayedBuffer, nextPos);
             if (destination != null) {
-              addToThreadq(destination, ip.out, text, nextPos, capture, true);
+              addToThreadq(destination, prog.out(id), text, nextPos, capture, true);
             }
           }
         }
 
         case InstOp.OP_CHAR_CLASS -> {
-          if (cp >= 0 && ip.matchesCharClass(cp)) {
+          if (cp >= 0 && prog.matchesCharClass(id, cp)) {
             QueueState destination =
                 prog.hasGraphemeSemantics()
                     ? delayedQueueAt(delayedGrapheme, nextPos)
                     : delayedQueueAt(delayedBuffer, nextPos);
             if (destination != null) {
-              addToThreadq(destination, ip.out, text, nextPos, capture, true);
+              addToThreadq(destination, prog.out(id), text, nextPos, capture, true);
             }
           }
         }
@@ -1386,7 +1390,7 @@ final class Nfa {
               if (scalarEnd == context.endPos()
                   || GraphemeSupport.isGraphemeClusterBoundary(
                       text, scalarEnd, graphemeStart, context.graphemeContext())) {
-                addToThreadq(destination, ip.out, text, scalarEnd, capture, true);
+                addToThreadq(destination, prog.out(id), text, scalarEnd, capture, true);
               } else {
                 if (destination.visitedGrapheme.add(visitKey(id, text, scalarEnd, graphemeStart))) {
                   addThread(destination, id, capture, graphemeStart);
@@ -1439,11 +1443,10 @@ final class Nfa {
         continue;
       }
 
-      Inst ip = prog.inst(id);
-      switch (ip.opCode) {
+      switch (prog.opCode(id)) {
         case InstOp.OP_CHAR_RANGE, InstOp.OP_CHAR_CLASS -> {
           // Ordinary scalar consumers were checked when admitted at this input position.
-          addToThreadq(nq, ip.out, text, nextPos, capture, true);
+          addToThreadq(nq, prog.out(id), text, nextPos, capture, true);
         }
 
         case InstOp.OP_MATCH -> {
@@ -1499,8 +1502,8 @@ final class Nfa {
           && bestMatch[0] < capture[0]) {
         continue;
       }
-      Inst ip = prog.inst(id);
-      if (ip.opCode == InstOp.OP_MATCH) {
+      int op = prog.opCode(id);
+      if (op == InstOp.OP_MATCH) {
         if (acceptMatch(capture, matchPos) && !longest) {
           rq.clear();
           return false;
@@ -1508,8 +1511,8 @@ final class Nfa {
       } else {
         // Admission has already checked the scalar. The eligibility gate excludes other
         // consumers and ALT_MATCH, so every remaining queued instruction advances one scalar.
-        assert ip.opCode == InstOp.OP_CHAR_RANGE || ip.opCode == InstOp.OP_CHAR_CLASS;
-        addToFlatThreadq(nq, ip.out, text, nextPos, capture, true);
+        assert op == InstOp.OP_CHAR_RANGE || op == InstOp.OP_CHAR_CLASS;
+        addToFlatThreadq(nq, prog.out(id), text, nextPos, capture, true);
       }
     }
     rq.clear();
