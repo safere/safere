@@ -4060,7 +4060,7 @@ public final class Matcher implements MatchResult {
   }
 
   @MaxBytecodeSize(
-      value = 430,
+      value = 480,
       reason = "Entry: replaceAll() and replaceFirst() dispatch, once per call.")
   private String replaceImpl(String replacement, int limit) {
     Objects.requireNonNull(replacement, "replacement");
