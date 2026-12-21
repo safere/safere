@@ -42,6 +42,10 @@ def add_input(root, manifest, text):
     return key
 
 
+def fits_java_int(value):
+    return type(value) is int and -(2**31) <= value < 2**31
+
+
 def validate_expected(row, expected):
     """A shared result must agree with the operation and its declared consumption."""
     key = row["workloadId"]
@@ -54,7 +58,7 @@ def validate_expected(row, expected):
     }.get(row["resultConsumption"], set())
     if row["operation"].endswith("RotatingUtf16"):
         allowed = {"sha256"}
-    if row["operation"] == "findGroup":
+    if row["operation"] in ("findGroup", "compileAndFindGroup"):
         allowed = allowed | {"absent"}
     if row["resultConsumption"] == "blackholeObject":
         if row["operation"] == "patternSetMatches":
@@ -67,10 +71,10 @@ def validate_expected(row, expected):
             allowed = {"integer"}
     valid = {
         "boolean": lambda: type(value) is bool,
-        "integer": lambda: type(value) is int,
+        "integer": lambda: fits_java_int(value),
         "string": lambda: isinstance(value, str),
         "stringList": lambda: isinstance(value, list) and all(isinstance(v, str) for v in value),
-        "matchingIds": lambda: isinstance(value, list) and all(type(v) is int for v in value),
+        "matchingIds": lambda: isinstance(value, list) and all(fits_java_int(v) for v in value),
         "sha256": lambda: isinstance(value, str) and re.fullmatch("[a-f0-9]{64}", value),
         "absent": lambda: value is False,
     }

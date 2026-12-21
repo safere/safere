@@ -2126,20 +2126,14 @@ final class DeclarativeBenchmarkPlan {
       boolean valid =
           switch (this) {
             case BOOLEAN -> value.isJsonPrimitive() && value.getAsJsonPrimitive().isBoolean();
-            case INTEGER ->
-                value.isJsonPrimitive()
-                    && value.getAsJsonPrimitive().isNumber()
-                    && isInteger(value);
+            case INTEGER -> isIntegerPrimitive(value);
             case STRING -> value.isJsonPrimitive() && value.getAsJsonPrimitive().isString();
             case ABSENT -> value.equals(new JsonPrimitive(false));
             case SHA256 -> value.isJsonPrimitive() && value.getAsString().matches("[0-9a-f]{64}");
             case MATCHING_IDS ->
                 value.isJsonArray()
                     && value.getAsJsonArray().asList().stream()
-                        .allMatch(item ->
-                            item.isJsonPrimitive()
-                                && item.getAsJsonPrimitive().isNumber()
-                                && isInteger(item));
+                        .allMatch(DeclarativeBenchmarkPlan::isIntegerPrimitive);
             case STRING_LIST ->
                 value.isJsonArray()
                     && value.getAsJsonArray().asList().stream()
@@ -2148,15 +2142,6 @@ final class DeclarativeBenchmarkPlan {
           };
       if (!valid) {
         throw new IllegalArgumentException("Malformed " + jsonName + " expected result: " + value);
-      }
-    }
-
-    private static boolean isInteger(JsonElement value) {
-      try {
-        value.getAsBigDecimal().toBigIntegerExact();
-        return true;
-      } catch (ArithmeticException | NumberFormatException exception) {
-        return false;
       }
     }
 

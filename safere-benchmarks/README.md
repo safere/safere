@@ -334,8 +334,8 @@ the source. It rejects missing, stale and duplicate expectations.
 The materializer writes `validation.json` beside the timing manifest. It uses
 the same inputs and engine exclusions. Each runner checks the consumed result,
 including SHA-256 of long UTF-8 strings, capture absence and matching pattern IDs.
-For `findGroup`, use `{"type": "absent", "value": false}` when the match or
-group is absent. A participating group can capture the empty string.
+For `findGroup` and `compileAndFindGroup`, use `{"type": "absent", "value": false}`
+when the match or group is absent. A participating group can capture the empty string.
 Rotating workloads check the SHA-256 of the full sequence of ASCII `1` and `0`
 results in input order. UTF-8 capture tests also check individual bounds. Validation runs cold operations
 in a separate process from measurement. Memory checks exercise compilation or

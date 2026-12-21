@@ -33,7 +33,8 @@ public final class BenchmarkData {
   private static final class Holder {
     private static final BenchmarkData INSTANCE =
         new BenchmarkData(
-            configuredCorpusDirectory(), System.getProperty("safere.benchmark.manifest", "manifest.json"));
+            configuredCorpusDirectory(),
+            System.getProperty("safere.benchmark.manifest", "manifest.json"));
   }
 
   private final Path corpusDirectory;

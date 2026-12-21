@@ -74,6 +74,30 @@ class VerificationTest(unittest.TestCase):
         self.assertEqual(self.row["resultConsumption"], "string")
         self.assertEqual(self.row["expected"], dict(type="absent", value=False))
 
+    def test_generated_absence_round_trips_for_compile_and_find_group(self):
+        self.row.update(operation="compileAndFindGroup", resultConsumption="string",
+                        patterns=["(x)?a"], arguments={"group": 1})
+        self.assertEqual(prepare(self.root, self.manifest, generate=True), {"Test"})
+        self.checks["Test"] = dict(type="absent", value=False)
+        self.assertFalse(prepare(self.root, self.manifest))
+        manifest = json.loads((self.root / "validation.json").read_bytes())
+        row = manifest["executionPlan"]["entries"][0]
+        self.assertEqual(row["operation"], "compileAndFindGroup")
+        self.assertEqual(row["expected"], self.checks["Test"])
+
+    def test_integer_results_and_pattern_ids_must_fit_java_int(self):
+        for kind, operation in (("integer", "cachedAnalysis"), ("matchingIds", "patternSetMatches")):
+            self.row.update(operation=operation, resultConsumption="blackholeObject")
+            for n in (-2147483648, 2147483647, -2147483649, 2147483648, 4294967298, True):
+                with self.subTest(kind=kind, n=n):
+                    value = n if kind == "integer" else [0, n]
+                    expected = dict(type=kind, value=value)
+                    if n in (-2147483648, 2147483647):
+                        validate_expected(self.row, expected)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "Invalid .* expectation for Test"):
+                            validate_expected(self.row, expected)
+
     def test_duplicate_trial_id_rejected(self):
         self.plan["entries"].append(self.row.copy())
         with self.assertRaisesRegex(ValueError, "Duplicate verification trial"):
