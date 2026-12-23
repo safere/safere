@@ -34,6 +34,19 @@ class NfaQueueReuseTest {
         .build();
   }
 
+  @Test
+  void deepNullableLoopsPreserveDeferredAlternativesAndEarlierCaptures() {
+    int depth = 64;
+    String regex = "(?:(".repeat(depth) + "a?|(b)" + ")?)*".repeat(depth) + "c";
+    Matcher matcher = Pattern.compile(regex, 0, NFA_ONLY).matcher("abc");
+    assertThat(matcher.matches()).isTrue();
+    assertThat(matcher.group(depth + 1)).isEqualTo("b");
+    for (int group = 1; group <= depth; group++) {
+      assertThat(matcher.start(group)).isEqualTo(2);
+      assertThat(matcher.end(group)).isEqualTo(2);
+    }
+  }
+
   @ParameterizedTest
   @ValueSource(
       strings = {

@@ -17,6 +17,42 @@ import org.junit.jupiter.api.Test;
 @Tag("work-counter")
 class RepetitionPolicyWorkTest {
   @Test
+  void nestedNullableLoopsBoundLiveNfaFramesDuringSearchAndCaptureExtraction() {
+    EnginePathOptions direct =
+        EnginePathOptions.builder()
+            .onePass(false)
+            .bitState(false)
+            .dfa(false)
+            .startAcceleration(false)
+            .literalFastPaths(false)
+            .shiftDfa(false)
+            .startRegister(false)
+            .reverseDfa(false)
+            .lazyCaptureExtraction(false)
+            .build();
+    String input = "a" + "z".repeat(30_000);
+    for (int depth : List.of(250, 300, 400)) {
+      String regex = "(".repeat(depth) + "a?" + ")*".repeat(depth);
+      for (boolean deferred : List.of(false, true)) {
+        Pattern pattern = deferred ? Pattern.compile(regex) : Pattern.compile(regex, 0, direct);
+        Matcher matcher = pattern.matcher(input);
+        int search = WorkCounter.peakNfaFramesForTesting(() -> assertThat(matcher.find()).isTrue());
+        int extraction =
+            WorkCounter.peakNfaFramesForTesting(() -> assertThat(matcher.group(1)).isEmpty());
+        assertThat(deferred ? search : extraction).isZero();
+        assertThat(deferred ? extraction : search)
+            .as("depth=%s deferred=%s", depth, deferred)
+            .isBetween(1, 32 * depth);
+        assertThat(matcher.group()).isEqualTo("a");
+        for (int group = 1; group <= depth; group++) {
+          assertThat(matcher.start(group)).isEqualTo(1);
+          assertThat(matcher.end(group)).isEqualTo(1);
+        }
+      }
+    }
+  }
+
+  @Test
   void nestedFiniteInvocationsKeepLinearWorkAcrossInputLengths() {
     for (boolean bitState : List.of(false, true)) {
       EnginePathOptions options =

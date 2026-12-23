@@ -13,6 +13,7 @@ final class WorkCounter {
 
   private static final class Counter {
     private long units;
+    private int peakNfaFrames;
     private long programPreparationUnits;
     private long captureMaskEdges;
     private long forwardDfaSteps;
@@ -91,6 +92,17 @@ final class WorkCounter {
     /** Returns the combined per-step work metric across general units and DFA steps. */
     long total() {
       return units + forwardDfaSteps + reverseDfaSteps;
+    }
+  }
+
+  static int peakNfaFramesForTesting(Runnable task) {
+    return count(task).peakNfaFrames;
+  }
+
+  static void recordNfaFrames(int frames) {
+    Counter counter = COUNTER.get();
+    if (counter != null) {
+      counter.peakNfaFrames = Math.max(counter.peakNfaFrames, frames);
     }
   }
 

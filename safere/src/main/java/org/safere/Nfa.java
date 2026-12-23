@@ -124,6 +124,8 @@ final class Nfa {
     // High word: -1 for an instruction, a nonnegative restore slot, or an encoded completion.
     // Low word: instruction ID plus consumed-input bit, or the saved register value.
     private long[] frames = new long[32];
+    private byte[] seen;
+    private int[] loopValues;
     private int size;
 
     void clear() {
@@ -153,7 +155,71 @@ final class Nfa {
       return frames[--size];
     }
 
+    // Within one expansion each register changes only to pos, so there is at most one live
+    // restore per written register. Keep at most one completion and one deferred branch per
+    // instruction as well. Leave a program's worth of slack between compactions.
+    void compact(Prog prog, int[] registers, int ncapture, int pos) {
+      if (seen == null || seen.length < prog.size()) {
+        seen = new byte[prog.size()];
+      } else {
+        Arrays.fill(seen, 0, prog.size(), (byte) 0);
+      }
+      if (loopValues == null || loopValues.length < prog.numLoopRegs()) {
+        loopValues = new int[prog.numLoopRegs()];
+      }
+      System.arraycopy(registers, ncapture, loopValues, 0, prog.numLoopRegs());
+
+      // Scan in pop order. The first completion sets the visited mark permanently for this
+      // queue. The first branch to a destination will likewise finish before any older copy
+      // can run, with higher-priority captures. All frames share the same consumed-input bit.
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record(size);
+      }
+      int dst = size;
+      for (int i = size - 1; i >= 0; i--) {
+        long frame = frames[i];
+        int tag = (int) (frame >> 32);
+        if (tag >= 0) {
+          if (tag >= ncapture) {
+            loopValues[tag - ncapture] = (int) frame;
+          }
+        } else {
+          int id;
+          int flag;
+          if (tag == -1) {
+            id = (int) frame >>> 1;
+            // Progress checks have no visited mark. Follow forced exits using the register
+            // state at this frame, so an older branch that can still iterate stays distinct.
+            // Two branches reaching the same unforced check are in the same invocation:
+            // reentry at this position would already have set its register to pos.
+            while (id != 0
+                && prog.opCode(id) == InstOp.OP_PROGRESS_CHECK
+                && loopValues[prog.arg(id)] == pos) {
+              if (WorkCounterConfig.ENABLED) {
+                WorkCounter.record();
+              }
+              id = prog.out1(id);
+            }
+            flag = 1;
+          } else {
+            id = -2 - tag;
+            flag = 2;
+          }
+          if ((seen[id] & flag) != 0) {
+            continue;
+          }
+          seen[id] = (byte) (seen[id] | flag);
+        }
+        frames[--dst] = frame;
+      }
+      size -= dst;
+      System.arraycopy(frames, dst, frames, 0, size);
+    }
+
     private void ensureCapacity(int minCapacity) {
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.recordNfaFrames(minCapacity);
+      }
       if (minCapacity <= frames.length) {
         return;
       }
@@ -1096,6 +1162,9 @@ final class Nfa {
         }
       }
 
+      if (stack.size >= 4 * prog.size()) {
+        stack.compact(prog, t0, ncapture, pos);
+      }
       int instructionId = id;
       id = 0;
       // PROGRESS_CHECK depends on the loop register and is never marked. Cluster visits
@@ -1130,8 +1199,10 @@ final class Nfa {
           int reg = prog.arg(instructionId);
           if (reg < ncapture) {
             int opos = t0[reg];
-            t0[reg] = pos;
-            stack.pushRestore(reg, opos);
+            if (opos != pos) {
+              t0[reg] = pos;
+              stack.pushRestore(reg, opos);
+            }
           }
           id = prog.out(instructionId);
         }
@@ -1181,10 +1252,14 @@ final class Nfa {
           // once per enclosing iteration, exponentially in the nesting depth.
           int regIdx = ncapture + prog.arg(instructionId);
           int saved = t0[regIdx];
-          t0[regIdx] = -1;
           stack.pushCompletion(instructionId);
-          stack.pushRestore(regIdx, saved);
-          id = prog.out(instructionId);
+          // LOOP_ENTER always leads to its first PROGRESS_CHECK. Fuse the reset and first
+          // iteration so reentry at pos never saves a transient -1 or a redundant restore.
+          if (saved != pos) {
+            t0[regIdx] = pos;
+            stack.pushRestore(regIdx, saved);
+          }
+          id = prog.out(prog.out(instructionId));
         }
 
         case InstOp.OP_PROGRESS_CHECK -> {
