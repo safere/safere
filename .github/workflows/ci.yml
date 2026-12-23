@@ -837,12 +837,26 @@ jobs:
     timeout-minutes: 5
 
     steps:
+      # GitHub can report an unassigned job as abandoned in needs but cancelled in the
+      # jobs API. alls-green understands cancelled and still requires an explicit exception.
+      - name: Normalize the abandoned macOS result for alls-green
+        id: macos-result
+        if: needs.benchmark-smoke-test-cpp-macos.result == 'abandoned'
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        shell: bash
+        run: |
+          jobs=$(jq -c '.["benchmark-smoke-test-cpp-macos"].result = "cancelled"' <<< "$NEEDS")
+          echo "jobs=$jobs" >> "$GITHUB_OUTPUT"
+
       # A cancellation alone can also mean a user stopped a running test.
       - name: Verify that GitHub could not assign a macOS runner
         id: macos-capacity
         # Let alls-green report every job. Only a successful outcome allows the cancellation.
         continue-on-error: true
-        if: "!cancelled() && needs.benchmark-smoke-test-cpp-macos.result == 'cancelled'"
+        if: >-
+          !cancelled() && (needs.benchmark-smoke-test-cpp-macos.result == 'cancelled' ||
+          needs.benchmark-smoke-test-cpp-macos.result == 'abandoned')
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -869,7 +883,7 @@ jobs:
             ${{ steps.macos-capacity.outcome == 'success' && 'benchmark-smoke-test-cpp-macos' || '' }}
           allowed-skips: >-
             ${{ needs.changes.outputs.code == 'false' && toJSON(needs) || '' }}
-          jobs: ${{ toJSON(needs) }}
+          jobs: ${{ steps.macos-result.outputs.jobs || toJSON(needs) }}
 
   publish-snapshot:
     needs: ci-gate
