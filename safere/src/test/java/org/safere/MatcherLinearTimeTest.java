@@ -250,7 +250,7 @@ class MatcherLinearTimeTest {
     String input = "a".repeat(256) + "tail";
     Matcher matcher = Pattern.compile("a.*z|a").matcher(input);
     assertThat(matcher.replaceAll("x")).isEqualTo("x".repeat(256) + "txil");
-    assertThat(matcher.appendTail(new StringBuilder()).toString()).isEmpty();
+    assertThat(matcher.appendTail(new StringBuilder())).hasToString("il");
   }
 
   @Test
