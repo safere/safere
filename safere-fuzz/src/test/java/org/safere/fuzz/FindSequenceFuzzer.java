@@ -557,7 +557,7 @@ public final class FindSequenceFuzzer {
     boolean warmLineEndCache = false;
     String warmInput = null;
     boolean previousMatchGrammar = false;
-    switch (data.consumeInt(0, 24)) {
+    switch (data.consumeInt(0, 25)) {
       case 0 -> {
         regex = nestedCapturingGroups(data.consumeInt(0, 512)) + "*";
         flags = 0;
@@ -810,6 +810,19 @@ public final class FindSequenceFuzzer {
       }
       case 24 -> {
         assertResultsDetectMutation(data);
+        return;
+      }
+      case 25 -> {
+        String terminal = data.pickValue(List.of("$", "\\z", "(\\z)"));
+        String next = data.pickValue(List.of("", "()", "(?:)", "a{0}", "a?", "$"));
+        input = data.pickValue(List.of("", "a", "é😀", "abc"));
+        var safe = org.safere.Pattern.compile(terminal).matcher(input);
+        var jdk = java.util.regex.Pattern.compile(terminal).matcher(input);
+        assertThat(safe.find()).isEqualTo(jdk.find());
+        assertThat(safe.find()).isEqualTo(jdk.find());
+        safe.usePattern(org.safere.Pattern.compile(next));
+        jdk.usePattern(java.util.regex.Pattern.compile(next));
+        assertThat(safe.find()).isEqualTo(jdk.find());
         return;
       }
       default -> throw new AssertionError();
