@@ -34,6 +34,26 @@ class NfaQueueReuseTest {
         .build();
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"b", "\\X"})
+  void liveEmptyIterationPrefersContinuationButRetainsBodyFallback(String atom) {
+    int depth = 12;
+    String loops = "(".repeat(depth) + "a?|(" + atom + ")" + ")*".repeat(depth);
+    for (boolean optional : List.of(true, false)) {
+      String regex = loops + (optional ? "(b?)c" : "()c");
+      Matcher matcher = Pattern.compile(regex, 0, NFA_ONLY).matcher("abc");
+      assertThat(matcher.matches()).isTrue();
+      // If the continuation can take b, it wins. Otherwise the body must take b and
+      // retain its capture across the final empty iteration.
+      assertThat(matcher.group(depth + 1)).isEqualTo(optional ? null : "b");
+      assertThat(matcher.group(depth + 2)).isEqualTo(optional ? "b" : "");
+      for (int group = 1; group <= depth; group++) {
+        assertThat(matcher.start(group)).isEqualTo(optional ? 1 : 2);
+        assertThat(matcher.end(group)).isEqualTo(optional ? 1 : 2);
+      }
+    }
+  }
+
   @Test
   void deepNullableLoopsPreserveDeferredAlternativesAndEarlierCaptures() {
     int depth = 64;
