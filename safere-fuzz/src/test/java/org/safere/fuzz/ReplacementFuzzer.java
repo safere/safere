@@ -253,6 +253,7 @@ public final class ReplacementFuzzer {
       boolean useStringBuffer) {
     FuzzSupport.MatcherPair replaceAllMatcher = pattern.matcher(input);
     if (replaceAllMatcher.replaceAll(replacement)) {
+      replaceAllMatcher.appendTail(new StringBuilder());
       replaceAllMatcher.reset();
       replaceAllMatcher.find();
     }
