@@ -705,11 +705,15 @@ public final class Pattern implements Serializable {
 
   /**
    * Extracts the fast-path descriptor. {@code leadingClass} is the pattern's leading character
-   * class scan table, if any; a single-class fast path for the same class shares its tables.
+   * class scan table, if any; a single-class fast path for the same class shares its tables. {@code
+   * anchorStart} is the compiled program's {@link Prog#anchorStart()}.
    */
   private static MatchDescriptor extractMatchDescriptor(
-      Regexp metadataAst, AstAnalysis astAnalysis, CharClassScanInfo leadingClass) {
-    LiteralResult literalMatchResult = extractLiteralMatch(metadataAst);
+      Regexp metadataAst,
+      AstAnalysis astAnalysis,
+      CharClassScanInfo leadingClass,
+      boolean anchorStart) {
+    LiteralResult literalMatchResult = extractLiteralMatch(metadataAst, anchorStart);
     String literalMatch = literalMatchResult.literal();
     boolean literalFoldCase = literalMatchResult.foldCase();
     boolean literalUnicodeFold = literalMatchResult.unicodeFold();
@@ -870,7 +874,10 @@ public final class Pattern implements Serializable {
         MultiAnchorCompiler.compile(metadataAst, effectiveFlags, compiled.hasWordBoundary());
     MatchDescriptor matchDescriptor =
         extractMatchDescriptor(
-            metadataAst, astAnalysis, multiAnchor != null ? multiAnchor.charClassPrefix() : null);
+            metadataAst,
+            astAnalysis,
+            multiAnchor != null ? multiAnchor.charClassPrefix() : null,
+            compiled.anchorStart());
     boolean startsWithGcb =
         compiled.hasGraphemeSemantics() && startsWithGraphemeClusterBoundary(metadataAst);
     if (compiled.hasGraphemeSemantics()) {
@@ -3929,9 +3936,14 @@ public final class Pattern implements Serializable {
    * <p>Returns {@link LiteralResult#NONE} if the pattern is not fully literal. For case-insensitive
    * patterns, returns the normalized lowercase version with {@code foldCase=true}, and sets {@code
    * unicodeFold=true} when Unicode simple-fold matching is required.
+   *
+   * <p>The result does not record a leading text anchor, so callers rely on {@link
+   * Prog#anchorStart()} to enforce it. The compiler detects anchors only to a bounded nesting depth
+   * and otherwise leaves the assertion in the program. When {@code anchorStart} is false, a pattern
+   * with a text anchor is therefore not treated as a literal.
    */
   @ColdPath("Compile time.")
-  private static LiteralResult extractLiteralMatch(Regexp re) {
+  private static LiteralResult extractLiteralMatch(Regexp re, boolean anchorStart) {
     Regexp node = re;
 
     // Unwrap outer CAPTURE (group 0).
@@ -3978,7 +3990,7 @@ public final class Pattern implements Serializable {
             return LiteralResult.NONE;
           }
           if (c.op == RegexpOp.BEGIN_TEXT) {
-            if (sb.length() > 0) {
+            if (!anchorStart || sb.length() > 0) {
               return LiteralResult.NONE;
             }
             continue;
