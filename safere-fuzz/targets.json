@@ -72,6 +72,7 @@
     "seeds": "src/test/resources/org/safere/fuzz/FindSequenceFuzzerInputs",
     "methods": [
       "anchoredFindBeforeTrailingTerminator",
+      "nestedLeadingTextAnchors",
       "foldedClassGraphemeCandidateStarts",
       "internalGraphemeBoundaryContinuation",
       "sequence"
