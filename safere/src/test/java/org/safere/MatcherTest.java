@@ -1544,6 +1544,39 @@ class MatcherTest {
       assertThat(sb).hasToString("789");
     }
 
+    @ParameterizedTest
+    @CsvSource({"^, abc, !abc, abc", "a|b, ab😀c, !!😀c, 😀c"})
+    void replaceAllOverloadsPreserveUnmatchedSuffix(
+        String regex, String input, String replaced, String suffix) {
+      Pattern pattern = Pattern.compile(regex);
+      for (boolean functional : new boolean[] {false, true}) {
+        Matcher matcher = pattern.matcher(input);
+        String result = functional ? matcher.replaceAll(hit -> "!") : matcher.replaceAll("!");
+        assertThat(result).isEqualTo(replaced);
+        assertThat(matcher.appendTail(new StringBuilder())).hasToString(suffix);
+      }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"^, abc, abC", "a|b, ab😀c, 😀C"})
+    void replaceAllOverloadsAllowAppendReplacementAfterPatternChange(
+        String regex, String input, String expected) {
+      Pattern pattern = Pattern.compile(regex);
+      for (boolean functional : new boolean[] {false, true}) {
+        Matcher matcher = pattern.matcher(input);
+        if (functional) {
+          matcher.replaceAll(hit -> "!");
+        } else {
+          matcher.replaceAll("!");
+        }
+        matcher.usePattern(Pattern.compile("c"));
+        assertThat(matcher.find()).isTrue();
+        StringBuilder out = new StringBuilder();
+        matcher.appendReplacement(out, "C");
+        assertThat(out).hasToString(expected);
+      }
+    }
+
     @Test
     @DisplayName("replaceAll() preserves lazy character-class match boundaries")
     void replaceAllPreservesLazyCharacterClassMatchBoundaries() {
