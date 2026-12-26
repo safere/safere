@@ -19,7 +19,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-/** Explicit engine-profile alternatives for Java-canonical benchmark regex syntax. */
+/** Engine-specific exclusions and syntax selection for Java benchmark workloads. */
 final class PatternProfiles {
   private static final Pattern PROFILE_ID = Pattern.compile("[a-z][a-z0-9-]*");
   private static final Set<String> FLAG_SETS =
@@ -139,7 +139,6 @@ final class PatternProfiles {
     if (alternates.isEmpty()) {
       throw new IllegalArgumentException("Inline benchmark pattern alternates must not be empty");
     }
-    String definitionKind = null;
     for (Map.Entry<String, JsonElement> entry : alternates.entrySet()) {
       String profileId = entry.getKey();
       if (!PROFILE_ID.matcher(profileId).matches()) {
@@ -151,58 +150,20 @@ final class PatternProfiles {
       }
       JsonObject alternateObject = entry.getValue().getAsJsonObject();
       for (String field : alternateObject.keySet()) {
-        if (!field.equals("pattern")
-            && !field.equals("replacement")
-            && !field.equals("unsupported")
-            && !field.equals("reason")
-            && !field.equals("flagSets")) {
+        if (!Set.of("unsupported", "reason", "flagSets").contains(field)) {
           throw new IllegalArgumentException(
               "Inline benchmark pattern alternate " + profileId + " has unknown field: " + field);
         }
       }
-      boolean hasPattern = alternateObject.has("pattern");
-      boolean hasReplacement = alternateObject.has("replacement");
-      boolean unsupported = alternateObject.has("unsupported");
-      int selectionCount = (hasPattern ? 1 : 0) + (hasReplacement ? 1 : 0) + (unsupported ? 1 : 0);
-      if (selectionCount != 1) {
-        throw new IllegalArgumentException(
-            "Inline benchmark pattern alternate "
-                + profileId
-                + " requires exactly one of: pattern, replacement, unsupported");
-      }
-      if (unsupported
-          && (!alternateObject.get("unsupported").isJsonPrimitive()
-              || !alternateObject.getAsJsonPrimitive("unsupported").isBoolean()
-              || !alternateObject.get("unsupported").getAsBoolean())) {
-        throw new IllegalArgumentException(
-            "Inline benchmark pattern alternate " + profileId + " field unsupported must be true");
-      }
-      String valueField = hasPattern ? "pattern" : hasReplacement ? "replacement" : null;
-      ValueKind alternateKind =
-          hasPattern ? ValueKind.PATTERN : hasReplacement ? ValueKind.REPLACEMENT : expectedKind;
-      if (alternateKind != expectedKind) {
-        throw new IllegalArgumentException(
-            "Inline benchmark "
-                + expectedKind.field()
-                + " definition contains "
-                + alternateKind.field()
-                + " alternate");
-      }
-      if (valueField != null && definitionKind != null && !definitionKind.equals(valueField)) {
-        throw new IllegalArgumentException(
-            "Inline benchmark definition mixes pattern and replacement alternates");
-      }
-      if (valueField != null) {
-        definitionKind = valueField;
+      JsonElement enabled = alternateObject.get("unsupported");
+      if (enabled == null
+          || !enabled.isJsonPrimitive()
+          || !enabled.getAsJsonPrimitive().isBoolean()
+          || !enabled.getAsBoolean()) {
+        throw new IllegalArgumentException("Profile " + profileId + " requires unsupported: true");
       }
       Alternate alternate =
           new Alternate(
-              unsupported
-                  ? null
-                  : requiredInlineString(
-                      alternateObject,
-                      valueField,
-                      "Inline benchmark pattern alternate " + profileId),
               requiredInlineString(
                   alternateObject, "reason", "Inline benchmark pattern alternate " + profileId),
               optionalFlagSets(alternateObject, "Inline benchmark pattern alternate " + profileId));
@@ -242,11 +203,7 @@ final class PatternProfiles {
       for (Map.Entry<String, Alternate> alternate : profile.getValue().entrySet()) {
         JsonObject entry = new JsonObject();
         entry.addProperty("java", alternate.getKey());
-        if (alternate.getValue().value() == null) {
-          entry.addProperty("unsupported", true);
-        } else {
-          entry.addProperty("alternate", alternate.getValue().value());
-        }
+        entry.addProperty("unsupported", true);
         entry.addProperty("reason", alternate.getValue().reason());
         if (!alternate.getValue().flagSets().isEmpty()) {
           JsonArray flagSets = new JsonArray();
@@ -390,9 +347,12 @@ final class PatternProfiles {
               + ": "
               + selection.unsupportedReason());
     }
-    return kind == ValueKind.PATTERN && selection.value().equals(javaPattern)
-        ? DialectTranslation.pattern(profileId, javaPattern, flagSet)
-        : selection.value();
+    if (!selection.value().equals(javaPattern)) {
+      return selection.value();
+    }
+    return kind == ValueKind.REPLACEMENT
+        ? DialectTranslation.replacement(profileId, javaPattern)
+        : DialectTranslation.pattern(profileId, javaPattern, flagSet);
   }
 
   Selection resolve(String profileId, String javaPattern) {
@@ -438,5 +398,5 @@ final class PatternProfiles {
 
   record Selection(String value, String unsupportedReason, Set<String> flagSets) {}
 
-  private record Alternate(String value, String reason, Set<String> flagSets) {}
+  private record Alternate(String reason, Set<String> flagSets) {}
 }
