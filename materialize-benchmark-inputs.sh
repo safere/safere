@@ -7,6 +7,7 @@
 # Usage:
 #   ./materialize-benchmark-inputs.sh
 #   ./materialize-benchmark-inputs.sh --no-build
+#   ./materialize-benchmark-inputs.sh --generate-expectations
 
 set -euo pipefail
 
@@ -21,8 +22,13 @@ if [ "${1:-}" = "--no-build" ]; then
   BUILD=false
   shift
 fi
+GENERATE=false
+if [ "${1:-}" = "--generate-expectations" ]; then
+  GENERATE=true
+  shift
+fi
 if [ $# -ne 0 ]; then
-  echo "Usage: $0 [--no-build]" >&2
+  echo "Usage: $0 [--no-build] [--generate-expectations]" >&2
   exit 2
 fi
 
@@ -46,5 +52,14 @@ if [ ! -f "$BENCHMARK_JAR" ]; then
   exit 1
 fi
 
-java -cp "$BENCHMARK_JAR" \
-  org.safere.benchmark.BenchmarkInputMaterializer "$BENCHMARK_DIR" "$CORPUS_DIR"
+materialize_benchmark_corpus() {
+  java -cp "$BENCHMARK_JAR" \
+    org.safere.benchmark.BenchmarkInputMaterializer "$BENCHMARK_DIR" "$CORPUS_DIR"
+}
+
+materialize_benchmark_corpus
+if [ "$GENERATE" = true ]; then
+  python3 "$BENCHMARK_DIR/scripts/verification.py" "$CORPUS_DIR" --generate
+  materialize_benchmark_corpus
+fi
+python3 "$BENCHMARK_DIR/scripts/verification.py" "$CORPUS_DIR"

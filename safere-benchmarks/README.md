@@ -318,22 +318,30 @@ openjdk-regex-results.json
 
 ### Validate benchmark trials
 
-Run `./validate-benchmarks.sh` to check all ordinary trials locally. To check one runner,
-pass `--validate` to its script, for example `./run-java-benchmarks.sh --validate` or
-`./run-cpp-benchmarks.sh --engine re2 --validate`. Java runs the default and Vector
-providers in separate JVMs. Use `--provider default` or `--provider vector` to select one.
+Run `./validate-benchmarks.sh` to verify the reporting corpus without publishing scores.
+Pass `--validate` to an individual runner to check one engine family. The Java runner
+checks both scan providers. CI uses the same checks.
 
-The PR benchmark jobs validate every runnable `averageTime` and `compileOnly` entry in the
-materialized plan, including scaling and no-fork trials. Each runner prepares the trial
-and executes the operation once. It skips warmup, timing loops and score publication.
-The summary counts each successful trial once. `checked` means the result matched the
-declared expectation. `executed` means the operation completed without an expected value.
-Failures identify the workload and engine. The command exits with a nonzero status if a
-trial fails or a selected runner has no ordinary trials.
+Keep simple expected values in the workload declaration. For compilation, add a
+`hit` and a `miss` string under the expanded workload ID in the top-level
+`verification` table of `benchmark-data.json`. Each probe uses a search with the
+compiled pattern and its flags. For other workloads run
+`./materialize-benchmark-inputs.sh --generate-expectations` to fill missing entries
+using SafeRE. Review the diff and check in the JSON. To regenerate a particular
+value, delete that entry explicitly first. Ordinary materialization never updates
+the source. It rejects missing, stale and duplicate expectations.
 
-Cold starts require fresh processes. Memory trials require separate measurement tools.
-Validation skips both modes and all planned exclusions. CI keeps small smoke tests for the
-measurement paths and score output.
+The materializer writes `validation.json` beside the timing manifest. It uses
+the same inputs and engine exclusions. Each runner checks the consumed result,
+including SHA-256 of long UTF-8 strings, capture absence and matching pattern IDs.
+For `findGroup` and `compileAndFindGroup`, use `{"type": "absent", "value": false}`
+when the match or group is absent. A participating group can capture the empty string.
+Rotating workloads check the SHA-256 of the full sequence of ASCII `1` and `0`
+results in input order. UTF-8 capture tests also check individual bounds. Validation runs cold operations
+in a separate process from measurement. Memory checks exercise compilation or
+a search on the working input. Construction checks compare input byte lengths
+and analysis checks compare capture counts. These are functional checks only.
+CI retains smoke tests for the measurement protocols.
 
 ### Targeted Benchmark Runs
 

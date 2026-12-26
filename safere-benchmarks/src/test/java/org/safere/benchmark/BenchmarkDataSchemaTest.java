@@ -27,7 +27,9 @@ class BenchmarkDataSchemaTest {
     BenchmarkDataSchema.requireWorkloads(root);
 
     assertThat(root.keySet())
-        .containsExactlyInAnyOrder("schemaVersion", "configuration", "inputs", "workloads");
+        .containsExactlyInAnyOrder(
+            "schemaVersion", "configuration", "inputs", "workloads", "verification");
+    assertThat(root.getAsJsonObject("verification").keySet()).isNotEmpty();
     assertThat(root.getAsJsonObject("configuration").keySet())
         .containsExactlyInAnyOrder("collection", "crosscheckOverhead", "vectorScan");
   }

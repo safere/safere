@@ -8,7 +8,10 @@ package org.safere.benchmark;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
 import java.io.IOException;
+import java.io.StringReader;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
@@ -87,14 +90,43 @@ public final class BenchmarkInputMaterializer {
 
     byte[] benchmarkDataBytes =
         Files.readAllBytes(benchmarkDirectory.resolve("benchmark-data.json"));
-    JsonObject data =
-        GSON.fromJson(new String(benchmarkDataBytes, StandardCharsets.UTF_8), JsonObject.class);
+    String source = new String(benchmarkDataBytes, StandardCharsets.UTF_8);
+    rejectDuplicateKeys(source);
+    JsonObject data = GSON.fromJson(source, JsonObject.class);
 
     BenchmarkInputMaterializer materializer =
         new BenchmarkInputMaterializer(data, sha256(benchmarkDataBytes), benchmarkDirectory);
     BenchmarkDataSchema.requireWorkloads(data);
     materializer.generate();
     materializer.write(outputDirectory);
+  }
+
+  // Gson's JsonObject keeps only the last value for a repeated key. Check the original
+  // token stream before a duplicate workload ID or probe can overwrite an expectation.
+  private static void rejectDuplicateKeys(String source) throws IOException {
+    Deque<Set<String>> keys = new ArrayDeque<>();
+    try (JsonReader reader = new JsonReader(new StringReader(source))) {
+      while (reader.peek() != JsonToken.END_DOCUMENT) {
+        switch (reader.peek()) {
+          case BEGIN_OBJECT -> {
+            reader.beginObject();
+            keys.push(new LinkedHashSet<>());
+          }
+          case END_OBJECT -> {
+            reader.endObject();
+            keys.pop();
+          }
+          case BEGIN_ARRAY -> reader.beginArray();
+          case END_ARRAY -> reader.endArray();
+          case NAME -> {
+            if (!keys.getFirst().add(reader.nextName())) {
+              throw new IllegalArgumentException("Duplicate JSON key at " + reader.getPath());
+            }
+          }
+          default -> reader.skipValue();
+        }
+      }
+    }
   }
 
   static Map<String, byte[]> materialize(JsonObject data) {
@@ -515,7 +547,7 @@ public final class BenchmarkInputMaterializer {
     return manifest;
   }
 
-  private static String sha256(byte[] bytes) {
+  static String sha256(byte[] bytes) {
     try {
       return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
     } catch (NoSuchAlgorithmException exception) {

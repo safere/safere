@@ -36,6 +36,29 @@ class BenchmarkInputMaterializerTest {
   @TempDir Path tempDirectory;
 
   @Test
+  void materializationRejectsDuplicateVerificationKeysBeforeParsingThePlan() throws IOException {
+    Path source = tempDirectory.resolve("benchmark-data.json");
+    for (String json :
+        List.of(
+            """
+            {"verification":{"Trial":{},"Trial":{}}}
+            """,
+            """
+            {"verification":{},"verification":{}}
+            """,
+            """
+            {"verification":{"Trial":{"hit":"a","hit":"b","miss":"c"}}}
+            """)) {
+      Files.writeString(source, json);
+      assertThatThrownBy(
+              () -> BenchmarkInputMaterializer.main(new String[] {tempDirectory.toString()}))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("Duplicate JSON key")
+          .hasMessageContaining("verification");
+    }
+  }
+
+  @Test
   void declaredBenchmarkCorpusMaterializesDeterministically() throws IOException {
     JsonObject benchmarkData =
         JsonParser.parseString(Files.readString(Path.of("benchmark-data.json"))).getAsJsonObject();
