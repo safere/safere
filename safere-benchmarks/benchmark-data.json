@@ -4920,6 +4920,28 @@
       "shared": true
     },
     {
+      "id": "reverseDfaFind.sparseProse.32768",
+      "recipe": {
+        "kind": "periodicAlternationToLength",
+        "hitUnit": "Past the Watchtower road, the stonecutting crew met by the creek. ",
+        "missUnit": "On the 3rd day, a quiet guide said: \"Keep left by the old mill, then cross at dusk.\" We did; no one fell in. Warm soup came soon. ",
+        "hitInterval": 16,
+        "length": 32768
+      },
+      "shared": true
+    },
+    {
+      "id": "reverseDfaFind.sparseUnicodeProse.32768",
+      "recipe": {
+        "kind": "periodicAlternationToLength",
+        "hitUnit": "Près du quai, l'événement était déjà extraordinaire et compréhensible dès midi. ",
+        "missUnit": "À midi, le café près du quai était calme; déjà, un vent frais soufflait sur le port. ",
+        "hitInterval": 24,
+        "length": 32768
+      },
+      "shared": true
+    },
+    {
       "id": "quantifiedCapture.nestedGreedy.match.{size}",
       "axes": {
         "size": [
@@ -5570,6 +5592,146 @@
         "kind": "suffixToLength",
         "prefixUnit": "The quick brown fox jumps over the lazy sleeping dog near the rocky creek bank. ",
         "suffix": "Kernel42",
+        "length": "{size}"
+      },
+      "shared": true
+    },
+    {
+      "id": "shortInput.startReject.hit.{size}",
+      "axes": {
+        "size": [
+          64,
+          256,
+          512
+        ]
+      },
+      "recipe": {
+        "kind": "surroundToLength",
+        "prefix": "req=1042 status=503 path=/",
+        "unit": "a",
+        "suffix": " timeout=42ms",
+        "length": "{size}"
+      },
+      "shared": true
+    },
+    {
+      "id": "shortInput.startReject.miss.{size}",
+      "axes": {
+        "size": [
+          64,
+          256,
+          512
+        ]
+      },
+      "recipe": {
+        "kind": "surroundToLength",
+        "prefix": "req=1042 status=503 path=/",
+        "unit": "a",
+        "suffix": " elapsed=42ms",
+        "length": "{size}"
+      },
+      "shared": true
+    },
+    {
+      "id": "shortInput.bitState.hit.{size}",
+      "axes": {
+        "size": [
+          64,
+          256,
+          512
+        ]
+      },
+      "recipe": {
+        "kind": "surroundToLength",
+        "prefix": "id:1042 ",
+        "unit": "0123456789 ",
+        "suffix": " abxcdxef=42",
+        "length": "{size}"
+      },
+      "shared": true
+    },
+    {
+      "id": "shortInput.bitState.miss.{size}",
+      "axes": {
+        "size": [
+          64,
+          256,
+          512
+        ]
+      },
+      "recipe": {
+        "kind": "surroundToLength",
+        "prefix": "id:1042 ",
+        "unit": "0123456789 ",
+        "suffix": " abxcdxef:42",
+        "length": "{size}"
+      },
+      "shared": true
+    },
+    {
+      "id": "shortInput.lookingAt.hit.{size}",
+      "axes": {
+        "size": [
+          64,
+          512
+        ]
+      },
+      "recipe": {
+        "kind": "surroundToLength",
+        "prefix": "GET /v1/items/42 HTTP/1.1 Host: api.example.test ",
+        "unit": "x",
+        "suffix": "",
+        "length": "{size}"
+      },
+      "shared": true
+    },
+    {
+      "id": "shortInput.lookingAt.miss.{size}",
+      "axes": {
+        "size": [
+          64,
+          512
+        ]
+      },
+      "recipe": {
+        "kind": "surroundToLength",
+        "prefix": "PATCH /v1/items/42 HTTP/1.1 Host: api.example.test ",
+        "unit": "x",
+        "suffix": "",
+        "length": "{size}"
+      },
+      "shared": true
+    },
+    {
+      "id": "shortInput.matches.hit.{size}",
+      "axes": {
+        "size": [
+          64,
+          512
+        ]
+      },
+      "recipe": {
+        "kind": "surroundToLength",
+        "prefix": "svc1-node-",
+        "unit": "ab-cd-",
+        "suffix": "-9042",
+        "length": "{size}"
+      },
+      "shared": true
+    },
+    {
+      "id": "shortInput.matches.miss.{size}",
+      "axes": {
+        "size": [
+          64,
+          512
+        ]
+      },
+      "recipe": {
+        "kind": "surroundToLength",
+        "prefix": "svc1-node-",
+        "unit": "ab-cd-",
+        "suffix": "-90_42",
         "length": "{size}"
       },
       "shared": true
@@ -23481,6 +23643,130 @@
       }
     },
     {
+      "id": "ReverseDfaFindBenchmark.sparseAsciiWordRange.32768",
+      "operation": "findAllCount",
+      "patterns": [
+        "[A-Za-z]{8,13}"
+      ],
+      "inputs": [
+        "reverseDfaFind.sparseProse.32768"
+      ],
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "microseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 34
+      }
+    },
+    {
+      "id": "ReverseDfaFindBenchmark.sparseLongWord.32768",
+      "operation": "findAllCount",
+      "patterns": [
+        "\\b\\w{12,}\\b"
+      ],
+      "inputs": [
+        "reverseDfaFind.sparseProse.32768"
+      ],
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "microseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 17
+      }
+    },
+    {
+      "id": "ReverseDfaFindBenchmark.sparseUnicodeLongWord.32768",
+      "operation": "findAllCount",
+      "patterns": [
+        {
+          "java": "(?U)\\b\\w{12,}\\b",
+          "alternates": {
+            "re2": {
+              "unsupported": true,
+              "reason": "RE2 and Go do not support Java's inline (?U) Unicode character-class flag"
+            },
+            "rust-regex": {
+              "pattern": "\\b\\w{12,}\\b",
+              "reason": "Rust regex enables Unicode word classes and boundaries by default and rejects Java's (?U) flag"
+            },
+            "pcre2": {
+              "pattern": "(*UCP)\\b\\w{12,}\\b",
+              "reason": "PCRE2 uses (*UCP) for Unicode word classes and boundaries while (?U) sets ungreedy mode"
+            },
+            "hyperscan": {
+              "unsupported": true,
+              "reason": "Hyperscan does not support Java's (?U) Unicode character-class word boundaries"
+            },
+            "dotnet": {
+              "pattern": "\\b\\w{12,}\\b",
+              "reason": ".NET enables Unicode word classes and boundaries by default and rejects Java's (?U) flag"
+            }
+          }
+        }
+      ],
+      "inputs": [
+        "reverseDfaFind.sparseUnicodeProse.32768"
+      ],
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "microseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 34
+      }
+    },
+    {
+      "id": "ReverseDfaFindBenchmark.sparseCaseInsensitiveAlt.32768",
+      "operation": "findAllCount",
+      "patterns": [
+        {
+          "java": "(?i)\\b(?:watchtower|lanternlight|riverbridge|stonecutter)\\b",
+          "alternates": {
+            "rust-regex": {
+              "pattern": "(?i)(?-u:\\b)(?:watchtower|lanternlight|riverbridge|stonecutter)(?-u:\\b)",
+              "reason": "Rust regex gives word boundaries Unicode semantics"
+            },
+            "dotnet": {
+              "unsupported": true,
+              "reason": ".NET non-backtracking mode cannot express Java's ASCII-only case-insensitive semantics"
+            }
+          }
+        }
+      ],
+      "inputs": [
+        "reverseDfaFind.sparseProse.32768"
+      ],
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "microseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 17
+      }
+    },
+    {
       "id": "QuantifiedCaptureBenchmark.{familyPattern}.boolean.match.{size}",
       "axes": {
         "familyPattern": [
@@ -27345,6 +27631,166 @@
       "expected": {
         "type": "boolean",
         "value": true
+      }
+    },
+    {
+      "id": "ShortInputBenchmark.startRejectFind.{outcome}.{size}",
+      "operation": "find",
+      "patterns": [
+        "status=[45][0-9]{2}.*timeout=[0-9]+ms"
+      ],
+      "inputs": [
+        "shortInput.startReject.{outcome}.{size}"
+      ],
+      "axes": {
+        "outcome": [
+          {
+            "id": "hit",
+            "value": true
+          },
+          {
+            "id": "miss",
+            "value": false
+          }
+        ],
+        "size": [
+          64,
+          256,
+          512
+        ]
+      },
+      "resultConsumption": "boolean",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "boolean",
+        "axis": "outcome"
+      }
+    },
+    {
+      "id": "ShortInputBenchmark.bitStateFind.{outcome}.{size}",
+      "operation": "findGroupPresent",
+      "patterns": [
+        "(?:([a-z]+)x)?([a-z]+)=([0-9]+)"
+      ],
+      "inputs": [
+        "shortInput.bitState.{outcome}.{size}"
+      ],
+      "axes": {
+        "outcome": [
+          {
+            "id": "hit",
+            "value": true
+          },
+          {
+            "id": "miss",
+            "value": false
+          }
+        ],
+        "size": [
+          64,
+          256,
+          512
+        ]
+      },
+      "resultConsumption": "boolean",
+      "arguments": {
+        "group": 1
+      },
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "boolean",
+        "axis": "outcome"
+      }
+    },
+    {
+      "id": "ShortInputBenchmark.lookingAt.{outcome}.{size}",
+      "operation": "lookingAt",
+      "patterns": [
+        "(?:GET|POST|PUT|DELETE) /[a-z0-9/_-]+ HTTP/1\\.[01]"
+      ],
+      "inputs": [
+        "shortInput.lookingAt.{outcome}.{size}"
+      ],
+      "axes": {
+        "outcome": [
+          {
+            "id": "hit",
+            "value": true
+          },
+          {
+            "id": "miss",
+            "value": false
+          }
+        ],
+        "size": [
+          64,
+          512
+        ]
+      },
+      "resultConsumption": "boolean",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "boolean",
+        "axis": "outcome"
+      },
+      "lifecycle": {
+        "matcher": "newPerInvocation"
+      }
+    },
+    {
+      "id": "ShortInputBenchmark.matches.{outcome}.{size}",
+      "operation": "matches",
+      "patterns": [
+        "^[a-z0-9]+-[a-z0-9-]+-[0-9]+$"
+      ],
+      "inputs": [
+        "shortInput.matches.{outcome}.{size}"
+      ],
+      "axes": {
+        "outcome": [
+          {
+            "id": "hit",
+            "value": true
+          },
+          {
+            "id": "miss",
+            "value": false
+          }
+        ],
+        "size": [
+          64,
+          512
+        ]
+      },
+      "resultConsumption": "boolean",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "boolean",
+        "axis": "outcome"
       }
     }
   ]
