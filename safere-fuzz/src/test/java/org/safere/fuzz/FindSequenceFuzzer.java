@@ -461,6 +461,48 @@ public final class FindSequenceFuzzer {
     pattern.matcher(input).replaceAll("<$0>");
   }
 
+  @Test
+  void groupingDepthDoesNotReleaseLeadingTextAnchors() {
+    for (String anchor : List.of("^", "\\A")) {
+      for (String open : List.of("(", "(?:")) {
+        for (int depth = 0; depth <= 6; depth++) {
+          assertNestedTextAnchor(open.repeat(depth), anchor, "foo", ")".repeat(depth), "B foo foo");
+        }
+      }
+    }
+  }
+
+  /** Nests a leading text anchor and literal in groups, which must not change where they match. */
+  @FuzzTest(maxDuration = "30s")
+  void nestedLeadingTextAnchors(FuzzedDataProvider data) {
+    StringBuilder open = new StringBuilder(data.pickValue(List.of("", "(?i)", "(?iu)")));
+    int depth = data.consumeInt(0, 8);
+    for (int i = 0; i < depth; i++) {
+      open.append(data.pickValue(List.of("(", "(?:")));
+    }
+    String anchor = data.pickValue(List.of("^", "\\A", "(^)", "(?:\\A)", "((^))"));
+    String body = data.pickValue(List.of("foo", "f", "", "é", "😀", "(f)oo", "[a-z]+", "fo*"));
+    StringBuilder input = new StringBuilder();
+    int pieces = data.consumeInt(0, 8);
+    for (int i = 0; i < pieces; i++) {
+      input.append(data.pickValue(List.of("foo", "FOO", "f", " ", "\n", "é", "😀", "x")));
+    }
+    assertNestedTextAnchor(open.toString(), anchor, body, ")".repeat(depth), input.toString());
+  }
+
+  private static void assertNestedTextAnchor(
+      String open, String anchor, String body, String close, String input) {
+    FuzzSupport.CompiledPattern pattern =
+        FuzzSupport.compileRequired(open + anchor + body + close, 0);
+    FuzzSupport.MatcherPair matcher = pattern.matcher(input);
+    while (matcher.find()) {
+      matcher.start();
+      matcher.end();
+    }
+    pattern.matcher(input).replaceAll("<$0>");
+    pattern.split(input, -1);
+  }
+
   @FuzzTest(maxDuration = "30s")
   void foldedClassGraphemeCandidateStarts(FuzzedDataProvider data) {
     String member =
