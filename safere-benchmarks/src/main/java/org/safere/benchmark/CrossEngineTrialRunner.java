@@ -32,6 +32,15 @@ final class CrossEngineTrialRunner implements AutoCloseable {
     return prepare(data, trial, expectedTimingGroup, true);
   }
 
+  static void validate(CrossEngineBenchmarkPlan.Trial trial, Blackhole sink) {
+    try (var runner = prepare(BenchmarkData.get(), trial, trial.workload().timingGroup(), true)) {
+      // Setup executes every operation except COMPILE, which only compiles in its bound task.
+      if (trial.workload().operation() == BenchmarkOperation.COMPILE) {
+        runner.run(sink);
+      }
+    }
+  }
+
   static CrossEngineTrialRunner prepareColdStart(
       String trialId, CrossEngineWorkload.TimingGroup expectedTimingGroup) {
     BenchmarkData data = BenchmarkData.get();

@@ -5,6 +5,7 @@
 # Build and run Rust regex benchmarks.
 #
 # Usage:
+#   ./run-rust-benchmarks.sh --validate     # validate ordinary trials without timing
 #   ./run-rust-benchmarks.sh                    # run all benchmarks
 #   ./run-rust-benchmarks.sh RegexBenchmark     # run matching benchmarks
 #
@@ -24,6 +25,9 @@ echo "=== Materializing shared benchmark inputs ==="
 echo "=== Building Rust regex benchmarks ==="
 rustc --version
 cargo build --release --locked --manifest-path "$RUST_DIR/Cargo.toml"
+if [[ " $* " == *" --validate "* ]]; then
+  exec "$RUST_DIR/target/release/safere-regex-benchmark" --manifest "$MANIFEST_FILE" "$@"
+fi
 "$RUST_DIR/target/release/safere-regex-benchmark" --cold-self-test
 
 echo "=== Running Rust regex timing benchmarks ==="
