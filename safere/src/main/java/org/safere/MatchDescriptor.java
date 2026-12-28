@@ -19,6 +19,9 @@ import org.safere.Pattern.CharClassMatchInfo;
  * @param charClassMatch precomputed character class data for the "repeated character class" fast
  *     path in {@code matches()} (e.g., {@code [a-zA-Z]+}, {@code \d*}), allowing {@code matches()}
  *     to bypass the engine cascade with a tight scanning loop
+ * @param charClassRepeat precomputed counted/run-length fast path for uniform character-class
+ *     repetitions (e.g., {@code [A-Za-z]{8,13}}, {@code [0-9]{4,}}, greedy or reluctant, with
+ *     optional whole-match captures)
  */
 record MatchDescriptor(
     String literalMatch,
@@ -26,10 +29,12 @@ record MatchDescriptor(
     boolean literalUnicodeFold,
     CharClassScanInfo singleCharClass,
     CharClassMatchInfo charClassMatch,
+    CharClassRepeat charClassRepeat,
     int minMatchLength,
     ClassHashChain classHashChain) {
 
-  static final MatchDescriptor NONE = new MatchDescriptor(null, false, false, null, null, 0, null);
+  static final MatchDescriptor NONE =
+      new MatchDescriptor(null, false, false, null, null, null, 0, null);
 
   MatchDescriptor(
       String literalMatch,
@@ -37,6 +42,7 @@ record MatchDescriptor(
       boolean literalUnicodeFold,
       CharClassScanInfo singleCharClass,
       CharClassMatchInfo charClassMatch,
+      CharClassRepeat charClassRepeat,
       int minMatchLength) {
     this(
         literalMatch,
@@ -44,6 +50,7 @@ record MatchDescriptor(
         literalUnicodeFold,
         singleCharClass,
         charClassMatch,
+        charClassRepeat,
         minMatchLength,
         compileClassHashChain(literalMatch, literalFoldCase));
   }
@@ -56,11 +63,12 @@ record MatchDescriptor(
     return literalMatch != null
         || singleCharClass != null
         || charClassMatch != null
+        || charClassRepeat != null
         || minMatchLength > 0;
   }
 
   boolean hasFindFastPath() {
-    return literalMatch != null || singleCharClass != null;
+    return literalMatch != null || singleCharClass != null || charClassRepeat != null;
   }
 
   /**
@@ -68,6 +76,8 @@ record MatchDescriptor(
    * delegate UTF-8 searches to the fallback engine, which still needs the reverse DFA sandwich.
    */
   boolean hasUtf8FindFastPath() {
-    return (literalMatch != null && !literalFoldCase) || singleCharClass != null;
+    return (literalMatch != null && !literalFoldCase)
+        || singleCharClass != null
+        || charClassRepeat != null;
   }
 }

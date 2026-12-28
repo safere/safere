@@ -59,7 +59,10 @@ sealed interface Utf8StartAccelerator {
             : CaseInsensitiveLiteral.create(lit.prefix());
       }
       case MultiAnchorDescriptor.StartPlan.CharClass cc ->
-          hasWordBoundary || !cc.scanInfo().isSelective() ? null : new CharClass(cc.scanInfo());
+          hasWordBoundary
+                  || (!cc.scanInfo().isSelective() && !cc.scanInfo().isSelectiveAsciiRange())
+              ? null
+              : new CharClass(cc.scanInfo());
       case MultiAnchorDescriptor.StartPlan.FixedOffset fo -> FixedOffset.create(fo);
       case MultiAnchorDescriptor.StartPlan.FixedOffsetClass fc ->
           new FixedOffsetClass(fc.scanInfo(), fc.offset(), fc.leadingClass());
@@ -718,11 +721,11 @@ sealed interface Utf8StartAccelerator {
 
   // nonAsciiUtf8 is an internal precomputed UTF-8 byte sequence, never mutated or exposed.
   @SuppressWarnings("ArrayRecordComponent")
-  record CharClass(CharClassScanInfo scanInfo, byte[] nonAsciiUtf8)
+  record CharClass(CharClassScanInfo scanInfo, byte[] nonAsciiUtf8, boolean selectiveAsciiRange)
       implements Utf8StartAccelerator {
 
     CharClass(CharClassScanInfo scanInfo) {
-      this(scanInfo, nonAsciiUtf8(scanInfo));
+      this(scanInfo, nonAsciiUtf8(scanInfo), scanInfo != null && scanInfo.isSelectiveAsciiRange());
     }
 
     private static byte[] nonAsciiUtf8(CharClassScanInfo scanInfo) {
@@ -740,7 +743,7 @@ sealed interface Utf8StartAccelerator {
 
     @Override
     public AcceleratorPolicy policy() {
-      return AcceleratorPolicy.CHAR_CLASS;
+      return selectiveAsciiRange ? AcceleratorPolicy.ASCII_RANGE : AcceleratorPolicy.CHAR_CLASS;
     }
 
     @WatchBytecodeSize(

@@ -133,6 +133,22 @@ record AcceleratorPolicy(
   /** Policy for character class bitmap and range table scanning. */
   static final AcceleratorPolicy CHAR_CLASS = of(24, false, MatchStrategy.CHARACTER_CLASS);
 
+  /**
+   * Policy for selective single-range ASCII start accelerators (e.g. {@code [A-Z]}, {@code [0-9]}).
+   * Uses a smaller strike budget than {@link #CHAR_CLASS} so dense matching inputs (such as
+   * ALL-CAPS or numeric text) quarantine quickly and hand off to scalar DFA execution.
+   */
+  static final AcceleratorPolicy ASCII_RANGE =
+      new AcceleratorPolicy(
+          24,
+          8,
+          DEFAULT_MIN_DENSITY_STRIDE,
+          DEFAULT_INITIAL_QUARANTINE_WINDOW,
+          DEFAULT_MAX_QUARANTINE_WINDOW,
+          false,
+          true,
+          MatchStrategy.CHARACTER_CLASS);
+
   /** Policy for line anchor ('^', '$') boundary acceleration. */
   static final AcceleratorPolicy LINE_ANCHOR = of(16, false, null);
 

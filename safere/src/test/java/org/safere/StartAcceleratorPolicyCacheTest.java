@@ -33,6 +33,7 @@ class StartAcceleratorPolicyCacheTest {
           "\\d{4}-\\d{2}-\\d{2}",
           "[a-z]{2}[0-9]+",
           "[0-9][a-z]+",
+          "[a-z].*",
           "(?m)^[a-z]+:[0-9]+",
           "a+b",
           ".*needle_exp",

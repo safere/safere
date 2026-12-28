@@ -56,14 +56,25 @@ class StartRegisterWorkTest {
 
   @Test
   void nonAsciiDfaNoMatchStaysInLowFastLoop() {
-    // Without the U+0000..U+07FF fast loop, Dfa breaks to generalLoop on the first Cyrillic char
-    // and records one general-loop WorkCounter unit per char (~9,155 units here). With the fast
-    // loop, only cold transition computations / start-accel checks record non-step units.
+    // A warm DFA cache keeps Cyrillic in the U+0000..U+07FF fast loop. Without that loop, Dfa
+    // takes one general-loop step per char. The character-class repeat path is off to reach Dfa.
     String cyrillic = "Утром шёл дождь, и улицы были пустыми и тихими.\n".repeat(192);
-    Pattern pattern = Pattern.compile("[а-яА-ЯёЁ]{20}");
-    long nonStepUnits =
-        WorkCounter.countForTesting(() -> assertThat(pattern.matcher(cyrillic).find()).isFalse());
-    assertThat(nonStepUnits).isLessThan(500L);
+    Pattern pattern =
+        Pattern.compile(
+            "[а-яА-ЯёЁ]{20}",
+            0,
+            EnginePathOptions.builder().charClassMatchFastPaths(false).build());
+    assertThat(pattern.matcher(cyrillic).find()).isFalse();
+
+    long forwardSteps =
+        WorkCounter.countForwardDfaStepsForTesting(
+            () -> assertThat(pattern.matcher(cyrillic).find()).isFalse());
+    long generalSteps =
+        WorkCounter.countGeneralForwardDfaStepsForTesting(
+            () -> assertThat(pattern.matcher(cyrillic).find()).isFalse());
+
+    assertThat(forwardSteps).isGreaterThan(9_000L);
+    assertThat(generalSteps).isLessThan(500L);
   }
 
   @Test

@@ -4202,7 +4202,8 @@ public final class Matcher implements MatchResult {
     }
 
     if (parentPattern.matchDescriptor().charClassMatch() != null
-        || parentPattern.matchDescriptor().singleCharClass() != null) {
+        || parentPattern.matchDescriptor().singleCharClass() != null
+        || parentPattern.matchDescriptor().charClassRepeat() != null) {
       String fastResult = charClassReplaceFastPath(replacement, limit);
       if (fastResult != null) {
         return fastResult;
@@ -4941,6 +4942,10 @@ public final class Matcher implements MatchResult {
       value = 800,
       reason = "Loop root: replaceAll() of a single character class, compiled on its own.")
   private String charClassReplaceFastPath(String replacement, int limit) {
+    CharClassRepeat ccRepeat = parentPattern.matchDescriptor().charClassRepeat();
+    if (ccRepeat != null) {
+      return charClassRepeatReplaceFastPath(replacement, limit, ccRepeat);
+    }
     Pattern.CharClassMatchInfo ccMatch = parentPattern.matchDescriptor().charClassMatch();
     // A pattern that is exactly one character class matches one code point at a time.
     CharClassScanInfo single =
@@ -5136,6 +5141,97 @@ public final class Matcher implements MatchResult {
     findExhaustedAfterTerminalEmptyMatch = true;
     diagnosticIntentionalDivergence(IntentionalDivergence.EXHAUSTED_EMPTY_MATCH);
     return result.toString();
+  }
+
+  @MaxBytecodeSize(
+      value = 500,
+      reason = "Loop root: replaceAll() of a bounded character-class repeat, compiled on its own.")
+  private String charClassRepeatReplaceFastPath(
+      String replacement, int limit, CharClassRepeat repeat) {
+    if (!enginePathOptions().charClassReplacementFastPath()
+        || !parentPattern.capturesAdmitFastPaths()
+        || repeat.min() == 0) {
+      return null;
+    }
+    DiagnosticOperation activeDiagnostics = diagnosticOperation;
+    DiagnosticAccumulator accumulator =
+        activeDiagnostics == null ? null : activeDiagnostics.accumulator();
+    if (accumulator != null) {
+      accumulator.participate(MatchStrategy.CHARACTER_CLASS, StrategyRole.CANDIDATE_VERIFICATION);
+    }
+    int textLen = text.length();
+    int pos = searchFrom;
+    int appendPos = searchFrom;
+    int matchesFound = 0;
+    String repText = null;
+    StringBuilder sb = null;
+    int firstMatchStart = -1;
+    int firstMatchEnd = -1;
+
+    while (pos < textLen && matchesFound < limit) {
+      long found = repeat.find(text, pos);
+      if (found == CharClassRepeat.NO_MATCH) {
+        break;
+      }
+      int matchStart = CharClassRepeat.unpackStart(found);
+      int matchEnd = CharClassRepeat.unpackEnd(found);
+      if (matchesFound == 0) {
+        firstMatchStart = matchStart;
+        firstMatchEnd = matchEnd;
+        ReplacementSegment[] compiledTemplate;
+        LazyTemplate template = replacementTemplate(replacement);
+        try {
+          compiledTemplate = template.get();
+        } catch (IllegalArgumentException | IndexOutOfBoundsException e) {
+          applyGroupZeroMatchResult(firstMatchStart, firstMatchEnd);
+          throw e;
+        }
+        if (compiledTemplate.length != 1
+            || !(compiledTemplate[0] instanceof ReplacementSegment.Literal literalSeg)) {
+          clearCurrentResult();
+          return null;
+        }
+        if (WorkCounterConfig.ENABLED) {
+          RouteTrace.enter(RouteStage.CLASS_RUN);
+        }
+        applyGroupZeroMatchResult(firstMatchStart, firstMatchEnd);
+        repText = literalSeg.text();
+      }
+      if (sb == null) {
+        sb = new StringBuilder(textLen);
+      }
+      sb.append(text, appendPos, matchStart);
+      sb.append(repText);
+      appendPos = matchEnd;
+      pos = matchEnd;
+      matchesFound++;
+    }
+
+    if (sb == null) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.CLASS_RUN);
+      }
+      if (accumulator != null) {
+        accumulator.boundary(MatchStrategy.CHARACTER_CLASS);
+      }
+      applyFailedMatchResult();
+      return text;
+    }
+
+    aux().appendPos = appendPos;
+    sb.append(text, appendPos, textLen);
+    if (limit == 1) {
+      applyGroupZeroMatchResult(firstMatchStart, firstMatchEnd);
+    } else {
+      previousMatchEnd = appendPos;
+      searchFrom = appendPos;
+      applyFailedMatchResult();
+    }
+    if (accumulator != null) {
+      accumulator.boundary(MatchStrategy.CHARACTER_CLASS);
+      accumulator.matchCount(matchesFound);
+    }
+    return sb.toString();
   }
 
   /**
@@ -6597,6 +6693,7 @@ public final class Matcher implements MatchResult {
       permits LiteralPreparedRunner,
           LiteralAlternationPreparedRunner,
           SingleCharClassPreparedRunner,
+          CharClassRepeatPreparedRunner,
           LazyShiftDfaPreparedRunner,
           ShiftDfaPreparedRunner,
           OnePassAnchoredPreparedRunner,
@@ -7173,6 +7270,80 @@ public final class Matcher implements MatchResult {
         }
       }
       return matcher.applyFailedMatchResult();
+    }
+  }
+
+  static final class CharClassRepeatPreparedRunner implements PreparedMatchRunner {
+    private final CharClassRepeat repeat;
+
+    CharClassRepeatPreparedRunner(CharClassRepeat repeat) {
+      this.repeat = repeat;
+    }
+
+    @Override
+    public boolean find(Matcher matcher, boolean regionActive) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.CLASS_RUN);
+      }
+      matcher.diagnosticBoundary(MatchStrategy.CHARACTER_CLASS);
+      long result;
+      if (matcher.text != null) {
+        result = repeat.find(matcher.text, matcher.searchFrom);
+      } else if (matcher.textScanner instanceof StringRegionInputScanner regionScanner) {
+        result = repeat.find(regionScanner, matcher.searchFrom);
+      } else if (matcher.textScanner instanceof Utf8InputScanner utf8Scanner) {
+        result = repeat.find(utf8Scanner, matcher.searchFrom);
+      } else {
+        return matcher.doFindCore(regionActive);
+      }
+      return result != CharClassRepeat.NO_MATCH
+          ? matcher.applyGroupZeroMatchResult(
+              CharClassRepeat.unpackStart(result), CharClassRepeat.unpackEnd(result))
+          : matcher.applyFailedMatchResult();
+    }
+
+    @Override
+    public boolean matches(Matcher matcher) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.CLASS_RUN);
+      }
+      matcher.diagnosticBoundary(MatchStrategy.CHARACTER_CLASS);
+      boolean matched;
+      int len;
+      if (matcher.text != null) {
+        len = matcher.text.length();
+        matched = repeat.matches(matcher.text);
+      } else if (matcher.textScanner instanceof StringRegionInputScanner regionScanner) {
+        len = regionScanner.length();
+        matched = repeat.matches(regionScanner);
+      } else if (matcher.textScanner instanceof Utf8InputScanner utf8Scanner) {
+        len = utf8Scanner.length();
+        matched = repeat.matches(utf8Scanner);
+      } else {
+        return matcher.matchesCore();
+      }
+      return matched ? matcher.applyGroupZeroMatchResult(0, len) : matcher.applyFailedMatchResult();
+    }
+
+    @Override
+    public boolean lookingAt(Matcher matcher) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.CLASS_RUN);
+      }
+      matcher.diagnosticBoundary(MatchStrategy.CHARACTER_CLASS);
+      int end;
+      if (matcher.text != null) {
+        end = repeat.lookingAt(matcher.text);
+      } else if (matcher.textScanner instanceof StringRegionInputScanner regionScanner) {
+        end = repeat.lookingAt(regionScanner);
+      } else if (matcher.textScanner instanceof Utf8InputScanner utf8Scanner) {
+        end = repeat.lookingAt(utf8Scanner);
+      } else {
+        return matcher.lookingAtCore();
+      }
+      return end >= 0
+          ? matcher.applyGroupZeroMatchResult(0, end)
+          : matcher.applyFailedMatchResult();
     }
   }
 

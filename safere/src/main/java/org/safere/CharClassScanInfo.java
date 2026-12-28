@@ -49,6 +49,50 @@ sealed interface CharClassScanInfo {
   }
 
   /**
+   * Minimum empirical rarity rank required for every member of a contiguous ASCII range to qualify
+   * for selective ASCII-range start acceleration (e.g. {@code [A-Z]} has min rarity 61, {@code
+   * [0-9]} has min rarity 35, while lowercase letters {@code [a-z]} have min rarity 2).
+   */
+  int MIN_SELECTIVE_RANGE_MEMBER_RARITY = 35;
+
+  /** Maximum number of code points in a selective single-range ASCII start accelerator. */
+  int MAX_SELECTIVE_RANGE_SIZE = 26;
+
+  /**
+   * Returns whether this character class is a single contiguous, empirically low-frequency ASCII
+   * range (such as {@code [A-Z]} or {@code [0-9]}) suitable for start acceleration guarded by
+   * {@link AdaptiveBackoff}.
+   */
+  default boolean isSelectiveAsciiRange() {
+    return isAscii() && isSelectiveAsciiRange(ranges());
+  }
+
+  /**
+   * Returns whether {@code classRanges} represents a single contiguous, empirically low-frequency
+   * ASCII range of 4 to {@value #MAX_SELECTIVE_RANGE_SIZE} characters.
+   */
+  static boolean isSelectiveAsciiRange(int[] classRanges) {
+    if (classRanges == null || classRanges.length != 2) {
+      return false;
+    }
+    int lo = classRanges[0];
+    int hi = classRanges[1];
+    if (lo < 0 || hi >= 128) {
+      return false;
+    }
+    int count = hi - lo + 1;
+    if (count <= 3 || count > MAX_SELECTIVE_RANGE_SIZE) {
+      return false;
+    }
+    for (int ch = lo; ch <= hi; ch++) {
+      if (RarityOracle.exactByteRarity(ch) < MIN_SELECTIVE_RANGE_MEMBER_RARITY) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
    * Common interface for small character classes whose members can be searched for one {@code char}
    * at a time: up to three ASCII characters, or up to two BMP characters otherwise.
    */

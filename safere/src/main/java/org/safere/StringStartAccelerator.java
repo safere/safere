@@ -68,7 +68,8 @@ sealed interface StringStartAccelerator {
                   : CaseInsensitiveLiteral.create(lit.prefix()))
               : Literal.create(lit.prefix());
       case MultiAnchorDescriptor.StartPlan.CharClass cc ->
-          hasWordBoundary || !cc.scanInfo().isSelective()
+          hasWordBoundary
+                  || (!cc.scanInfo().isSelective() && !cc.scanInfo().isSelectiveAsciiRange())
               ? null
               : CharClass.create(cc.scanInfo(), searchesEveryUtf16Unit);
       case MultiAnchorDescriptor.StartPlan.FixedOffset fo ->
@@ -701,7 +702,13 @@ sealed interface StringStartAccelerator {
   // The lookup table is immutable pattern metadata; array identity and value semantics are unused.
   @SuppressWarnings("ArrayRecordComponent")
   record CharClass(
-      CharClassScanInfo scanInfo, boolean[] lowTable, boolean utf16CodeUnitScan, int singleUtf16)
+      CharClassScanInfo scanInfo,
+      boolean[] lowTable,
+      boolean utf16CodeUnitScan,
+      int singleUtf16,
+      int singleAsciiLo,
+      int singleAsciiSpan,
+      boolean selectiveAsciiRange)
       implements StringStartAccelerator {
 
     /** Code units below this limit are looked up in {@code lowTable}; all are non-surrogates. */
@@ -716,12 +723,28 @@ sealed interface StringStartAccelerator {
       boolean utf16CodeUnitScan =
           searchesEveryUtf16Unit && RejectPrefilter.CharClass.overlapsLowSurrogate(ranges);
       int singleUtf16 = utf16CodeUnitScan ? RejectPrefilter.CharClass.singleBmpChar(ranges) : -1;
-      return new CharClass(scanInfo, buildLowTable(scanInfo), utf16CodeUnitScan, singleUtf16);
+      boolean singleAsciiRange =
+          !utf16CodeUnitScan
+              && scanInfo.isAscii()
+              && ranges.length == 2
+              && !(scanInfo instanceof CharClassScanInfo.SmallSet smallSet
+                  && smallSet.chars().length <= 2);
+      int singleAsciiLo = singleAsciiRange ? ranges[0] : -1;
+      int singleAsciiSpan = singleAsciiRange ? ranges[1] - ranges[0] : -1;
+      boolean[] table = singleAsciiRange ? null : buildLowTable(scanInfo);
+      return new CharClass(
+          scanInfo,
+          table,
+          utf16CodeUnitScan,
+          singleUtf16,
+          singleAsciiLo,
+          singleAsciiSpan,
+          scanInfo.isSelectiveAsciiRange());
     }
 
     @Override
     public AcceleratorPolicy policy() {
-      return AcceleratorPolicy.CHAR_CLASS;
+      return selectiveAsciiRange ? AcceleratorPolicy.ASCII_RANGE : AcceleratorPolicy.CHAR_CLASS;
     }
 
     int findCandidate(String text, int fromIndex, boolean unixLines) {
@@ -734,8 +757,24 @@ sealed interface StringStartAccelerator {
       if (scanInfo instanceof CharClassScanInfo.SmallSet smallSet && smallSet.chars().length <= 2) {
         return StringInputScanner.indexOfSmallSet(text, smallSet.chars(), fromIndex);
       }
+      if (singleAsciiSpan >= 0) {
+        return indexOfAsciiRange(text, singleAsciiLo, singleAsciiSpan, fromIndex);
+      }
       return indexOfCharClass(
           text, lowTable, scanInfo.ranges(), scanInfo.isAscii(), utf16CodeUnitScan, fromIndex);
+    }
+
+    private static int indexOfAsciiRange(String text, int lo, int span, int fromIndex) {
+      int length = text.length();
+      for (int i = Math.max(0, fromIndex); i < length; i++) {
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record();
+        }
+        if ((char) (text.charAt(i) - lo) <= span) {
+          return i;
+        }
+      }
+      return -1;
     }
 
     @MaxBytecodeSize(

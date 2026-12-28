@@ -484,9 +484,11 @@ class StartAcceleratorTest {
           int strCandidate = StringStartAccelerator.findNextCandidate(strAcc, input, 0, false);
           int utf8Candidate =
               Utf8StartAccelerator.findNextCandidate(utf8Acc, utf8Scanner(input), 0);
+          int expectedUtf8 =
+              strCandidate < 0 ? -1 : input.substring(0, strCandidate).getBytes(UTF_8).length;
           assertThat(utf8Candidate)
               .as("Candidate indices should match for pattern '%s' on input '%s'", patStr, input)
-              .isEqualTo(strCandidate);
+              .isEqualTo(expectedUtf8);
         }
       }
     }
@@ -723,7 +725,15 @@ class StartAcceleratorTest {
     assertThat(charClassPat.utf8StartAccelerator().policy())
         .isEqualTo(AcceleratorPolicy.CHAR_CLASS);
 
-    Pattern broadCharClassPat = Pattern.compile("[0-9][a-z]+");
+    Pattern selectiveRangePat = Pattern.compile("[0-9][a-z]+");
+    assertThat(selectiveRangePat.stringStartAccelerator()).isNotNull();
+    assertThat(selectiveRangePat.utf8StartAccelerator()).isNotNull();
+    assertThat(selectiveRangePat.stringStartAccelerator().policy())
+        .isEqualTo(AcceleratorPolicy.ASCII_RANGE);
+    assertThat(selectiveRangePat.utf8StartAccelerator().policy())
+        .isEqualTo(AcceleratorPolicy.ASCII_RANGE);
+
+    Pattern broadCharClassPat = Pattern.compile("[a-z].*");
     assertThat(broadCharClassPat.stringStartAccelerator()).isNull();
     assertThat(broadCharClassPat.utf8StartAccelerator()).isNull();
 

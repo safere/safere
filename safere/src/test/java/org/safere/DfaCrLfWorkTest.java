@@ -131,9 +131,10 @@ class DfaCrLfWorkTest {
       DfaInvariants.check(dfa);
     }
 
-    // End-to-end Pattern check on CRLF logs without a match (no required literal or narrow start
-    // class, so the full scan runs inside the forward DFA fast loop).
-    for (String regex : List.of("(?m)[a-z]+\\d+$", "(?:\\Ax|[a-z]\\d+)", "(?d)(?m)(?:^x|[a-z]b)")) {
+    // End-to-end Pattern check on CRLF logs without a match (no required literal or selective start
+    // or trailing class, so the full scan runs inside the forward DFA fast loop).
+    for (String regex :
+        List.of("(?m)[a-z]+[0-9A-Z]+$", "(?:\\Ax|[a-z]\\d+)", "(?d)(?m)(?:^x|[a-z]b)")) {
       Pattern pattern = Pattern.compile(regex);
       WorkCounter.DfaWork work =
           WorkCounter.countDfaWorkForTesting(
