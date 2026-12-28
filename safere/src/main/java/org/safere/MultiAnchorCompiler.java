@@ -87,6 +87,15 @@ final class MultiAnchorCompiler {
     }
   }
 
+  // Non-public array-carrier record; array value semantics are never used.
+  @SuppressWarnings("ArrayRecordComponent")
+  record LiteralAlternationSpec(
+      String[] literals, boolean foldCase, boolean unicodeFold, boolean prefixOnly) {
+    LiteralAlternationSpec(String[] literals, boolean foldCase, boolean unicodeFold) {
+      this(literals, foldCase, unicodeFold, false);
+    }
+  }
+
   @SuppressWarnings("ArrayRecordComponent")
   record StartFacets(
       PrefixResult prefix,
@@ -95,7 +104,7 @@ final class MultiAnchorCompiler {
       Pattern.StartAcceleration startAcceleration,
       PrefixResult anchoredPrefix,
       CharClassScanInfo anchoredCharClassPrefix,
-      String[] literalAlternation) {
+      LiteralAlternationSpec literalAlternation) {
 
     static final StartFacets EMPTY =
         new StartFacets(
@@ -302,9 +311,14 @@ final class MultiAnchorCompiler {
           classAnchor.scanInfo(), classAnchor.offset(), leadingClass);
     }
 
-    String[] altLiterals = start.literalAlternation();
-    if (altLiterals != null && altLiterals.length >= 2) {
-      return new MultiAnchorDescriptor.StartPlan.MultiLiteral(altLiterals, start.charClassPrefix());
+    LiteralAlternationSpec altSpec = start.literalAlternation();
+    if (altSpec != null && altSpec.literals().length >= 2) {
+      return new MultiAnchorDescriptor.StartPlan.MultiLiteral(
+          altSpec.literals(),
+          start.charClassPrefix(),
+          altSpec.foldCase(),
+          altSpec.unicodeFold(),
+          altSpec.prefixOnly());
     }
 
     if (allowLeadingExpansion) {
@@ -995,8 +1009,32 @@ final class MultiAnchorCompiler {
           anchoredCandidate != null ? extractCharClassPrefix(anchoredCandidate) : null;
 
       CharClassScanInfo ccPrefix = extractCharClassPrefix(node, anchoredCc);
+      LiteralAlternationSpec litAlt = null;
+      if (startAcc == null && prefix.prefix() == null && fol == null && node.subs != null) {
+        for (int i = 0; i < node.subs.size() && i < children.size(); i++) {
+          Regexp sub = unwrapCaptures(node.subs.get(i));
+          if (sub == null) {
+            continue;
+          }
+          if (sub.op == RegexpOp.BEGIN_TEXT || sub.op == RegexpOp.BEGIN_LINE) {
+            break;
+          }
+          if (isLeadingZeroWidth(sub)) {
+            continue;
+          }
+          LiteralAlternationSpec childAlt = children.get(i).start().literalAlternation();
+          if (childAlt != null) {
+            litAlt =
+                node.subs.size() > 1 && !childAlt.prefixOnly()
+                    ? new LiteralAlternationSpec(
+                        childAlt.literals(), childAlt.foldCase(), childAlt.unicodeFold(), true)
+                    : childAlt;
+          }
+          break;
+        }
+      }
       StartFacets start =
-          new StartFacets(prefix, ccPrefix, fol, startAcc, anchoredPrefix, anchoredCc, null);
+          new StartFacets(prefix, ccPrefix, fol, startAcc, anchoredPrefix, anchoredCc, litAlt);
       RejectFacets reject =
           new RejectFacets(bestReqLit, bestReqScore, bestReqClass, disjoint, endSuffix, endClass);
 
@@ -1068,7 +1106,7 @@ final class MultiAnchorCompiler {
       AsciiWidthRange width = AsciiWidthRangeWalker.alternateWidth(widths);
 
       // Literal alternation
-      String[] litAlt = extractLiteralAlternation(node);
+      LiteralAlternationSpec litAlt = extractLiteralAlternationSpec(node);
 
       // Required match class across branches
       CharClass reqClass = unionRequiredCharClasses(children);
@@ -1721,10 +1759,10 @@ final class MultiAnchorCompiler {
     if (wideLeadingClass
         && !(inner instanceof MultiAnchorDescriptor.StartPlan.Literal
             || inner instanceof MultiAnchorDescriptor.StartPlan.FixedOffset)) {
-      // A tail's start plan only reports its leading literal alternation when the alternation is
-      // the whole tail, as in `.*(?:apple|banana)`. With more after it, as in
-      // `.*(?:apple|banana)\b.*`, every match still starts with one of the literals.
-      String[] literals = extractLiteralAlternation(firstPrefixCandidate(tail));
+      // A tail's start plan may still be a non-MultiLiteral plan (such as a character class) when
+      // a prefix literal alternation is shadowed by another facet; recover exact ASCII inner
+      // literals directly for wide leading expansions like `.*(?:apple|banana)\b.*`.
+      String[] literals = extractExactAsciiLiteralAlternation(firstPrefixCandidate(tail));
       if (literals != null && isWideInnerLiteralSet(literals)) {
         inner =
             new MultiAnchorDescriptor.StartPlan.MultiLiteral(
@@ -1750,6 +1788,8 @@ final class MultiAnchorCompiler {
         && !(inner instanceof MultiAnchorDescriptor.StartPlan.Literal
             || inner instanceof MultiAnchorDescriptor.StartPlan.FixedOffset
             || (inner instanceof MultiAnchorDescriptor.StartPlan.MultiLiteral ml
+                && !ml.foldCase()
+                && !ml.unicodeFold()
                 && isWideInnerLiteralSet(ml.literals())))) {
       return null;
     }
@@ -1783,7 +1823,8 @@ final class MultiAnchorCompiler {
     }
     for (String literal : literals) {
       if (literal.length() < InnerLiteralSet.MIN_LITERAL_LENGTH
-          || literal.length() > InnerLiteralSet.MAX_LITERAL_LENGTH) {
+          || literal.length() > InnerLiteralSet.MAX_LITERAL_LENGTH
+          || !Ascii.isAscii(literal)) {
         return false;
       }
     }
@@ -2556,7 +2597,7 @@ final class MultiAnchorCompiler {
 
   /** Finds a common exact ASCII prefix without rewriting the capture-bearing AST. */
   private static String commonLeadingLiteral(Regexp re) {
-    String[] literals = extractLiteralAlternation(firstPrefixCandidate(re));
+    String[] literals = extractExactAsciiLiteralAlternation(firstPrefixCandidate(re));
     if (literals == null) {
       return null;
     }
@@ -2573,7 +2614,7 @@ final class MultiAnchorCompiler {
     return length > 1 ? first.substring(0, length) : null;
   }
 
-  private static String[] extractLiteralAlternation(Regexp re) {
+  private static String[] extractExactAsciiLiteralAlternation(Regexp re) {
     if (re == null) {
       return null;
     }
@@ -2590,6 +2631,348 @@ final class MultiAnchorCompiler {
       literals[i] = lit;
     }
     return literals;
+  }
+
+  private static LiteralAlternationSpec extractLiteralAlternationSpec(Regexp re) {
+    if (re == null) {
+      return null;
+    }
+    re = unwrapCaptures(re);
+    if (re == null || re.op != RegexpOp.ALTERNATE || re.nsub() < 2) {
+      return null;
+    }
+    int n = re.nsub();
+
+    // Pass 1: exact case-sensitive literals (ASCII or valid non-surrogate Unicode).
+    String[] exact = new String[n];
+    boolean allExact = true;
+    for (int i = 0; i < n; i++) {
+      String lit = extractExactUnicodeLiteral(re.subs.get(i));
+      if (lit == null || lit.isEmpty()) {
+        allExact = false;
+        break;
+      }
+      exact[i] = lit;
+    }
+    if (allExact) {
+      return new LiteralAlternationSpec(exact, false, false);
+    }
+
+    // Pass 2: ASCII case-insensitive literals ((?i) without (?u)).
+    String[] asciiFold = new String[n];
+    boolean allAsciiFold = true;
+    boolean sawFoldedAlpha = false;
+    for (int i = 0; i < n; i++) {
+      String lit = extractUniformAsciiFoldLiteral(re.subs.get(i));
+      if (lit == null || lit.isEmpty()) {
+        allAsciiFold = false;
+        break;
+      }
+      if (!sawFoldedAlpha) {
+        for (int j = 0; j < lit.length(); j++) {
+          if (Ascii.isAlpha(lit.charAt(j))) {
+            sawFoldedAlpha = true;
+            break;
+          }
+        }
+      }
+      asciiFold[i] = lit;
+    }
+    if (allAsciiFold && sawFoldedAlpha) {
+      return new LiteralAlternationSpec(asciiFold, true, false);
+    }
+
+    // Pass 3: Unicode case-insensitive literals ((?iu), including I/i/İ/ı, S/s/ſ, K/k/K, Cyrillic).
+    // Pre-check every branch's AST shape without touching Unicode folding tables so mixed patterns
+    // like `(?i)foo|\d+` or `(?i)foo|(?-i)bar` reject without initializing CaseFold tables.
+    boolean allUnicodeShape = true;
+    for (int i = 0; i < n; i++) {
+      if (!hasUnicodeFoldedLiteralShape(re.subs.get(i))) {
+        allUnicodeShape = false;
+        break;
+      }
+    }
+    if (allUnicodeShape) {
+      String[] unicodeFold = new String[n];
+      boolean allUnicodeFold = true;
+      for (int i = 0; i < n; i++) {
+        String lit = extractUnicodeFoldedLiteral(re.subs.get(i));
+        if (lit == null || lit.isEmpty()) {
+          allUnicodeFold = false;
+          break;
+        }
+        unicodeFold[i] = lit;
+      }
+      if (allUnicodeFold) {
+        return new LiteralAlternationSpec(unicodeFold, true, true);
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Cheap, table-free shape pre-check for {@link #extractUnicodeFoldedLiteral(Regexp)}. Rejects
+   * branches containing non-literal/non-fold nodes (such as {@code \d+}, unfolded ASCII letters, or
+   * wide character classes) without initializing {@code UnicodeGeneratedTables$CaseFold}.
+   */
+  private static boolean hasUnicodeFoldedLiteralShape(Regexp re) {
+    if (re == null) {
+      return false;
+    }
+    boolean sawChar = false;
+    Deque<Regexp> pending = new ArrayDeque<>();
+    pending.push(re);
+    while (!pending.isEmpty()) {
+      Regexp node = unwrapCaptures(pending.pop());
+      if (node == null) {
+        return false;
+      }
+      if (node.op == RegexpOp.CHAR_CLASS) {
+        CharClass cc = node.charClass;
+        if (cc == null || cc.isEmpty() || cc.numRunes() > MAX_UNICODE_FOLD_CLASS_RUNES) {
+          return false;
+        }
+        int rep = cc.lo(0);
+        int maxRune = cc.hi(cc.numRanges() - 1);
+        if (rep < 0 || maxRune > Character.MAX_VALUE) {
+          return false;
+        }
+        if (maxRune < 128
+            && (cc.numRunes() != 2
+                || rep < 'A'
+                || rep > 'Z'
+                || rep == 'I'
+                || rep == 'K'
+                || rep == 'S'
+                || !cc.contains(rep + 32))) {
+          return false;
+        }
+        sawChar = true;
+        continue;
+      }
+      if (node.op == RegexpOp.LITERAL) {
+        if (!hasUnicodeFoldLiteralRuneShape(node.rune, node.flags)) {
+          return false;
+        }
+        sawChar = true;
+        continue;
+      }
+      if (node.op == RegexpOp.LITERAL_STRING && node.runes != null && node.runes.length > 0) {
+        for (int rune : node.runes) {
+          if (!hasUnicodeFoldLiteralRuneShape(rune, node.flags)) {
+            return false;
+          }
+        }
+        sawChar = true;
+        continue;
+      }
+      if (node.op == RegexpOp.CONCAT && node.subs != null) {
+        for (int index = node.subs.size() - 1; index >= 0; index--) {
+          pending.push(node.subs.get(index));
+        }
+        continue;
+      }
+      return false;
+    }
+    return sawChar;
+  }
+
+  private static boolean hasUnicodeFoldLiteralRuneShape(int rune, int flags) {
+    if (rune < 0 || rune > Character.MAX_VALUE || Character.isSurrogate((char) rune)) {
+      return false;
+    }
+    if (rune < 128 && Ascii.isAlpha(rune)) {
+      char lower = Ascii.toLowerCase((char) rune);
+      return (flags & ParseFlags.FOLD_CASE) != 0 && lower != 'i' && lower != 'k' && lower != 's';
+    }
+    return true;
+  }
+
+  private static String extractExactUnicodeLiteral(Regexp re) {
+    if (re == null) {
+      return null;
+    }
+    StringBuilder literal = new StringBuilder();
+    Deque<Regexp> pending = new ArrayDeque<>();
+    pending.push(re);
+    while (!pending.isEmpty()) {
+      Regexp node = unwrapCaptures(pending.pop());
+      if (node == null || (node.flags & ParseFlags.FOLD_CASE) != 0) {
+        return null;
+      }
+      if (node.op == RegexpOp.LITERAL && Utils.isValidRune(node.rune)) {
+        literal.appendCodePoint(node.rune);
+        continue;
+      }
+      if (node.op == RegexpOp.LITERAL_STRING
+          && node.runes != null
+          && node.runes.length > 0
+          && areAllValidRunes(node.runes)) {
+        for (int rune : node.runes) {
+          literal.appendCodePoint(rune);
+        }
+        continue;
+      }
+      if (node.op == RegexpOp.CONCAT && node.subs != null) {
+        for (int index = node.subs.size() - 1; index >= 0; index--) {
+          pending.push(node.subs.get(index));
+        }
+        continue;
+      }
+      return null;
+    }
+    return literal.isEmpty() ? null : literal.toString();
+  }
+
+  private static String extractUniformAsciiFoldLiteral(Regexp re) {
+    if (re == null) {
+      return null;
+    }
+    StringBuilder literal = new StringBuilder();
+    Deque<Regexp> pending = new ArrayDeque<>();
+    pending.push(re);
+    while (!pending.isEmpty()) {
+      Regexp node = unwrapCaptures(pending.pop());
+      if (node == null || (node.flags & ParseFlags.UNICODE_CASE) != 0) {
+        return null;
+      }
+      boolean fold = (node.flags & ParseFlags.FOLD_CASE) != 0;
+      if (node.op == RegexpOp.LITERAL && node.rune >= 0 && node.rune < 128) {
+        if (Ascii.isAlpha(node.rune) && !fold) {
+          return null;
+        }
+        literal.append(Ascii.toLowerCase((char) node.rune));
+        continue;
+      }
+      if (node.op == RegexpOp.LITERAL_STRING && node.runes != null && node.runes.length > 0) {
+        for (int rune : node.runes) {
+          if (rune < 0 || rune >= 128 || (Ascii.isAlpha(rune) && !fold)) {
+            return null;
+          }
+          literal.append(Ascii.toLowerCase((char) rune));
+        }
+        continue;
+      }
+      if (node.op == RegexpOp.CONCAT && node.subs != null) {
+        for (int index = node.subs.size() - 1; index >= 0; index--) {
+          pending.push(node.subs.get(index));
+        }
+        continue;
+      }
+      return null;
+    }
+    return literal.isEmpty() ? null : literal.toString();
+  }
+
+  private static String extractUnicodeFoldedLiteral(Regexp re) {
+    if (re == null) {
+      return null;
+    }
+    StringBuilder literal = new StringBuilder();
+    Deque<Regexp> pending = new ArrayDeque<>();
+    pending.push(re);
+    while (!pending.isEmpty()) {
+      Regexp node = unwrapCaptures(pending.pop());
+      if (node == null) {
+        return null;
+      }
+      if (node.op == RegexpOp.CHAR_CLASS) {
+        int rep = unicodeFoldClassRepresentative(node.charClass);
+        if (rep < 0) {
+          return null;
+        }
+        literal.append((char) rep);
+        continue;
+      }
+      if (node.op == RegexpOp.LITERAL) {
+        if (!appendUnicodeFoldLiteralRune(literal, node.rune, node.flags)) {
+          return null;
+        }
+        continue;
+      }
+      if (node.op == RegexpOp.LITERAL_STRING && node.runes != null && node.runes.length > 0) {
+        for (int rune : node.runes) {
+          if (!appendUnicodeFoldLiteralRune(literal, rune, node.flags)) {
+            return null;
+          }
+        }
+        continue;
+      }
+      if (node.op == RegexpOp.CONCAT && node.subs != null) {
+        for (int index = node.subs.size() - 1; index >= 0; index--) {
+          pending.push(node.subs.get(index));
+        }
+        continue;
+      }
+      return null;
+    }
+    return literal.isEmpty() ? null : literal.toString();
+  }
+
+  private static boolean appendUnicodeFoldLiteralRune(StringBuilder literal, int rune, int flags) {
+    if (rune < 0 || rune > Character.MAX_VALUE || Character.isSurrogate((char) rune)) {
+      return false;
+    }
+    if (rune < 128) {
+      if (Ascii.isAlpha(rune)) {
+        char lower = Ascii.toLowerCase((char) rune);
+        if ((flags & ParseFlags.FOLD_CASE) == 0 || lower == 'i' || lower == 'k' || lower == 's') {
+          return false;
+        }
+        literal.append(lower);
+        return true;
+      }
+      literal.append((char) rune);
+      return true;
+    }
+    if (UnicodeCaseFolding.hasUnicodeCaseVariant(rune)) {
+      return false;
+    }
+    literal.append((char) rune);
+    return true;
+  }
+
+  /**
+   * Returns a normalized BMP representative for a character class that is an exact full Unicode
+   * case-folding closure (including extra links such as {@code I/i/İ/ı}), or {@code -1}. Avoids
+   * initializing Unicode folding tables for non-folded ASCII classes.
+   */
+  private static int unicodeFoldClassRepresentative(CharClass cc) {
+    if (cc == null || cc.isEmpty() || cc.numRunes() > MAX_UNICODE_FOLD_CLASS_RUNES) {
+      return -1;
+    }
+    int rep = cc.lo(0);
+    int maxRune = cc.hi(cc.numRanges() - 1);
+    if (rep < 0 || maxRune > Character.MAX_VALUE) {
+      return -1;
+    }
+    if (maxRune < 128) {
+      if (cc.numRunes() != 2
+          || rep < 'A'
+          || rep > 'Z'
+          || rep == 'I'
+          || rep == 'K'
+          || rep == 'S'
+          || !cc.contains(rep + 32)) {
+        return -1;
+      }
+      return rep + 32;
+    }
+    for (int i = 0; i < cc.numRanges(); i++) {
+      if (cc.lo(i) <= Character.MAX_SURROGATE && cc.hi(i) >= Character.MIN_SURROGATE) {
+        return -1;
+      }
+    }
+    CharClass expected = literalCharClass(rep, ParseFlags.FOLD_CASE | ParseFlags.UNICODE_CASE);
+    if (expected.numRanges() != cc.numRanges()) {
+      return -1;
+    }
+    for (int i = 0; i < expected.numRanges(); i++) {
+      if (expected.lo(i) != cc.lo(i) || expected.hi(i) != cc.hi(i)) {
+        return -1;
+      }
+    }
+    return normalizeSimpleFoldRepresentative(rep, cc);
   }
 
   private static Pattern.StartAcceleration extractStartAcceleration(Regexp re) {

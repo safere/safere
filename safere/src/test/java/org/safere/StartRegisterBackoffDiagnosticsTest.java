@@ -33,7 +33,8 @@ class StartRegisterBackoffDiagnosticsTest {
   @ValueSource(booleans = {false, true})
   void repeatedHandoffsBackOffToSingleForwardDfaSearch(boolean utf8) {
     String input = ("bxyz cdef gijk ".repeat(100) + "Bravo ").repeat(20);
-    Pattern pattern = Pattern.compile("(?i)alpha|bravo|charlie|delta|echo");
+    // Not a literal alternation: a vector literal-set scan would find each match without a handoff.
+    Pattern pattern = Pattern.compile("(?i)[a-e][a-z]{4}");
     List<OperationDiagnostics> events = recordDiagnostics();
 
     assertThat(countFinds(pattern, input, utf8)).isEqualTo(20);

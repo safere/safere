@@ -503,7 +503,9 @@ public final class Pattern implements Serializable {
     boolean literalAlternationShape =
         this.matchDescriptor.literalMatch() == null
             && resolvedMultiAnchor.startPlan()
-                instanceof MultiAnchorDescriptor.StartPlan.MultiLiteral
+                instanceof MultiAnchorDescriptor.StartPlan.MultiLiteral ml
+            && !ml.foldCase()
+            && !ml.unicodeFold()
             && (rejectPrefilter == null
                 || rejectPrefilter instanceof RejectPrefilter.DisjointLiterals);
     // Analyze captures eagerly only for the small programs these runners accept.
@@ -2211,6 +2213,14 @@ public final class Pattern implements Serializable {
   private Matcher.PreparedMatchRunner createBasePreparedRunner(boolean regionActive) {
     String literal = matchDescriptor.literalMatch();
     if (canUseLiteralPreparedRunner(literal, capturesAdmitFastPaths, enginePathOptions)) {
+      Utf8StartAccelerator.CaseInsensitiveLiteral utf8IgnoreCase =
+          matchDescriptor.literalFoldCase()
+                  && !matchDescriptor.literalUnicodeFold()
+                  && utf8StartAccelerator instanceof Utf8StartAccelerator.CaseInsensitiveLiteral cil
+                  && cil.prefix().length() == literal.length()
+                  && Ascii.regionMatchesIgnoreCase(cil.prefix(), 0, literal, literal.length())
+              ? cil
+              : null;
       return new Matcher.LiteralPreparedRunner(
           literal,
           matchDescriptor.literalFoldCase(),
@@ -2224,7 +2234,8 @@ public final class Pattern implements Serializable {
           matchDescriptor.literalFoldCase()
               ? createLiteralFallbackRunner(regionActive)
               : Matcher.FallbackPreparedRunner.INSTANCE,
-          matchDescriptor.classHashChain());
+          matchDescriptor.classHashChain(),
+          utf8IgnoreCase);
     }
 
     return createLiteralFallbackRunner(regionActive);

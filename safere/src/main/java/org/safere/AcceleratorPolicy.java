@@ -130,6 +130,20 @@ record AcceleratorPolicy(
   /** Policy for vectorized multi-literal and Teddy SIMD filters. */
   static final AcceleratorPolicy VECTOR_MULTI_LITERAL = of(64, true, MatchStrategy.LITERAL);
 
+  /**
+   * Policy for vectorized multi-literal and Teddy SIMD filters when the alternation is only a
+   * leading prefix of a larger pattern (for example {@code (?:foo|bar)\d}). Charges skips so
+   * adaptive backoff hands dense matches or suffix rejections back to the DFA while keeping sparse
+   * scans vectorized.
+   */
+  static final AcceleratorPolicy VECTOR_MULTI_LITERAL_PREFIX = of(64, false, MatchStrategy.LITERAL);
+
+  /**
+   * Policy for String and scalar UTF-8 multi-literal start accelerators. Charges skips so adaptive
+   * backoff hands dense match streams back to the DFA while keeping sparse searches accelerated.
+   */
+  static final AcceleratorPolicy MULTI_LITERAL = of(24, false, MatchStrategy.LITERAL);
+
   /** Policy for character class bitmap and range table scanning. */
   static final AcceleratorPolicy CHAR_CLASS = of(24, false, MatchStrategy.CHARACTER_CLASS);
 

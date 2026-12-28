@@ -34,6 +34,7 @@ class StartAcceleratorPolicyCacheTest {
           "[a-z]{2}[0-9]+",
           "[0-9][a-z]+",
           "[a-z].*",
+          "[#$][a-z]+",
           "(?m)^[a-z]+:[0-9]+",
           "a+b",
           ".*needle_exp",
@@ -90,9 +91,9 @@ class StartAcceleratorPolicyCacheTest {
       }
     }
 
-    // Teddy and MultiLiteral are selected by Pattern.compile only when the optional vector scan
-    // provider is enabled; construct them directly so every permitted Utf8StartAccelerator subtype
-    // is verified unconditionally against Dfa and StartRegisterSearch.
+    // Which multi-literal accelerators Pattern.compile selects depends on whether the optional
+    // vector scan provider is enabled; construct them directly so every permitted
+    // Utf8StartAccelerator subtype is verified against Dfa and StartRegisterSearch either way.
     Pattern multiAlt = Pattern.compile("(?:alpha|bravo|charlie)[0-9]+");
     Prog multiAltProg = multiAlt.flatDfaProg();
     assertThat(multiAltProg).isNotNull();
@@ -101,17 +102,21 @@ class StartAcceleratorPolicyCacheTest {
     MultiLiteralInfo multiLiteralInfo = MultiLiteralInfo.create(literals);
     assertThat(teddyModel).isNotNull();
     assertThat(multiLiteralInfo).isNotNull();
-    for (Utf8StartAccelerator vectorAccel :
+    MultiLiteralHashChain.ByteHashChain hashChain =
+        MultiLiteralHashChain.ByteHashChain.compile(literals, false, false);
+    assertThat(hashChain).isNotNull();
+    for (Utf8StartAccelerator multiAccel :
         List.of(
             new Utf8StartAccelerator.Teddy(teddyModel),
-            new Utf8StartAccelerator.MultiLiteral(multiLiteralInfo, teddyModel))) {
-      utf8Types.add(vectorAccel.getClass());
-      Dfa dfa = new Dfa(multiAltProg, 128, Dfa.buildSetup(multiAltProg), false, vectorAccel, null);
-      assertThat(dfa.utf8StartPolicy()).isEqualTo(vectorAccel.policy());
+            new Utf8StartAccelerator.MultiLiteral(multiLiteralInfo, teddyModel),
+            new Utf8StartAccelerator.ByteMultiLiteral(hashChain))) {
+      utf8Types.add(multiAccel.getClass());
+      Dfa dfa = new Dfa(multiAltProg, 128, Dfa.buildSetup(multiAltProg), false, multiAccel, null);
+      assertThat(dfa.utf8StartPolicy()).isEqualTo(multiAccel.policy());
       assertThat(dfa.stringStartPolicy()).isNull();
-      StartRegisterSearch srs = StartRegisterSearch.create(multiAltProg, null, vectorAccel);
+      StartRegisterSearch srs = StartRegisterSearch.create(multiAltProg, null, multiAccel);
       assertThat(srs).isNotNull();
-      assertThat(srs.utf8Policy()).isEqualTo(vectorAccel.policy());
+      assertThat(srs.utf8Policy()).isEqualTo(multiAccel.policy());
       assertThat(srs.stringPolicy()).isNull();
     }
 

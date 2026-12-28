@@ -67,20 +67,36 @@ sealed interface Utf8StartAccelerator {
       case MultiAnchorDescriptor.StartPlan.FixedOffsetClass fc ->
           new FixedOffsetClass(fc.scanInfo(), fc.offset(), fc.leadingClass());
       case MultiAnchorDescriptor.StartPlan.MultiLiteral ml -> {
-        if (hasWordBoundary) {
-          yield null;
-        }
         if (VectorScanProviders.vectorProviderAvailable()) {
-          MultiLiteralInfo info = MultiLiteralInfo.create(ml.literals());
-          TeddyModel teddy = TeddyModel.compileForSelectedProvider(ml.literals());
+          MultiLiteralInfo info =
+              !ml.foldCase() && !ml.unicodeFold() ? MultiLiteralInfo.create(ml.literals()) : null;
+          TeddyModel teddy =
+              TeddyModel.compileForSelectedProvider(ml.literals(), ml.foldCase(), ml.unicodeFold());
           if (info != null) {
-            yield new MultiLiteral(info, teddy);
+            yield new MultiLiteral(info, teddy, ml.prefixOnly());
           }
           if (teddy != null) {
-            yield new Teddy(teddy);
+            MultiLiteralHashChain.ByteHashChain shortFallback =
+                MultiLiteralHashChain.ByteHashChain.compile(
+                    ml.literals(), ml.foldCase(), ml.unicodeFold());
+            yield new Teddy(teddy, shortFallback, ml.prefixOnly());
           }
         }
-        if (ml.fallbackClass() != null && ml.fallbackClass().isSelective()) {
+        if (!hasWordBoundary
+            && !ml.foldCase()
+            && !ml.unicodeFold()
+            && ml.fallbackClass() instanceof CharClassScanInfo.AsciiSmallSet smallSet
+            && smallSet.chars().length <= 3
+            && ml.fallbackClass().isSelective()) {
+          yield new CharClass(ml.fallbackClass());
+        }
+        MultiLiteralHashChain.ByteHashChain byteChain =
+            MultiLiteralHashChain.ByteHashChain.compile(
+                ml.literals(), ml.foldCase(), ml.unicodeFold());
+        if (byteChain != null) {
+          yield new ByteMultiLiteral(byteChain);
+        }
+        if (!hasWordBoundary && ml.fallbackClass() != null && ml.fallbackClass().isSelective()) {
           yield new CharClass(ml.fallbackClass());
         }
         yield null;
@@ -94,6 +110,18 @@ sealed interface Utf8StartAccelerator {
         // A folded literal with mixed UTF-8 widths may have degraded to a single class.
         // The wrapper also lacks the Unicode folded filter's cursor, and the byte DFA is faster
         // than scanning a non-ASCII inner class after an optional single character.
+        if (le.minRepetition() > 0
+            && (inner instanceof ByteMultiLiteral
+                || (inner instanceof Teddy t
+                    && t.model().mode() == TeddyModel.MODE_UNICODE_IGNORE_CASE))) {
+          inner =
+              le.innerPlan() instanceof MultiAnchorDescriptor.StartPlan.MultiLiteral ml
+                      && !hasWordBoundary
+                      && ml.fallbackClass() != null
+                      && ml.fallbackClass().isSelective()
+                  ? new CharClass(ml.fallbackClass())
+                  : null;
+        }
         if (inner instanceof UnicodeCaseInsensitiveLiteral
             || (inner instanceof CharClass cc
                 && (wideLeadingClass || (le.maxRepetition() == 1 && !cc.scanInfo().isAscii())))) {
@@ -136,6 +164,7 @@ sealed interface Utf8StartAccelerator {
       case CharClass cc -> cc.findCandidate(scanner, pos);
       case Teddy t -> t.findCandidate(scanner, pos);
       case MultiLiteral ml -> ml.findCandidate(scanner, pos);
+      case ByteMultiLiteral bml -> bml.findCandidate(scanner, pos);
       case LeadingExpansion le -> le.findCandidate(scanner, pos);
       case LineAnchor la -> la.findCandidate(scanner, pos);
     };
@@ -792,10 +821,18 @@ sealed interface Utf8StartAccelerator {
     }
   }
 
-  record Teddy(TeddyModel model) implements Utf8StartAccelerator {
+  record Teddy(
+      TeddyModel model, MultiLiteralHashChain.ByteHashChain shortWindowFallback, boolean prefixOnly)
+      implements Utf8StartAccelerator {
+    Teddy(TeddyModel model) {
+      this(model, null, false);
+    }
+
     @Override
     public AcceleratorPolicy policy() {
-      return AcceleratorPolicy.VECTOR_MULTI_LITERAL;
+      return prefixOnly
+          ? AcceleratorPolicy.VECTOR_MULTI_LITERAL_PREFIX
+          : AcceleratorPolicy.VECTOR_MULTI_LITERAL;
     }
 
     int findCandidate(Utf8InputScanner scanner, int fromIndex) {
@@ -807,7 +844,9 @@ sealed interface Utf8StartAccelerator {
       VectorScanProvider provider = VectorScanProviders.providerFor(ScanKind.TEDDY, window);
       if (provider == null) {
         ScanAudit.record(ScanKind.TEDDY, ScanDirection.FORWARD, window, ScanPath.DECLINED);
-        return fromIndex;
+        return shortWindowFallback != null
+            ? shortWindowFallback.search(scanner, fromIndex)
+            : fromIndex;
       }
       int idx =
           provider.indexOfTeddy(
@@ -818,6 +857,19 @@ sealed interface Utf8StartAccelerator {
       }
       ScanAudit.record(ScanKind.TEDDY, ScanDirection.FORWARD, window, ScanPath.DECLINED);
       return model.findAfterDecline(scanner, fromIndex, idx, exactOnDecline);
+    }
+  }
+
+  /** Non-Vector UTF-8 multi-literal start accelerator backed by a Wu-Manber 2-gram shift table. */
+  record ByteMultiLiteral(MultiLiteralHashChain.ByteHashChain hashChain)
+      implements Utf8StartAccelerator {
+    @Override
+    public AcceleratorPolicy policy() {
+      return AcceleratorPolicy.MULTI_LITERAL;
+    }
+
+    int findCandidate(Utf8InputScanner scanner, int fromIndex) {
+      return hashChain.search(scanner, fromIndex);
     }
   }
 
@@ -1125,11 +1177,17 @@ sealed interface Utf8StartAccelerator {
     }
   }
 
-  record MultiLiteral(MultiLiteralInfo info, TeddyModel teddyModel)
+  record MultiLiteral(MultiLiteralInfo info, TeddyModel teddyModel, boolean prefixOnly)
       implements Utf8StartAccelerator {
+    MultiLiteral(MultiLiteralInfo info, TeddyModel teddyModel) {
+      this(info, teddyModel, false);
+    }
+
     @Override
     public AcceleratorPolicy policy() {
-      return AcceleratorPolicy.VECTOR_MULTI_LITERAL;
+      return prefixOnly
+          ? AcceleratorPolicy.VECTOR_MULTI_LITERAL_PREFIX
+          : AcceleratorPolicy.VECTOR_MULTI_LITERAL;
     }
 
     int findCandidate(Utf8InputScanner scanner, int fromIndex) {

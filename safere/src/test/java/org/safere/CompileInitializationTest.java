@@ -71,7 +71,16 @@ class CompileInitializationTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"(\\w+)", "\\p{ASCII}+", "(?i)\\w+"})
+  @ValueSource(
+      strings = {
+        "(\\w+)",
+        "\\p{ASCII}+",
+        "(?i)\\w+",
+        "(?i)foo|\\d+",
+        "(?i)foo|(?-i)bar",
+        "(?i)silva|\\d+",
+        "(?i)bar|(?-i)FOO"
+      })
   void builtInClassesWithoutUnicodeCaseDoNotInitializeCaseFoldTable(String regex)
       throws IOException, InterruptedException, URISyntaxException {
     assertThat(runFreshProcess(regex)).doesNotContain(CASE_FOLD_INIT);

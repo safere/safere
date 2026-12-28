@@ -44,9 +44,15 @@ final class TeddyVectorScan {
     }
     int minLen = model.minLength();
     int startPos = Math.max(0, start);
+    if (length - startPos < minLen) {
+      return -1;
+    }
     int pos = startPos;
     int vectorLen = SPECIES.length();
-    int limit = length - vectorLen;
+    int off0 = model.off0();
+    int off1 = model.off1();
+    int off2 = model.off2();
+    int limit = length - vectorLen - model.maxOff();
 
     ByteVector lutLo0 = ByteVector.fromArray(SPECIES, model.lutLo(), 0);
     ByteVector lutHi0 = ByteVector.fromArray(SPECIES, model.lutHi(), 0);
@@ -61,18 +67,15 @@ final class TeddyVectorScan {
     ByteVector lutLo2 = is3Byte ? ByteVector.fromArray(SPECIES, model.lutLo2(), 0) : disabledLut;
     ByteVector lutHi2 = is3Byte ? ByteVector.fromArray(SPECIES, model.lutHi2(), 0) : disabledLut;
 
-    String[] literals = model.literals();
-    int[] buckets = model.literalBuckets();
-
     for (; pos <= limit; pos += vectorLen) {
-      // Stage 1: 2-byte primary SIMD filter (discards ~85% of non-matching blocks)
-      ByteVector input0 = ByteVector.fromArray(SPECIES, bytes, offset + pos);
+      // Stage 1: 2-byte primary SIMD filter (discards ~85-99% of non-matching blocks)
+      ByteVector input0 = ByteVector.fromArray(SPECIES, bytes, offset + pos + off0);
       ByteVector lo0 = input0.and((byte) 0x0F);
       ByteVector hi0 = input0.lanewise(LSHR, 4).and((byte) 0x0F);
       ByteVector match0 = lo0.selectFrom(lutLo0).and(hi0.selectFrom(lutHi0));
 
-      if (is2Byte && pos + 1 <= limit) {
-        ByteVector input1 = ByteVector.fromArray(SPECIES, bytes, offset + pos + 1);
+      if (is2Byte) {
+        ByteVector input1 = ByteVector.fromArray(SPECIES, bytes, offset + pos + off1);
         ByteVector lo1 = input1.and((byte) 0x0F);
         ByteVector hi1 = input1.lanewise(LSHR, 4).and((byte) 0x0F);
         ByteVector match1 = lo1.selectFrom(lutLo1).and(hi1.selectFrom(lutHi1));
@@ -81,9 +84,9 @@ final class TeddyVectorScan {
 
       VectorMask<Byte> matchMask = match0.compare(NE, (byte) 0);
       if (matchMask.anyTrue()) {
-        // Stage 2: 3-byte confirmation filter (evaluated only on ~15% candidate blocks)
-        if (is3Byte && pos + 2 <= limit) {
-          ByteVector input2 = ByteVector.fromArray(SPECIES, bytes, offset + pos + 2);
+        // Stage 2: 3-byte confirmation filter (evaluated only on candidate blocks)
+        if (is3Byte) {
+          ByteVector input2 = ByteVector.fromArray(SPECIES, bytes, offset + pos + off2);
           ByteVector lo2 = input2.and((byte) 0x0F);
           ByteVector hi2 = input2.lanewise(LSHR, 4).and((byte) 0x0F);
           ByteVector match2 = lo2.selectFrom(lutLo2).and(hi2.selectFrom(lutHi2));
@@ -99,25 +102,12 @@ final class TeddyVectorScan {
           int bit = Long.numberOfTrailingZeros(activeLanes);
           int candidatePos = pos + bit;
           byte bucketMask = match0.lane(bit);
-          long candidateWork = 0;
-
-          for (int litIdx = 0; litIdx < literals.length; litIdx++) {
-            int b = buckets[litIdx];
-            if ((bucketMask & (1 << b)) != 0) {
-              String lit = literals[litIdx];
-              if (candidatePos + lit.length() <= length) {
-                if (WorkCounterConfig.ENABLED) {
-                  WorkCounter.record(lit.length());
-                }
-                if (Ascii.regionMatches(bytes, offset + candidatePos, lit, lit.length())) {
-                  return candidatePos;
-                }
-                candidateWork += lit.length();
-              }
-            }
+          long work = verifyCandidate(bytes, offset, length, model, candidatePos, bucketMask);
+          if (work < 0) {
+            return candidatePos;
           }
           return indexOfTeddyUtf8WithBackoff(
-              bytes, offset, length, model, startPos, candidatePos, candidateWork);
+              bytes, offset, length, model, startPos, candidatePos, work);
         }
       }
     }
@@ -126,7 +116,7 @@ final class TeddyVectorScan {
         bytes,
         offset,
         length,
-        literals,
+        model,
         pos,
         length - minLen,
         0,
@@ -150,13 +140,16 @@ final class TeddyVectorScan {
     long workLimit = WorkLimit.forRemaining(length - initialStart);
     long verificationWork = initialWork;
     if (WorkLimit.isExhausted(verificationWork, workLimit)) {
-      return VectorScanProvider.encodeFallback(pos);
+      return encodeBoundaryFallback(bytes, offset, length, scalarLimit, pos);
     }
 
     int strikes = firstFalsePos - initialStart < MIN_DENSITY_STRIDE ? STRIKE_CHARGE : 0;
     int lastCandidate = firstFalsePos;
     int vectorLen = SPECIES.length();
-    int limit = length - vectorLen;
+    int off0 = model.off0();
+    int off1 = model.off1();
+    int off2 = model.off2();
+    int limit = length - vectorLen - model.maxOff();
 
     ByteVector lutLo0 = ByteVector.fromArray(SPECIES, model.lutLo(), 0);
     ByteVector lutHi0 = ByteVector.fromArray(SPECIES, model.lutHi(), 0);
@@ -168,17 +161,19 @@ final class TeddyVectorScan {
     ByteVector lutLo2 = is3Byte ? ByteVector.fromArray(SPECIES, model.lutLo2(), 0) : disabledLut;
     ByteVector lutHi2 = is3Byte ? ByteVector.fromArray(SPECIES, model.lutHi2(), 0) : disabledLut;
 
-    String[] literals = model.literals();
-    int[] buckets = model.literalBuckets();
+    int mode = model.mode();
+    int[][] bucketLiterals = model.bucketLiterals();
+    byte[][] utf8Literals = model.utf8Literals();
+    int[][][] foldCodePoints = model.foldCodePoints();
 
     for (; pos <= limit; pos += vectorLen) {
-      ByteVector input0 = ByteVector.fromArray(SPECIES, bytes, offset + pos);
+      ByteVector input0 = ByteVector.fromArray(SPECIES, bytes, offset + pos + off0);
       ByteVector lo0 = input0.and((byte) 0x0F);
       ByteVector hi0 = input0.lanewise(LSHR, 4).and((byte) 0x0F);
       ByteVector match0 = lo0.selectFrom(lutLo0).and(hi0.selectFrom(lutHi0));
 
-      if (is2Byte && pos + 1 <= limit) {
-        ByteVector input1 = ByteVector.fromArray(SPECIES, bytes, offset + pos + 1);
+      if (is2Byte) {
+        ByteVector input1 = ByteVector.fromArray(SPECIES, bytes, offset + pos + off1);
         ByteVector lo1 = input1.and((byte) 0x0F);
         ByteVector hi1 = input1.lanewise(LSHR, 4).and((byte) 0x0F);
         ByteVector match1 = lo1.selectFrom(lutLo1).and(hi1.selectFrom(lutHi1));
@@ -187,8 +182,8 @@ final class TeddyVectorScan {
 
       VectorMask<Byte> matchMask = match0.compare(NE, (byte) 0);
       if (matchMask.anyTrue()) {
-        if (is3Byte && pos + 2 <= limit) {
-          ByteVector input2 = ByteVector.fromArray(SPECIES, bytes, offset + pos + 2);
+        if (is3Byte) {
+          ByteVector input2 = ByteVector.fromArray(SPECIES, bytes, offset + pos + off2);
           ByteVector lo2 = input2.and((byte) 0x0F);
           ByteVector hi2 = input2.lanewise(LSHR, 4).and((byte) 0x0F);
           ByteVector match2 = lo2.selectFrom(lutLo2).and(hi2.selectFrom(lutHi2));
@@ -203,31 +198,42 @@ final class TeddyVectorScan {
             int candidatePos = pos + bit;
             byte bucketMask = match0.lane(bit);
 
-            for (int litIdx = 0; litIdx < literals.length; litIdx++) {
-              int b = buckets[litIdx];
-              if ((bucketMask & (1 << b)) != 0) {
-                String lit = literals[litIdx];
-                if (candidatePos + lit.length() <= length) {
-                  if (WorkCounterConfig.ENABLED) {
-                    WorkCounter.record(lit.length());
-                  }
-                  if (Ascii.regionMatches(bytes, offset + candidatePos, lit, lit.length())) {
+            // Valid UTF-8 literals never start on a continuation byte (10xxxxxx).
+            if ((bytes[offset + candidatePos] & 0xC0) != 0x80) {
+              int mask = bucketMask & 0xFF;
+              while (mask != 0) {
+                int b = Integer.numberOfTrailingZeros(mask);
+                mask &= mask - 1;
+                for (int litIdx : bucketLiterals[b]) {
+                  int work =
+                      verifySingleLiteral(
+                          bytes,
+                          offset,
+                          length,
+                          candidatePos,
+                          mode,
+                          utf8Literals,
+                          foldCodePoints,
+                          litIdx);
+                  if (work < 0) {
                     return candidatePos;
                   }
-                  verificationWork += lit.length();
-                  if (WorkLimit.isExhausted(verificationWork, workLimit)) {
-                    // Other literals at candidatePos may not have been checked yet.
-                    return VectorScanProvider.encodeFallback(candidatePos);
+                  if (work > 0) {
+                    verificationWork += work;
+                    if (WorkLimit.isExhausted(verificationWork, workLimit)) {
+                      // Other literals at candidatePos may not have been checked yet.
+                      return VectorScanProvider.encodeFallback(candidatePos);
+                    }
                   }
                 }
               }
             }
+
             int stride = candidatePos - lastCandidate;
             lastCandidate = candidatePos;
             if (stride < MIN_DENSITY_STRIDE) {
               if ((strikes += STRIKE_CHARGE) >= STRIKE_BUDGET) {
-                int resumePos = candidatePos + 1;
-                return resumePos > scalarLimit ? -1 : VectorScanProvider.encodeFallback(resumePos);
+                return encodeBoundaryFallback(bytes, offset, length, scalarLimit, candidatePos + 1);
               }
             } else if (strikes > 0) {
               strikes--;
@@ -239,32 +245,174 @@ final class TeddyVectorScan {
     }
 
     return indexOfTeddyScalarTail(
-        bytes, offset, length, literals, pos, scalarLimit, verificationWork, workLimit);
+        bytes, offset, length, model, pos, scalarLimit, verificationWork, workLimit);
+  }
+
+  /**
+   * Verifies all literals in {@code bucketMask} at {@code candidatePos}. Returns {@code -1} on a
+   * match, or the non-negative verification work performed on a miss.
+   */
+  private static long verifyCandidate(
+      byte[] bytes, int offset, int length, TeddyModel model, int candidatePos, byte bucketMask) {
+    if ((bytes[offset + candidatePos] & 0xC0) == 0x80) {
+      return 0;
+    }
+    int mode = model.mode();
+    int[][] bucketLiterals = model.bucketLiterals();
+    byte[][] utf8Literals = model.utf8Literals();
+    int[][][] foldCodePoints = model.foldCodePoints();
+    long candidateWork = 0;
+    int mask = bucketMask & 0xFF;
+    while (mask != 0) {
+      int b = Integer.numberOfTrailingZeros(mask);
+      mask &= mask - 1;
+      for (int litIdx : bucketLiterals[b]) {
+        int work =
+            verifySingleLiteral(
+                bytes, offset, length, candidatePos, mode, utf8Literals, foldCodePoints, litIdx);
+        if (work < 0) {
+          return -1;
+        }
+        candidateWork += work;
+      }
+    }
+    return candidateWork;
+  }
+
+  /**
+   * Verifies one literal at {@code candidatePos}. Returns {@code -1} on a match, {@code 0} if the
+   * literal cannot fit, or the positive verification work charged on a miss.
+   */
+  private static int verifySingleLiteral(
+      byte[] bytes,
+      int offset,
+      int length,
+      int candidatePos,
+      int mode,
+      byte[][] utf8Literals,
+      int[][][] foldCodePoints,
+      int litIdx) {
+    if (mode == TeddyModel.MODE_EXACT) {
+      byte[] lit = utf8Literals[litIdx];
+      if (candidatePos + lit.length > length) {
+        return 0;
+      }
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record(lit.length);
+      }
+      if (bytes[offset + candidatePos] == lit[0]
+          && ByteSwarScan.matchesAt(bytes, offset, lit, candidatePos)) {
+        return -1;
+      }
+      return lit.length;
+    }
+    if (mode == TeddyModel.MODE_ASCII_IGNORE_CASE) {
+      byte[] lit = utf8Literals[litIdx];
+      if (candidatePos + lit.length > length) {
+        return 0;
+      }
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record(lit.length);
+      }
+      if (TeddyModel.matchesAsciiIgnoreCaseAt(bytes, offset + candidatePos, lit)) {
+        return -1;
+      }
+      return lit.length;
+    }
+    int[][] litFolds = foldCodePoints[litIdx];
+    if (WorkCounterConfig.ENABLED) {
+      WorkCounter.record(litFolds.length);
+    }
+    if (TeddyModel.matchesUnicodeIgnoreCaseUtf8(bytes, offset, length, candidatePos, litFolds)) {
+      return -1;
+    }
+    return litFolds.length;
+  }
+
+  private static int encodeBoundaryFallback(
+      byte[] bytes, int offset, int length, int scalarLimit, int resumePos) {
+    // Advance past UTF-8 continuation bytes so the returned resume position always lies on a
+    // code-point boundary. Valid UTF-8 literals never start on a continuation byte.
+    while (resumePos < length && (bytes[offset + resumePos] & 0xC0) == 0x80) {
+      resumePos++;
+    }
+    return resumePos > scalarLimit ? -1 : VectorScanProvider.encodeFallback(resumePos);
   }
 
   private static int indexOfTeddyScalarTail(
       byte[] bytes,
       int offset,
       int length,
-      String[] literals,
+      TeddyModel model,
       int pos,
       int scalarLimit,
       long verificationWork,
       long workLimit) {
+    int mode = model.mode();
+    byte[][] utf8Literals = model.utf8Literals();
+    int[][][] foldCodePoints = model.foldCodePoints();
+    int numLiterals = model.literals().length;
+
+    if (mode == TeddyModel.MODE_EXACT) {
+      for (; pos <= scalarLimit; pos++) {
+        byte first = bytes[offset + pos];
+        for (int i = 0; i < numLiterals; i++) {
+          byte[] lit = utf8Literals[i];
+          if (first == lit[0] && pos + lit.length <= length) {
+            if (WorkCounterConfig.ENABLED) {
+              WorkCounter.record(lit.length);
+            }
+            if (ByteSwarScan.matchesAt(bytes, offset, lit, pos)) {
+              return pos;
+            }
+            verificationWork += lit.length;
+            if (WorkLimit.isExhausted(verificationWork, workLimit)) {
+              return VectorScanProvider.encodeFallback(pos);
+            }
+          }
+        }
+      }
+      return -1;
+    }
+
+    if (mode == TeddyModel.MODE_ASCII_IGNORE_CASE) {
+      for (; pos <= scalarLimit; pos++) {
+        byte first = bytes[offset + pos];
+        byte firstLower = (first >= 'A' && first <= 'Z') ? (byte) (first | 0x20) : first;
+        for (int i = 0; i < numLiterals; i++) {
+          byte[] lit = utf8Literals[i];
+          if (firstLower == lit[0] && pos + lit.length <= length) {
+            if (WorkCounterConfig.ENABLED) {
+              WorkCounter.record(lit.length);
+            }
+            if (TeddyModel.matchesAsciiIgnoreCaseAt(bytes, offset + pos, lit)) {
+              return pos;
+            }
+            verificationWork += lit.length;
+            if (WorkLimit.isExhausted(verificationWork, workLimit)) {
+              return VectorScanProvider.encodeFallback(pos);
+            }
+          }
+        }
+      }
+      return -1;
+    }
+
     for (; pos <= scalarLimit; pos++) {
-      byte first = bytes[offset + pos];
-      for (String lit : literals) {
-        if (first == (byte) lit.charAt(0) && pos + lit.length() <= length) {
-          if (WorkCounterConfig.ENABLED) {
-            WorkCounter.record(lit.length());
-          }
-          if (Ascii.regionMatches(bytes, offset + pos, lit, lit.length())) {
-            return pos;
-          }
-          verificationWork += lit.length();
-          if (WorkLimit.isExhausted(verificationWork, workLimit)) {
-            return VectorScanProvider.encodeFallback(pos);
-          }
+      if ((bytes[offset + pos] & 0xC0) == 0x80) {
+        continue;
+      }
+      for (int i = 0; i < numLiterals; i++) {
+        int[][] litFolds = foldCodePoints[i];
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record(litFolds.length);
+        }
+        if (TeddyModel.matchesUnicodeIgnoreCaseUtf8(bytes, offset, length, pos, litFolds)) {
+          return pos;
+        }
+        verificationWork += litFolds.length;
+        if (WorkLimit.isExhausted(verificationWork, workLimit)) {
+          return VectorScanProvider.encodeFallback(pos);
         }
       }
     }

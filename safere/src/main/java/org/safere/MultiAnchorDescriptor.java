@@ -78,11 +78,19 @@ final class MultiAnchorDescriptor {
     return startPlan instanceof StartPlan.Literal lit && lit.unicodeFold();
   }
 
+  /**
+   * Returns the class that the first code point of every match belongs to, or {@code null} if the
+   * start plan records none. A {@link StartPlan.MultiLiteral} plan keeps it as its fallback class.
+   */
   CharClassScanInfo charClassPrefix() {
     if (startAnchored) {
       return null;
     }
-    return startPlan instanceof StartPlan.CharClass cc ? cc.scanInfo() : null;
+    return switch (startPlan) {
+      case StartPlan.CharClass cc -> cc.scanInfo();
+      case StartPlan.MultiLiteral ml -> ml.fallbackClass();
+      default -> null;
+    };
   }
 
   /**
@@ -127,7 +135,7 @@ final class MultiAnchorDescriptor {
     return switch (le.innerPlan()) {
       case StartPlan.Literal lit -> !lit.foldCase() && rejectImpliedByLiteral(lit.prefix());
       case StartPlan.MultiLiteral ml -> {
-        if (ml.literals().length == 0) {
+        if (ml.foldCase() || ml.unicodeFold() || ml.literals().length == 0) {
           yield false;
         }
         for (String literal : ml.literals()) {
@@ -216,7 +224,25 @@ final class MultiAnchorDescriptor {
     }
 
     @SuppressWarnings("ArrayRecordComponent")
-    record MultiLiteral(String[] literals, CharClassScanInfo fallbackClass) implements StartPlan {
+    record MultiLiteral(
+        String[] literals,
+        CharClassScanInfo fallbackClass,
+        boolean foldCase,
+        boolean unicodeFold,
+        boolean prefixOnly)
+        implements StartPlan {
+      MultiLiteral(String[] literals, CharClassScanInfo fallbackClass) {
+        this(literals, fallbackClass, false, false, false);
+      }
+
+      MultiLiteral(
+          String[] literals,
+          CharClassScanInfo fallbackClass,
+          boolean foldCase,
+          boolean unicodeFold) {
+        this(literals, fallbackClass, foldCase, unicodeFold, false);
+      }
+
       public MultiLiteral {
         Objects.requireNonNull(literals, "literals");
       }

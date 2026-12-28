@@ -79,16 +79,39 @@ sealed interface StringStartAccelerator {
               CharClass.create(fc.scanInfo(), searchesEveryUtf16Unit),
               fc.offset(),
               fc.leadingClass());
-      case MultiAnchorDescriptor.StartPlan.MultiLiteral ml ->
-          hasWordBoundary || ml.fallbackClass() == null || !ml.fallbackClass().isSelective()
-              ? null
-              : CharClass.create(ml.fallbackClass(), searchesEveryUtf16Unit);
+      case MultiAnchorDescriptor.StartPlan.MultiLiteral ml -> {
+        if (!ml.foldCase()
+            && !ml.unicodeFold()
+            && ml.literals().length >= 7
+            && !hasWordBoundary
+            && ml.fallbackClass() != null
+            && ml.fallbackClass().isSelective()
+            && MultiLiteral.allInitialsInLowTable(ml.literals())) {
+          yield CharClass.create(ml.fallbackClass(), searchesEveryUtf16Unit);
+        }
+        MultiLiteral multi = MultiLiteral.create(ml);
+        if (multi != null) {
+          yield multi;
+        }
+        yield hasWordBoundary || ml.fallbackClass() == null || !ml.fallbackClass().isSelective()
+            ? null
+            : CharClass.create(ml.fallbackClass(), searchesEveryUtf16Unit);
+      }
       case MultiAnchorDescriptor.StartPlan.LeadingExpansion le -> {
         InnerLiteralSet innerLiterals = LeadingExpansion.innerLiterals(le);
         StringStartAccelerator inner =
             innerLiterals != null
                 ? null
                 : create(le.innerPlan(), hasWordBoundary, searchesEveryUtf16Unit);
+        if (le.minRepetition() > 0 && inner instanceof MultiLiteral) {
+          inner =
+              le.innerPlan() instanceof MultiAnchorDescriptor.StartPlan.MultiLiteral ml
+                      && !hasWordBoundary
+                      && ml.fallbackClass() != null
+                      && ml.fallbackClass().isSelective()
+                  ? CharClass.create(ml.fallbackClass(), searchesEveryUtf16Unit)
+                  : null;
+        }
         yield inner != null || innerLiterals != null
             ? new LeadingExpansion(
                 le.leadingClass(),
@@ -123,6 +146,7 @@ sealed interface StringStartAccelerator {
       case FixedOffset fo -> fo.findCandidate(text, fromIndex, unixLines);
       case FixedOffsetClass fc -> fc.findCandidate(text, fromIndex, unixLines);
       case CharClass cc -> cc.findCandidate(text, fromIndex, unixLines);
+      case MultiLiteral ml -> ml.findCandidate(text, fromIndex);
       case LineAnchor la -> la.findCandidate(text, fromIndex, unixLines);
       case LeadingExpansion le -> le.findCandidate(text, fromIndex, unixLines);
     };
@@ -146,18 +170,9 @@ sealed interface StringStartAccelerator {
       case CaseInsensitiveLiteral cil ->
           text.indexOfIgnoreCase(
               cil.prefix(), cil.anchorOffset(), cil.anchorLow(), cil.anchorHigh(), fromIndex);
-      case UnicodeCaseInsensitiveLiteral ucil -> {
-        if (ucil.classHashChain() != null) {
-          int candidate =
-              ucil.classHashChain()
-                  .search(text, fromIndex, WorkLimit.forRemaining(text.length() - fromIndex));
-          if (candidate != -2) {
-            yield candidate;
-          }
-        }
-        yield Utf16.indexOfUnicodeIgnoreCase(text, ucil.prefix(), fromIndex);
-      }
+      case UnicodeCaseInsensitiveLiteral ucil -> ucil.findCandidate(text, fromIndex);
       case CharClass cc -> cc.findCandidate(text, fromIndex);
+      case MultiLiteral ml -> ml.findCandidate(text, fromIndex);
       case FixedOffset fo -> fo.findCandidate(text, fromIndex, unixLines);
       case FixedOffsetClass fc -> fc.findCandidate(text, fromIndex, unixLines);
       case LineAnchor la -> la.findCandidate(text, fromIndex, unixLines);
@@ -224,6 +239,58 @@ sealed interface StringStartAccelerator {
     int findCandidate(String text, int fromIndex, boolean unixLines) {
       return StringLiteralSearch.indexOfPlanned(
           text, prefix, anchorOffset, anchor, singleAsciiChar, fromIndex);
+    }
+  }
+
+  /**
+   * Scans for any of multiple literal prefixes on {@link String} and {@link
+   * StringRegionInputScanner}, using windowed anchored searches for small exact sets and a
+   * Wu-Manber 2-gram shift table for case-insensitive or larger sets.
+   */
+  record MultiLiteral(
+      MultiLiteralHashChain.StringWindowed windowed, MultiLiteralHashChain.CharHashChain hashChain)
+      implements StringStartAccelerator {
+
+    @ColdPath("Compile time.")
+    static boolean allInitialsInLowTable(String[] literals) {
+      for (String lit : literals) {
+        if (lit == null || lit.isEmpty() || lit.charAt(0) >= CharClass.LOW_TABLE_LIMIT) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    @ColdPath("Compile time.")
+    static MultiLiteral create(MultiAnchorDescriptor.StartPlan.MultiLiteral plan) {
+      if (!plan.foldCase() && !plan.unicodeFold()) {
+        MultiLiteralHashChain.StringWindowed windowed =
+            MultiLiteralHashChain.StringWindowed.compile(plan.literals());
+        if (windowed != null) {
+          return new MultiLiteral(windowed, null);
+        }
+      }
+      MultiLiteralHashChain.CharHashChain hashChain =
+          MultiLiteralHashChain.CharHashChain.compile(
+              plan.literals(), plan.foldCase(), plan.unicodeFold());
+      return hashChain != null ? new MultiLiteral(null, hashChain) : null;
+    }
+
+    @Override
+    public AcceleratorPolicy policy() {
+      return AcceleratorPolicy.MULTI_LITERAL;
+    }
+
+    int findCandidate(String text, int fromIndex) {
+      return windowed != null
+          ? windowed.search(text, fromIndex)
+          : hashChain.search(text, fromIndex);
+    }
+
+    int findCandidate(StringRegionInputScanner region, int fromIndex) {
+      return windowed != null
+          ? windowed.search(region, fromIndex)
+          : hashChain.search(region, fromIndex);
     }
   }
 
@@ -298,6 +365,18 @@ sealed interface StringStartAccelerator {
       }
       return Matcher.indexOfUnicodeIgnoreCase(
           text, prefix, anchorOffset, anchorLow, anchorHigh, classHashChain, fromIndex);
+    }
+
+    int findCandidate(StringRegionInputScanner text, int fromIndex) {
+      if (classHashChain != null) {
+        int candidate =
+            classHashChain.search(
+                text, fromIndex, WorkLimit.forRemaining(text.length() - fromIndex));
+        if (candidate != -2) {
+          return candidate;
+        }
+      }
+      return Utf16.indexOfUnicodeIgnoreCase(text, prefix, fromIndex);
     }
   }
 
@@ -1290,6 +1369,9 @@ sealed interface StringStartAccelerator {
     static InnerLiteralSet innerLiterals(MultiAnchorDescriptor.StartPlan.LeadingExpansion le) {
       return MultiAnchorCompiler.isWideLeadingClass(le.leadingClass())
               && le.innerPlan() instanceof MultiAnchorDescriptor.StartPlan.MultiLiteral ml
+              && !ml.foldCase()
+              && !ml.unicodeFold()
+              && MultiAnchorCompiler.isWideInnerLiteralSet(ml.literals())
           ? InnerLiteralSet.create(ml.literals())
           : null;
     }
