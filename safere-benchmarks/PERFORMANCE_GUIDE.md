@@ -202,6 +202,33 @@ The review and follow-up measurements in
 [#982](https://github.com/safere/safere/pull/982) and
 [#1011](https://github.com/safere/safere/pull/1011) provide concrete precedents.
 
+### Short-input and cross-plan measurements
+
+On short inputs (64–512 B), dispatch and prefilter setup can outweigh per-byte
+scanning, and plan thresholds change which components run. When evaluating
+changes to `find`, `lookingAt`, `matches`, prefilter ordering, or capture
+dispatch, check all four quadrants (hit vs. miss across `String` and
+`Utf8Input`) alongside long-input controls:
+
+- **`StartPlan + RejectPlan` ordering (`ShortInputBenchmark.startRejectFind.*`):**
+  inputs shorter than 512 units run a competitive literal start scan before the
+  reject prefilter and only reject the remaining tail when at least 64 units
+  remain, whereas inputs of 512 units or more run the whole-input reject
+  prefilter first. Measuring 64, 256, and 512 B covers all three branches on
+  both `safere-string` and `safere-utf8`.
+- **Short unanchored `BitState` (`ShortInputBenchmark.bitStateFind.*`):**
+  non-one-pass unanchored patterns that read captures exercise `BitState`
+  capture extraction on hits and DFA rejection on misses across 64–512 B.
+- **Anchored prefix and full-match checks (`ShortInputBenchmark.lookingAt.*`,
+  `ShortInputBenchmark.matches.*`):** verify hit and miss latency at 64 and
+  512 B so matcher setup and boundary-checking overhead do not regress on small
+  subjects.
+- **Sparse-match `StartRegisterSearch` guards (`ReverseDfaFindBenchmark.sparse*`):**
+  pair dense prose workloads with sparse 32 KiB workloads whose matches sit
+  beyond the start-register handoff distance (ASCII class ranges, ASCII and
+  Unicode `\b\w{12,}\b`, and `(?i)` alternations) to catch regressions in
+  register-event backoff or handoff behavior.
+
 ### Summary Statistics
 
 When updating `BENCHMARKS.md`, include the full benchmarked Git SHA and that
