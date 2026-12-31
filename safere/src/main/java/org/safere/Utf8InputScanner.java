@@ -583,33 +583,16 @@ final class Utf8InputScanner extends ByteSwarScan implements InputScanner {
   int indexOfNonAsciiClass(int[] ranges, int start, int limit) {
     int position = Math.max(0, start);
     int scanLen = Math.min(length, limit);
-    if (position >= scanLen) {
-      return -1;
-    }
-    int wordEnd = scanLen - Long.BYTES;
     while (position < scanLen) {
-      if (position <= wordEnd) {
-        long word = (long) LONG_VIEW.get(bytes, offset + position);
-        if ((word & BYTE_HIGH_BITS) == 0) {
-          int skipStart = position;
-          position += Long.BYTES;
-          while (position <= wordEnd
-              && ((long) LONG_VIEW.get(bytes, offset + position) & BYTE_HIGH_BITS) == 0) {
-            position += Long.BYTES;
-          }
-          if (WorkCounterConfig.ENABLED) {
-            WorkCounter.recordStartScan(position - skipStart);
-          }
-          continue;
-        }
-      }
-      int value = unsignedByteAt(position);
-      if (value < 0x80) {
+      if (bytes[offset + position] >= 0) {
+        int next = ByteSwarScan.firstNonAscii(bytes, offset, scanLen, position);
         if (WorkCounterConfig.ENABLED) {
-          WorkCounter.record();
+          WorkCounter.recordStartScan(next - position);
         }
-        position++;
-        continue;
+        position = next;
+        if (position >= scanLen) {
+          return -1;
+        }
       }
       int codePointPosition = position;
       long decoded = decodeForward(position);
