@@ -28,9 +28,10 @@ import java.util.HashMap;
  * <p>A search answers {@link #FALLBACK} whenever it can't vouch for the match start: the match
  * belongs to an attempt without a register, the match is empty, the start position is not a code
  * point boundary, or the cache budget ran out. The caller then runs the ordinary forward and
- * reverse DFA search. Fallbacks, zero-hit handoffs, and event-heavy unaccelerated searches waste
- * work, so {@link #find} also tracks them and stops using the automaton for a while when they are
- * too frequent (see {@link #FALLBACK_COST} and {@link #MAX_EVENTS_PER_SEARCH}).
+ * reverse DFA search. Fallbacks, zero-hit handoffs, and event-heavy searches without an exempt
+ * start accelerator waste work, so {@link #find} also tracks them and stops using the automaton for
+ * a while when they are too frequent (see {@link #FALLBACK_COST} and {@link
+ * #MAX_EVENTS_PER_SEARCH}).
  *
  * <p>Instances are not thread-safe; each thread gets its own through {@code Pattern.ThreadCache}.
  */
@@ -75,8 +76,9 @@ final class StartRegisterSearch {
    */
   static final int BLIND_EVENTS = 256;
 
-  // Adaptive switch. Each answered search earns HIT_GAIN credit, up to MAX_CREDIT, unless it has
-  // no start accelerator and spends too many register events for its match length (see below).
+  // Adaptive switch. Each answered search earns HIT_GAIN credit, up to MAX_CREDIT, unless it is
+  // subject to event penalties (no start accelerator, or an ASCII_RANGE start accelerator) and
+  // spends too many register events for its match length (see below).
   // Each fallback costs FALLBACK_COST and each handoff costs HANDOFF_COST, so a pattern that keeps
   // handing off without matching pauses instead of paying a handoff scan after every hit. A
   // fallback can rescan up to the match end (about twice the forward work), while a hit saves a
@@ -97,10 +99,11 @@ final class StartRegisterSearch {
   static final int HANDOFF_COST = FALLBACK_COST;
 
   /**
-   * Register events allowed per answered search without a start accelerator before charging credit.
-   * Dense matches (such as {@code \b\w+\b}) take only a couple of events; unaccelerated patterns
-   * that exit the plain inner loop repeatedly on failed attempts before finding a match within
-   * {@link #HANDOFF_DISTANCE} can be slower than the ordinary forward and reverse DFA.
+   * Register events allowed per answered search subject to event penalties (no start accelerator or
+   * {@link AcceleratorPolicy#ASCII_RANGE}) before charging credit. Dense matches (such as {@code
+   * \b\w+\b}) take only a couple of events; patterns that exit the plain inner loop repeatedly on
+   * failed attempts before finding a match within {@link #HANDOFF_DISTANCE} (or across
+   * uninterrupted dense ASCII runs) can be slower than the ordinary forward and reverse DFA.
    */
   static final int MAX_EVENTS_PER_SEARCH = 8;
 
@@ -387,9 +390,8 @@ final class StartRegisterSearch {
     } else if (result <= HANDOFF) {
       penalize(HANDOFF_COST);
     } else if (searchEvents > MAX_EVENTS_PER_SEARCH
-        && !hasStartAccelerator(text)
+        && !exemptsEventPenalty(text)
         && searchEvents > savedReverseUnits(result) / MATCH_UNITS_PER_EVENT) {
-      // Events from accelerated searches are not tracked on restart() NO_MATCH exits; see below.
       penalize(
           Math.min(MAX_EVENT_COST, Math.max(FALLBACK_COST, searchEvents / MAX_EVENTS_PER_SEARCH)));
     } else {
@@ -417,9 +419,13 @@ final class StartRegisterSearch {
     }
   }
 
-  // Keys on accelerator presence, not whether startBackoff currently allows skipping.
-  private boolean hasStartAccelerator(InputScanner text) {
-    return text instanceof Utf8InputScanner ? utf8Accelerator != null : stringAccelerator != null;
+  // Keys on accelerator kind, not whether startBackoff currently allows skipping.
+  // Selective ASCII-range accelerators stay subject to event penalties because uninterrupted runs
+  // of matching start characters keep the engine out of the start state, so scan backoff never
+  // observes them.
+  private boolean exemptsEventPenalty(InputScanner text) {
+    AcceleratorPolicy policy = startPolicy(text);
+    return policy != null && !policy.equals(AcceleratorPolicy.ASCII_RANGE);
   }
 
   /** Returns the position at which a {@link #HANDOFF} result continues. */
@@ -533,6 +539,7 @@ final class StartRegisterSearch {
           long restart = restart(text, pos, len, stateOffset);
           resumePos = AdaptiveBackoff.resumePos(startBackoff);
           if (restart < 0) {
+            searchEvents = events;
             return restart;
           }
           transitions = this.transitions;
@@ -655,8 +662,6 @@ final class StartRegisterSearch {
         matchEnd = nextPos;
       }
       if (stopOf[next] || cp < 0) {
-        // Accelerated searches exiting via restart() NO_MATCH skip this store; see
-        // hasStartAccelerator.
         searchEvents = events;
         return stop(finish(matchStart, matchEnd), nextPos);
       }

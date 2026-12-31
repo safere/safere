@@ -1007,9 +1007,16 @@ public final class Pattern implements Serializable {
     if (SafeReMatchDiagnostics.isEnabled(listener)) {
       return findWithDiagnostics(scanner);
     }
-    return literalAlternation != null
-        ? findWithLiteralAlternation(scanner)
-        : findWithoutDiagnostics(scanner);
+    if (literalAlternation != null) {
+      return findWithLiteralAlternation(scanner);
+    }
+    CharClassRepeat charClassRepeat = matchDescriptor.charClassRepeat();
+    if (charClassRepeat != null
+        && enginePathOptions.charClassMatchFastPaths()
+        && capturesAdmitFastPaths) {
+      return charClassRepeat.find(scanner, 0) != CharClassRepeat.NO_MATCH;
+    }
+    return findWithoutDiagnostics(scanner);
   }
 
   long findLiteralAlternationAfterDfa(InputScanner scanner, int from) {
@@ -1286,6 +1293,16 @@ public final class Pattern implements Serializable {
         diagnostics.boundary(MatchStrategy.LITERAL_ALTERNATION);
         return match != LiteralAlternation.NO_MATCH;
       }
+    }
+    CharClassRepeat charClassRepeat = matchDescriptor.charClassRepeat();
+    if (charClassRepeat != null
+        && enginePathOptions.charClassMatchFastPaths()
+        && capturesAdmitFastPaths) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.CLASS_RUN);
+      }
+      diagnostics.boundary(MatchStrategy.CHARACTER_CLASS);
+      return charClassRepeat.find(scanner, 0) != CharClassRepeat.NO_MATCH;
     }
     if (prog.anchorStart()) {
       if (anchoredPrefixUtf8 != null) {

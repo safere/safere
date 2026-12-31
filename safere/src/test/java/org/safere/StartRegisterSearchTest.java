@@ -511,6 +511,44 @@ class StartRegisterSearchTest {
         .isEqualTo(StartRegisterSearch.INITIAL_CREDIT + StartRegisterSearch.HIT_GAIN);
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void selectiveAsciiRangeEventHeavyRunsBackOff(boolean utf8) {
+    StartRegisterSearch search = search("[A-Z][a-z]{4,}");
+    String uninterrupted = "A".repeat(256);
+    InputScanner input =
+        utf8
+            ? new Utf8InputScanner(uninterrupted.getBytes(UTF_8))
+            : new StringInputScanner(uninterrupted);
+    assertThat(search.startPolicy(input)).isEqualTo(AcceleratorPolicy.ASCII_RANGE);
+
+    int callsBeforePause = StartRegisterSearch.INITIAL_CREDIT / StartRegisterSearch.MAX_EVENT_COST;
+    for (int i = 0; i < callsBeforePause; i++) {
+      assertThat(search.find(input, 0, AdaptiveBackoff.NEUTRAL))
+          .isEqualTo(StartRegisterSearch.NO_MATCH);
+      assertThat(search.searchEventsForTesting())
+          .isGreaterThan(StartRegisterSearch.MAX_EVENTS_PER_SEARCH);
+    }
+    assertThat(search.find(input, 0, AdaptiveBackoff.NEUTRAL))
+        .isEqualTo(StartRegisterSearch.SKIPPED);
+
+    // Events before a trailing restart() NO_MATCH exit also count toward backoff.
+    StartRegisterSearch trailingMiss = search("[A-Z][a-z]{4,}");
+    String denseThenGap = "A".repeat(200) + " " + "x".repeat(200);
+    InputScanner gapInput =
+        utf8
+            ? new Utf8InputScanner(denseThenGap.getBytes(UTF_8))
+            : new StringInputScanner(denseThenGap);
+    for (int i = 0; i < callsBeforePause; i++) {
+      assertThat(trailingMiss.find(gapInput, 0, AdaptiveBackoff.NEUTRAL))
+          .isEqualTo(StartRegisterSearch.NO_MATCH);
+      assertThat(trailingMiss.searchEventsForTesting())
+          .isGreaterThan(StartRegisterSearch.MAX_EVENTS_PER_SEARCH);
+    }
+    assertThat(trailingMiss.find(gapInput, 0, AdaptiveBackoff.NEUTRAL))
+        .isEqualTo(StartRegisterSearch.SKIPPED);
+  }
+
   @Test
   void backoffPatternsAgreeWithReverseDfaAcrossStringAndUtf8() {
     String asciiSparse = ("ab cd ef gh ij kl mn op qr st ".repeat(8) + "abcdefghijkl ").repeat(24);

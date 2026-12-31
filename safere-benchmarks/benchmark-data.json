@@ -5573,6 +5573,107 @@
         "length": "{size}"
       },
       "shared": true
+    },
+    {
+      "id": "boundedRepeat.englishProse.{size}",
+      "axes": {
+        "size": [
+          65536
+        ]
+      },
+      "recipe": {
+        "kind": "repeatToLength",
+        "unit": "The quick brown fox jumps over an extraordinary traveler near 1998 and HTTP status 202604. ",
+        "length": "{size}"
+      },
+      "shared": true
+    },
+    {
+      "id": "boundedRepeat.doubleSpaces.{size}",
+      "axes": {
+        "size": [
+          65536
+        ]
+      },
+      "recipe": {
+        "kind": "repeatToLength",
+        "unit": "word  ",
+        "length": "{size}"
+      },
+      "shared": true
+    },
+    {
+      "id": "boundedRepeat.cjkLate.{size}",
+      "axes": {
+        "size": [
+          65536
+        ]
+      },
+      "recipe": {
+        "kind": "suffixToLength",
+        "prefixUnit": "The quick brown fox jumps over the lazy dog. Standard English prose without CJK characters. ",
+        "suffix": "\u4e00\u4e8c\u4e09\u56db",
+        "length": "{size}"
+      },
+      "shared": true
+    },
+    {
+      "id": "asciiRangeStart.sparseCapitals.{size}",
+      "axes": {
+        "size": [
+          65536
+        ]
+      },
+      "recipe": {
+        "kind": "periodicAlternationToLength",
+        "hitUnit": "the quick brown fox spotted Sherlock near the rocky creek bank in Baker Street. ",
+        "missUnit": "the quick brown fox jumps over the lazy sleeping dog near the rocky creek bank. ",
+        "hitInterval": 16,
+        "length": "{size}"
+      },
+      "shared": true
+    },
+    {
+      "id": "asciiRangeStart.uppercaseNoGaps.{size}",
+      "axes": {
+        "size": [
+          65536
+        ]
+      },
+      "recipe": {
+        "kind": "repeatToLength",
+        "unit": "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+        "length": "{size}"
+      },
+      "shared": true
+    },
+    {
+      "id": "asciiRangeStart.uppercaseWords.{size}",
+      "axes": {
+        "size": [
+          65536
+        ]
+      },
+      "recipe": {
+        "kind": "repeatToLength",
+        "unit": "THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG ",
+        "length": "{size}"
+      },
+      "shared": true
+    },
+    {
+      "id": "asciiRangeStart.uninterruptedDigits.{size}",
+      "axes": {
+        "size": [
+          65536
+        ]
+      },
+      "recipe": {
+        "kind": "repeatToLength",
+        "unit": "0123456789",
+        "length": "{size}"
+      },
+      "shared": true
     }
   ],
   "workloads": [
@@ -27345,6 +27446,600 @@
       "expected": {
         "type": "boolean",
         "value": true
+      }
+    },
+    {
+      "id": "BoundedRepeatBenchmark.lettersEn.{size}",
+      "operation": "findAllCount",
+      "patterns": [
+        "[A-Za-z]{8,13}"
+      ],
+      "inputs": [
+        "boundedRepeat.englishProse.{size}"
+      ],
+      "axes": {
+        "size": [
+          65536
+        ]
+      },
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 1440
+      }
+    },
+    {
+      "id": "BoundedRepeatBenchmark.lettersRu.{size}",
+      "operation": "findAllCount",
+      "patterns": [
+        "[а-яА-Я]{8,13}"
+      ],
+      "inputs": [
+        "literalAlternation.cyrillicProse.{size}"
+      ],
+      "axes": {
+        "size": [
+          65536
+        ]
+      },
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 170
+      }
+    },
+    {
+      "id": "BoundedRepeatBenchmark.capitals.{size}",
+      "operation": "findAllCount",
+      "patterns": [
+        "[A-Z]{2,5}"
+      ],
+      "inputs": [
+        "boundedRepeat.englishProse.{size}"
+      ],
+      "axes": {
+        "size": [
+          65536
+        ]
+      },
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 720
+      }
+    },
+    {
+      "id": "BoundedRepeatBenchmark.digits.{size}",
+      "operation": "findAllCount",
+      "patterns": [
+        "[0-9]{4,}"
+      ],
+      "inputs": [
+        "boundedRepeat.englishProse.{size}"
+      ],
+      "axes": {
+        "size": [
+          65536
+        ]
+      },
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 1440
+      }
+    },
+    {
+      "id": "BoundedRepeatBenchmark.cjkEnglishAbsent.{size}",
+      "operation": "findAllCount",
+      "patterns": [
+        "[\u4e00-\u9fa5]{3,}"
+      ],
+      "inputs": [
+        "boundedRepeat.englishProse.{size}"
+      ],
+      "axes": {
+        "size": [
+          65536
+        ]
+      },
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 0
+      }
+    },
+    {
+      "id": "BoundedRepeatBenchmark.cjkLate.{size}",
+      "operation": "findAllCount",
+      "patterns": [
+        "[\u4e00-\u9fa5]{3,}"
+      ],
+      "inputs": [
+        "boundedRepeat.cjkLate.{size}"
+      ],
+      "axes": {
+        "size": [
+          65536
+        ]
+      },
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 1
+      }
+    },
+    {
+      "id": "BoundedRepeatBenchmark.cyrillicEnglishAbsent.{size}",
+      "operation": "findAllCount",
+      "patterns": [
+        "[а-яА-Я]{2,5}"
+      ],
+      "inputs": [
+        "boundedRepeat.englishProse.{size}"
+      ],
+      "axes": {
+        "size": [
+          65536
+        ]
+      },
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 0
+      }
+    },
+    {
+      "id": "BoundedRepeatBenchmark.singleNonAsciiAbsent.{size}",
+      "operation": "findAllCount",
+      "patterns": [
+        "\u2014{2,}"
+      ],
+      "inputs": [
+        "boundedRepeat.englishProse.{size}"
+      ],
+      "axes": {
+        "size": [
+          65536
+        ]
+      },
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 0
+      }
+    },
+    {
+      "id": "BoundedRepeatBenchmark.smallNonAsciiSetAbsent.{size}",
+      "operation": "findAllCount",
+      "patterns": [
+        "[\u2014\u2013]{2,}"
+      ],
+      "inputs": [
+        "boundedRepeat.englishProse.{size}"
+      ],
+      "axes": {
+        "size": [
+          65536
+        ]
+      },
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 0
+      }
+    },
+    {
+      "id": "BoundedRepeatBenchmark.singleCjkInCjk.{size}",
+      "operation": "findAllCount",
+      "patterns": [
+        "\u4e00{2,}"
+      ],
+      "inputs": [
+        "unicodePrefix.cjkProseNoDigits.{size}"
+      ],
+      "axes": {
+        "size": [
+          32768
+        ]
+      },
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 0
+      }
+    },
+    {
+      "id": "BoundedRepeatBenchmark.singleAsciiAbsent.{size}",
+      "operation": "findAllCount",
+      "patterns": [
+        "#{1,6}"
+      ],
+      "inputs": [
+        "boundedRepeat.englishProse.{size}"
+      ],
+      "axes": {
+        "size": [
+          65536
+        ]
+      },
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 0
+      }
+    },
+    {
+      "id": "BoundedRepeatBenchmark.singleAsciiMin3Absent.{size}",
+      "operation": "findAllCount",
+      "patterns": [
+        "={3,}"
+      ],
+      "inputs": [
+        "boundedRepeat.englishProse.{size}"
+      ],
+      "axes": {
+        "size": [
+          65536
+        ]
+      },
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 0
+      }
+    },
+    {
+      "id": "BoundedRepeatBenchmark.mixedAsciiNonAsciiPairProse.{size}",
+      "operation": "findAllCount",
+      "patterns": [
+        "[-\u2014]{2,}"
+      ],
+      "inputs": [
+        "boundedRepeat.englishProse.{size}"
+      ],
+      "axes": {
+        "size": [
+          65536
+        ]
+      },
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 0
+      }
+    },
+    {
+      "id": "BoundedRepeatBenchmark.mixedAsciiNonAsciiPairCjk.{size}",
+      "operation": "findAllCount",
+      "patterns": [
+        "[-\u2014]{2,}"
+      ],
+      "inputs": [
+        "unicodePrefix.cjkProseNoDigits.{size}"
+      ],
+      "axes": {
+        "size": [
+          32768
+        ]
+      },
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 0
+      }
+    },
+    {
+      "id": "BoundedRepeatBenchmark.smallAsciiSetAbsent.{size}",
+      "operation": "findAllCount",
+      "patterns": [
+        "[<>]{1,2}"
+      ],
+      "inputs": [
+        "boundedRepeat.englishProse.{size}"
+      ],
+      "axes": {
+        "size": [
+          65536
+        ]
+      },
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 0
+      }
+    },
+    {
+      "id": "BoundedRepeatBenchmark.singleSpaceSingleton.{size}",
+      "operation": "findAllCount",
+      "patterns": [
+        " {2,}"
+      ],
+      "inputs": [
+        "boundedRepeat.englishProse.{size}"
+      ],
+      "axes": {
+        "size": [
+          65536
+        ]
+      },
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 0
+      }
+    },
+    {
+      "id": "BoundedRepeatBenchmark.singleSpaceDenseMatches.{size}",
+      "operation": "findAllCount",
+      "patterns": [
+        " {2,}"
+      ],
+      "inputs": [
+        "boundedRepeat.doubleSpaces.{size}"
+      ],
+      "axes": {
+        "size": [
+          65536
+        ]
+      },
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 10922
+      }
+    },
+    {
+      "id": "BoundedRepeatBenchmark.negatedUnicodeLetterCjk.{size}",
+      "operation": "findAllCount",
+      "patterns": [
+        "\\P{L}{3,}"
+      ],
+      "inputs": [
+        "unicodePrefix.cjkProseNoDigits.{size}"
+      ],
+      "axes": {
+        "size": [
+          32768
+        ]
+      },
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 0
+      }
+    },
+    {
+      "id": "AsciiRangeStartBenchmark.sparseCapitals.{size}",
+      "operation": "findAllCount",
+      "patterns": [
+        "[A-Z][a-z]{4,}"
+      ],
+      "inputs": [
+        "asciiRangeStart.sparseCapitals.{size}"
+      ],
+      "axes": {
+        "size": [
+          65536
+        ]
+      },
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 156
+      }
+    },
+    {
+      "id": "AsciiRangeStartBenchmark.uppercaseNoGaps.{size}",
+      "operation": "findAllCount",
+      "patterns": [
+        "[A-Z][a-z]{4,}"
+      ],
+      "inputs": [
+        "asciiRangeStart.uppercaseNoGaps.{size}"
+      ],
+      "axes": {
+        "size": [
+          65536
+        ]
+      },
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 0
+      }
+    },
+    {
+      "id": "AsciiRangeStartBenchmark.uppercaseWords.{size}",
+      "operation": "findAllCount",
+      "patterns": [
+        "[A-Z][a-z]{4,}"
+      ],
+      "inputs": [
+        "asciiRangeStart.uppercaseWords.{size}"
+      ],
+      "axes": {
+        "size": [
+          65536
+        ]
+      },
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 0
+      }
+    },
+    {
+      "id": "AsciiRangeStartBenchmark.uninterruptedDigits.{size}",
+      "operation": "findAllCount",
+      "patterns": [
+        "[0-9][a-z]{4,}"
+      ],
+      "inputs": [
+        "asciiRangeStart.uninterruptedDigits.{size}"
+      ],
+      "axes": {
+        "size": [
+          65536
+        ]
+      },
+      "resultConsumption": "integer",
+      "measurement": {
+        "mode": "averageTime",
+        "timingUnit": "nanoseconds",
+        "constraints": [
+          "prematerializedInput"
+        ]
+      },
+      "expected": {
+        "type": "integer",
+        "value": 0
       }
     }
   ]

@@ -405,7 +405,7 @@ abstract class ByteSwarScan {
         }
       }
       long ascii = ~word & BYTE_HIGH_BITS;
-      position += firstAsciiByteInWord(ascii);
+      position += firstHighBitByteInWord(ascii);
       byte value = bytes[offset + position];
       if (value == first || value == second) {
         return position;
@@ -917,7 +917,7 @@ abstract class ByteSwarScan {
       long word = (long) LONG_VIEW.get(bytes, offset + position);
       long ascii = ~word & BYTE_HIGH_BITS;
       if (ascii != 0) {
-        return position + firstAsciiByteInWord(ascii);
+        return position + firstHighBitByteInWord(ascii);
       }
       position += Long.BYTES;
     }
@@ -929,7 +929,7 @@ abstract class ByteSwarScan {
       long word = (long) LONG_VIEW.get(bytes, offset + position);
       long ascii = ~word & BYTE_HIGH_BITS;
       if (ascii != 0) {
-        return position + firstAsciiByteInWord(ascii);
+        return position + firstHighBitByteInWord(ascii);
       }
       position += Long.BYTES;
     }
@@ -939,8 +939,37 @@ abstract class ByteSwarScan {
     return position;
   }
 
-  private static int firstAsciiByteInWord(long ascii) {
-    return (LITTLE_ENDIAN ? Long.numberOfTrailingZeros(ascii) : Long.numberOfLeadingZeros(ascii))
+  /**
+   * Finds the first non-ASCII byte (high bit set) in {@code [start, length)}, or returns {@code
+   * length} if every byte in the range is ASCII.
+   */
+  static int firstNonAscii(byte[] bytes, int offset, int length, int start) {
+    int position = start;
+    int wordEnd = lastLoadStart(length, 0, Long.BYTES);
+    if (position <= wordEnd) {
+      long word = (long) LONG_VIEW.get(bytes, offset + position);
+      long nonAscii = word & BYTE_HIGH_BITS;
+      if (nonAscii != 0) {
+        return position + firstHighBitByteInWord(nonAscii);
+      }
+      // Advance to an 8-byte boundary within the already-checked word so subsequent loads stay
+      // aligned and avoid straddling cache lines.
+      position += Long.BYTES - ((offset + position) & (Long.BYTES - 1));
+      while (position <= wordEnd
+          && ((long) LONG_VIEW.get(bytes, offset + position) & BYTE_HIGH_BITS) == 0) {
+        position += Long.BYTES;
+      }
+    }
+    while (position < length && bytes[offset + position] >= 0) {
+      position++;
+    }
+    return position;
+  }
+
+  private static int firstHighBitByteInWord(long highBits) {
+    return (LITTLE_ENDIAN
+            ? Long.numberOfTrailingZeros(highBits)
+            : Long.numberOfLeadingZeros(highBits))
         >>> 3;
   }
 }

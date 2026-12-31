@@ -5,6 +5,8 @@
 
 package org.safere;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
+
 import java.util.Arrays;
 
 /**
@@ -26,11 +28,14 @@ final class CharClassRepeat {
   /** Table limit matching {@link StringStartAccelerator.CharClass#LOW_TABLE_LIMIT}. */
   private static final int LOW_TABLE_LIMIT = 0x800;
 
-  /** Consecutive stride misses before a selective ASCII range switches to SWAR/Vector scanning. */
-  private static final int UTF8_RANGE_SCAN_MISS_THRESHOLD = 2;
+  /** Consecutive misses before switching to bulk literal/class/small-set gap scanning. */
+  private static final int GAP_SCAN_MISS_THRESHOLD = 2;
 
-  /** Minimum remaining bytes to invoke SWAR/Vector gap scanning on selective ASCII ranges. */
-  private static final int UTF8_RANGE_SCAN_MIN_REMAINING = 32;
+  /** Minimum remaining units to invoke bulk literal/class/small-set gap scanning. */
+  private static final int GAP_SCAN_MIN_REMAINING = 32;
+
+  /** Maximum repetition count materialized into a single-character prefix literal. */
+  private static final int MAX_SINGLE_CHAR_LITERAL_REPS = 16;
 
   private final int[] ranges;
   private final long bitmap0;
@@ -39,13 +44,26 @@ final class CharClassRepeat {
   private final int max;
   private final boolean greedy;
   private final boolean asciiOnly;
+  private final boolean nonAsciiOnly;
+  private final int minUtf8BytesPerChar;
   private final boolean singleRange;
   private final int rangeLo;
   private final int rangeSpan;
   private final boolean fixedUtf16Width1;
   private final boolean fixedUtf8Width2;
   private final boolean selectiveAsciiRange;
+  private final boolean selectiveSmallAsciiSet;
   private final boolean[] lowTable;
+  private final String singleCharLiteral;
+  private final int singleCharLiteralChars;
+  private final byte[] singleCharUtf8Literal;
+  private final int[] singleCharUtf8Failure;
+  private final int[] singleCharUtf8Shifts;
+  private final int singleCharUtf8RareByte;
+  private final int singleCharUtf8Chars;
+  private final char[] smallBmpChars;
+  private final int mixedPairAscii;
+  private final byte[] mixedPairNonAsciiUtf8;
 
   private CharClassRepeat(
       int[] ranges,
@@ -64,14 +82,58 @@ final class CharClassRepeat {
     int firstLo = ranges[0];
     int lastHi = ranges[ranges.length - 1];
     this.asciiOnly = lastHi < 0x80;
+    this.nonAsciiOnly = firstLo >= 0x80;
+    this.minUtf8BytesPerChar = computeMinUtf8BytesPerChar(firstLo, ranges);
     this.singleRange = ranges.length == 2;
     this.rangeLo = firstLo;
     this.rangeSpan = ranges[1] - firstLo;
-    this.fixedUtf16Width1 = lastHi <= 0xFFFF && !overlapsSurrogates(ranges);
+    boolean overlapsSurrogates = overlapsSurrogates(ranges);
+    this.fixedUtf16Width1 = lastHi <= 0xFFFF && !overlapsSurrogates;
     this.fixedUtf8Width2 = firstLo >= 0x80 && lastHi <= 0x7FF;
     this.selectiveAsciiRange = selectiveAsciiRange;
+    this.selectiveSmallAsciiSet =
+        asciiOnly && (Long.bitCount(bitmap0) + Long.bitCount(bitmap1)) <= 3;
     this.lowTable =
         !asciiOnly && !singleRange && firstLo < LOW_TABLE_LIMIT ? buildLowTable(ranges) : null;
+
+    boolean singleChar = singleRange && rangeSpan == 0 && !overlapsSurrogates && min >= 1;
+    int litReps = singleChar ? Math.min(min, MAX_SINGLE_CHAR_LITERAL_REPS) : 0;
+    this.singleCharLiteral = singleChar ? Character.toString(firstLo).repeat(litReps) : null;
+    this.singleCharLiteralChars = singleChar ? litReps : 0;
+    if (singleChar && firstLo != 0xFFFD) {
+      byte[] utf8Lit = this.singleCharLiteral.getBytes(UTF_8);
+      this.singleCharUtf8Literal = utf8Lit;
+      this.singleCharUtf8Failure = utf8Lit.length > 1 ? Pattern.literalFailure(utf8Lit) : null;
+      this.singleCharUtf8Shifts = utf8Lit.length > 1 ? Pattern.literalShifts(utf8Lit) : null;
+      this.singleCharUtf8RareByte =
+          utf8Lit.length > 1
+              ? (asciiOnly ? 0 : RarityOracle.rarestUtf8LiteralByteOffset(utf8Lit))
+              : -1;
+      this.singleCharUtf8Chars = litReps;
+    } else {
+      this.singleCharUtf8Literal = null;
+      this.singleCharUtf8Failure = null;
+      this.singleCharUtf8Shifts = null;
+      this.singleCharUtf8RareByte = -1;
+      this.singleCharUtf8Chars = 0;
+    }
+    this.smallBmpChars =
+        !singleChar && fixedUtf16Width1 && min >= 1 ? buildSmallBmpChars(ranges) : null;
+    if (!singleChar
+        && min >= 1
+        && ranges.length == 4
+        && ranges[0] == ranges[1]
+        && ranges[2] == ranges[3]
+        && ranges[0] < 0x80
+        && ranges[2] >= 0x80
+        && ranges[2] != 0xFFFD
+        && !overlapsSurrogates) {
+      this.mixedPairAscii = ranges[0];
+      this.mixedPairNonAsciiUtf8 = Character.toString(ranges[2]).getBytes(UTF_8);
+    } else {
+      this.mixedPairAscii = -1;
+      this.mixedPairNonAsciiUtf8 = null;
+    }
   }
 
   /**
@@ -202,6 +264,18 @@ final class CharClassRepeat {
     return (((long) start) << 32) | (end & 0xFFFF_FFFFL);
   }
 
+  private static int computeMinUtf8BytesPerChar(int firstLo, int[] ranges) {
+    // Malformed UTF-8 bytes decode to U+FFFD in 1 byte, so classes containing U+FFFD cannot assume
+    // a multi-byte lower bound.
+    if (firstLo < 0x80 || Matcher.binarySearchRanges(ranges, 0xFFFD)) {
+      return 1;
+    }
+    if (firstLo >= 0x10000) {
+      return 4;
+    }
+    return firstLo >= 0x800 ? 3 : 2;
+  }
+
   private static boolean overlapsSurrogates(int[] ranges) {
     for (int i = 0; i < ranges.length; i += 2) {
       if (ranges[i] <= Character.MAX_SURROGATE && ranges[i + 1] >= Character.MIN_SURROGATE) {
@@ -209,6 +283,49 @@ final class CharClassRepeat {
       }
     }
     return false;
+  }
+
+  private static char[] buildSmallBmpChars(int[] ranges) {
+    long count = 0;
+    for (int i = 0; i < ranges.length; i += 2) {
+      count += (long) ranges[i + 1] - ranges[i] + 1L;
+      if (count > 3) {
+        return null;
+      }
+    }
+    if (count < 2) {
+      return null;
+    }
+    char[] chars = new char[(int) count];
+    int out = 0;
+    for (int i = 0; i < ranges.length; i += 2) {
+      for (int cp = ranges[i]; cp <= ranges[i + 1]; cp++) {
+        chars[out++] = (char) cp;
+      }
+    }
+    return chars;
+  }
+
+  /**
+   * Binary-searches {@code ranges} for {@code cp}. Returns the even index {@code 2*k} of the
+   * containing interval when present, or {@code ~(2*k)} where {@code 2*k} is the insertion index of
+   * the next range above {@code cp}.
+   */
+  private static int binarySearchInterval(int[] ranges, int cp) {
+    int lo = 0;
+    int hi = (ranges.length >>> 1) - 1;
+    while (lo <= hi) {
+      int mid = (lo + hi) >>> 1;
+      int idx = mid << 1;
+      if (cp < ranges[idx]) {
+        hi = mid - 1;
+      } else if (cp > ranges[idx + 1]) {
+        lo = mid + 1;
+      } else {
+        return idx;
+      }
+    }
+    return ~(lo << 1);
   }
 
   private static boolean[] buildLowTable(int[] ranges) {
@@ -283,6 +400,9 @@ final class CharClassRepeat {
       if (len - start < min) {
         return NO_MATCH;
       }
+      if (singleCharLiteral != null) {
+        return findSingleCharString(text, len, start);
+      }
       if (singleRange) {
         return findSingleRangeString(text, len, start);
       }
@@ -314,7 +434,9 @@ final class CharClassRepeat {
         return NO_MATCH;
       }
       long res;
-      if (singleRange) {
+      if (singleCharLiteral != null) {
+        res = findSingleCharString(region.text(), limit, base + start);
+      } else if (singleRange) {
         res = findSingleRangeString(region.text(), limit, base + start);
       } else if (asciiOnly) {
         res = findAsciiBitmapString(region.text(), limit, base + start);
@@ -329,14 +451,101 @@ final class CharClassRepeat {
     return findGeneralRegion(region, start);
   }
 
+  private long findSingleCharString(String text, int limit, int from) {
+    char target = (char) rangeLo;
+    int minLen = min;
+    int maxLen = max;
+    int lastProbe = limit - minLen;
+    int litLen = singleCharLiteral.length();
+    int misses = 0;
+    int probe = from + minLen - 1;
+    while (probe < limit) {
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record();
+      }
+      if (text.charAt(probe) != target) {
+        if (probe >= lastProbe) {
+          return NO_MATCH;
+        }
+        int searchStart = probe + 1;
+        if (++misses >= GAP_SCAN_MISS_THRESHOLD && limit - searchStart >= GAP_SCAN_MIN_REMAINING) {
+          // When litLen == minLen, no full match starts in [from, searchStart), so rounding down
+          // to a 16-byte boundary (clamped to from) keeps String.indexOf aligned without finding
+          // an earlier match.
+          int alignedStart = litLen == minLen ? Math.max(from, searchStart & ~15) : searchStart;
+          return findSingleCharLiteralString(text, limit, alignedStart);
+        }
+        probe += minLen;
+        continue;
+      }
+      int floor = probe - (minLen - 1);
+      int runStart = probe;
+      while (runStart > floor) {
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record();
+        }
+        if (text.charAt(runStart - 1) != target) {
+          break;
+        }
+        runStart--;
+      }
+      int needEnd = runStart + minLen;
+      if (needEnd > limit) {
+        return NO_MATCH;
+      }
+      int end = probe + 1;
+      while (end < needEnd) {
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record();
+        }
+        if (text.charAt(end) != target) {
+          break;
+        }
+        end++;
+      }
+      if (end == needEnd) {
+        if (greedy) {
+          int maxEnd = maxLen < 0 ? limit : (int) Math.min((long) runStart + maxLen, limit);
+          while (end < maxEnd) {
+            if (WorkCounterConfig.ENABLED) {
+              WorkCounter.record();
+            }
+            if (text.charAt(end) != target) {
+              break;
+            }
+            end++;
+          }
+        }
+        return pack(runStart, end);
+      }
+      if (end >= lastProbe) {
+        return NO_MATCH;
+      }
+      int nextStart = end + 1;
+      if (++misses >= GAP_SCAN_MISS_THRESHOLD && limit - nextStart >= GAP_SCAN_MIN_REMAINING) {
+        int alignedStart = litLen == minLen ? Math.max(from, nextStart & ~15) : nextStart;
+        return findSingleCharLiteralString(text, limit, alignedStart);
+      }
+      probe = end + minLen;
+    }
+    return NO_MATCH;
+  }
+
   private long findSingleRangeString(String text, int limit, int from) {
     int lo = rangeLo;
     int span = rangeSpan;
     int minLen = min;
     int maxLen = max;
     int lastProbe = limit - minLen;
+    char[] smallSet = smallBmpChars;
+    int misses = 0;
     int probe = from + minLen - 1;
     while (probe < limit) {
+      if (smallSet == null && !WorkCounterConfig.ENABLED) {
+        while (probe < lastProbe && (char) (text.charAt(probe) - lo) > span) {
+          probe += minLen;
+        }
+      }
       if (WorkCounterConfig.ENABLED) {
         WorkCounter.record();
       }
@@ -344,9 +553,54 @@ final class CharClassRepeat {
         if (probe >= lastProbe) {
           return NO_MATCH;
         }
+        int searchStart = probe + 1;
+        if (smallSet != null
+            && ++misses >= GAP_SCAN_MISS_THRESHOLD
+            && limit - searchStart >= GAP_SCAN_MIN_REMAINING) {
+          int hit = StringInputScanner.indexOfSmallSet(text, smallSet, searchStart, limit);
+          if (WorkCounterConfig.ENABLED) {
+            WorkCounter.recordStartScan(hit < 0 ? limit - searchStart : hit - searchStart);
+          }
+          if (hit < 0 || limit - hit < minLen) {
+            return NO_MATCH;
+          }
+          int needEnd = hit + minLen;
+          int end = hit + 1;
+          while (end < needEnd) {
+            if (WorkCounterConfig.ENABLED) {
+              WorkCounter.record();
+            }
+            if ((char) (text.charAt(end) - lo) > span) {
+              break;
+            }
+            end++;
+          }
+          if (end == needEnd) {
+            if (greedy) {
+              int maxEnd = maxLen < 0 ? limit : (int) Math.min((long) hit + maxLen, limit);
+              while (end < maxEnd) {
+                if (WorkCounterConfig.ENABLED) {
+                  WorkCounter.record();
+                }
+                if ((char) (text.charAt(end) - lo) > span) {
+                  break;
+                }
+                end++;
+              }
+            }
+            return pack(hit, end);
+          }
+          if (end >= lastProbe) {
+            return NO_MATCH;
+          }
+          probe = end + minLen;
+          misses = GAP_SCAN_MISS_THRESHOLD - 1;
+          continue;
+        }
         probe += minLen;
         continue;
       }
+      misses = 0;
       int floor = probe - (minLen - 1);
       int runStart = probe;
       while (runStart > floor) {
@@ -395,12 +649,68 @@ final class CharClassRepeat {
     return NO_MATCH;
   }
 
+  private long findSingleCharLiteralString(String text, int limit, int searchStart) {
+    String lit = singleCharLiteral;
+    int litLen = lit.length();
+    int lo = rangeLo;
+    int minLen = min;
+    int maxLen = max;
+    while (limit - searchStart >= minLen) {
+      // Anchor directly on the repeated char rather than anchorOffset() (which skips non-ASCII
+      // code units); indexOf() falls back to indexOfDirect() automatically when the char is dense.
+      int hit =
+          litLen == 1
+              ? (limit == text.length()
+                  ? text.indexOf(lo, searchStart)
+                  : text.indexOf(lo, searchStart, limit))
+              : (limit == text.length()
+                  ? StringLiteralSearch.indexOf(text, lit, 0, (char) lo, searchStart)
+                  : text.indexOf(lit, searchStart, limit));
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.recordStartScan(hit < 0 ? limit - searchStart : hit - searchStart);
+      }
+      if (hit < 0 || limit - hit < minLen) {
+        return NO_MATCH;
+      }
+      int needEnd = hit + minLen;
+      int end = hit + litLen;
+      while (end < needEnd) {
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record();
+        }
+        if (text.charAt(end) != lo) {
+          break;
+        }
+        end++;
+      }
+      if (end == needEnd) {
+        if (greedy) {
+          int maxEnd = maxLen < 0 ? limit : (int) Math.min((long) hit + maxLen, limit);
+          while (end < maxEnd) {
+            if (WorkCounterConfig.ENABLED) {
+              WorkCounter.record();
+            }
+            if (text.charAt(end) != lo) {
+              break;
+            }
+            end++;
+          }
+        }
+        return pack(hit, end);
+      }
+      searchStart = end + 1;
+    }
+    return NO_MATCH;
+  }
+
   private long findAsciiBitmapString(String text, int limit, int from) {
     long b0 = bitmap0;
     long b1 = bitmap1;
     int minLen = min;
     int maxLen = max;
     int lastProbe = limit - minLen;
+    char[] smallSet = smallBmpChars;
+    int misses = 0;
     int probe = from + minLen - 1;
     while (probe < limit) {
       if (WorkCounterConfig.ENABLED) {
@@ -411,9 +721,56 @@ final class CharClassRepeat {
         if (probe >= lastProbe) {
           return NO_MATCH;
         }
+        if (smallSet != null
+            && ++misses >= GAP_SCAN_MISS_THRESHOLD
+            && limit - (probe + 1) >= GAP_SCAN_MIN_REMAINING) {
+          int searchStart = probe + 1;
+          int hit = StringInputScanner.indexOfSmallSet(text, smallSet, searchStart, limit);
+          if (WorkCounterConfig.ENABLED) {
+            WorkCounter.recordStartScan(hit < 0 ? limit - searchStart : hit - searchStart);
+          }
+          if (hit < 0 || limit - hit < minLen) {
+            return NO_MATCH;
+          }
+          int needEnd = hit + minLen;
+          int end = hit + 1;
+          while (end < needEnd) {
+            if (WorkCounterConfig.ENABLED) {
+              WorkCounter.record();
+            }
+            char next = text.charAt(end);
+            if (next >= 128 || (((next < 64 ? b0 : b1) & (1L << next)) == 0)) {
+              break;
+            }
+            end++;
+          }
+          if (end == needEnd) {
+            if (greedy) {
+              int maxEnd = maxLen < 0 ? limit : (int) Math.min((long) hit + maxLen, limit);
+              while (end < maxEnd) {
+                if (WorkCounterConfig.ENABLED) {
+                  WorkCounter.record();
+                }
+                char next = text.charAt(end);
+                if (next >= 128 || (((next < 64 ? b0 : b1) & (1L << next)) == 0)) {
+                  break;
+                }
+                end++;
+              }
+            }
+            return pack(hit, end);
+          }
+          if (end >= lastProbe) {
+            return NO_MATCH;
+          }
+          probe = end + minLen;
+          misses = GAP_SCAN_MISS_THRESHOLD - 1;
+          continue;
+        }
         probe += minLen;
         continue;
       }
+      misses = 0;
       int floor = probe - (minLen - 1);
       int runStart = probe;
       while (runStart > floor) {
@@ -469,18 +826,89 @@ final class CharClassRepeat {
     int minLen = min;
     int maxLen = max;
     int lastProbe = limit - minLen;
+    char[] smallSet = smallBmpChars;
+    int misses = 0;
+    int cacheLo = 1;
+    int cacheHi = 0;
+    boolean cacheIn = false;
     int probe = from + minLen - 1;
     while (probe < limit) {
       if (WorkCounterConfig.ENABLED) {
         WorkCounter.record();
       }
-      if (!containsBmpChar(text.charAt(probe))) {
+      char ch = text.charAt(probe);
+      boolean inClass;
+      if (ch < LOW_TABLE_LIMIT) {
+        inClass = lowTable != null ? lowTable[ch] : containsAsciiChar(ch);
+      } else if (ch >= cacheLo && ch <= cacheHi) {
+        inClass = cacheIn;
+      } else {
+        int idx = binarySearchInterval(ranges, ch);
+        if (idx >= 0) {
+          cacheLo = ranges[idx];
+          cacheHi = ranges[idx + 1];
+          cacheIn = true;
+          inClass = true;
+        } else {
+          int ins = ~idx;
+          cacheLo = ins > 0 ? ranges[ins - 1] + 1 : 0;
+          cacheHi = ins < ranges.length ? ranges[ins] - 1 : Character.MAX_CODE_POINT;
+          cacheIn = false;
+          inClass = false;
+        }
+      }
+      if (!inClass) {
         if (probe >= lastProbe) {
           return NO_MATCH;
+        }
+        if (smallSet != null
+            && ++misses >= GAP_SCAN_MISS_THRESHOLD
+            && limit - (probe + 1) >= GAP_SCAN_MIN_REMAINING) {
+          int searchStart = probe + 1;
+          int hit = StringInputScanner.indexOfSmallSet(text, smallSet, searchStart, limit);
+          if (WorkCounterConfig.ENABLED) {
+            WorkCounter.recordStartScan(hit < 0 ? limit - searchStart : hit - searchStart);
+          }
+          if (hit < 0 || limit - hit < minLen) {
+            return NO_MATCH;
+          }
+          int needEnd = hit + minLen;
+          int end = hit + 1;
+          while (end < needEnd) {
+            if (WorkCounterConfig.ENABLED) {
+              WorkCounter.record();
+            }
+            if (!containsBmpChar(text.charAt(end))) {
+              break;
+            }
+            end++;
+          }
+          if (end == needEnd) {
+            if (greedy) {
+              int maxEnd = maxLen < 0 ? limit : (int) Math.min((long) hit + maxLen, limit);
+              while (end < maxEnd) {
+                if (WorkCounterConfig.ENABLED) {
+                  WorkCounter.record();
+                }
+                if (!containsBmpChar(text.charAt(end))) {
+                  break;
+                }
+                end++;
+              }
+            }
+            return pack(hit, end);
+          }
+          if (end >= lastProbe) {
+            return NO_MATCH;
+          }
+          probe = end + minLen;
+          misses = GAP_SCAN_MISS_THRESHOLD - 1;
+          continue;
         }
         probe += minLen;
         continue;
       }
+      misses = 0;
       int floor = probe - (minLen - 1);
       int runStart = probe;
       while (runStart > floor) {
@@ -530,6 +958,11 @@ final class CharClassRepeat {
   }
 
   private long findGeneralString(String text, int start, int len) {
+    String lit = singleCharLiteral;
+    int misses = 0;
+    int cacheLo = 1;
+    int cacheHi = 0;
+    boolean cacheIn = false;
     int pos = start;
     int runStart = -1;
     int runCount = 0;
@@ -539,7 +972,29 @@ final class CharClassRepeat {
       }
       int cp = text.codePointAt(pos);
       int nextPos = pos + Character.charCount(cp);
-      if (containsCodePoint(cp)) {
+      boolean inClass;
+      if (singleRange) {
+        inClass = cp >= rangeLo && cp <= rangeLo + rangeSpan;
+      } else if (cp < LOW_TABLE_LIMIT) {
+        inClass = lowTable != null ? lowTable[cp] : containsAsciiChar((char) cp);
+      } else if (cp >= cacheLo && cp <= cacheHi) {
+        inClass = cacheIn;
+      } else {
+        int idx = binarySearchInterval(ranges, cp);
+        if (idx >= 0) {
+          cacheLo = ranges[idx];
+          cacheHi = ranges[idx + 1];
+          cacheIn = true;
+          inClass = true;
+        } else {
+          int ins = ~idx;
+          cacheLo = ins > 0 ? ranges[ins - 1] + 1 : 0;
+          cacheHi = ins < ranges.length ? ranges[ins] - 1 : Character.MAX_CODE_POINT;
+          cacheIn = false;
+          inClass = false;
+        }
+      }
+      if (inClass) {
         if (runCount == 0) {
           runStart = pos;
         }
@@ -564,14 +1019,72 @@ final class CharClassRepeat {
         }
       } else {
         runCount = 0;
+        if (lit != null
+            && ++misses >= GAP_SCAN_MISS_THRESHOLD
+            && len - nextPos >= GAP_SCAN_MIN_REMAINING) {
+          return findSingleCharLiteralGeneralString(text, len, nextPos);
+        }
       }
       pos = nextPos;
     }
     return NO_MATCH;
   }
 
+  private long findSingleCharLiteralGeneralString(String text, int len, int searchStart) {
+    String lit = singleCharLiteral;
+    int litLen = lit.length();
+    int lo = rangeLo;
+    int cpUnits = Character.charCount(lo);
+    long minUnits = (long) cpUnits * min;
+    int minLen = min;
+    int maxLen = max;
+    while (len - searchStart >= minUnits) {
+      // Anchor on the low surrogate (index 1), which varies more than the shared high surrogate;
+      // indexOf() falls back to indexOfDirect() when the anchor is dense.
+      int hit = StringLiteralSearch.indexOf(text, lit, 1, lit.charAt(1), searchStart);
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.recordStartScan(hit < 0 ? len - searchStart : hit - searchStart);
+      }
+      if (hit < 0 || len - hit < minUnits) {
+        return NO_MATCH;
+      }
+      int count = singleCharLiteralChars;
+      int end = hit + litLen;
+      while (count < minLen && end < len) {
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record();
+        }
+        if (text.codePointAt(end) != lo) {
+          break;
+        }
+        end += cpUnits;
+        count++;
+      }
+      if (count == minLen) {
+        if (greedy) {
+          while ((maxLen < 0 || count < maxLen) && end < len) {
+            if (WorkCounterConfig.ENABLED) {
+              WorkCounter.record();
+            }
+            if (text.codePointAt(end) != lo) {
+              break;
+            }
+            end += cpUnits;
+            count++;
+          }
+        }
+        return pack(hit, end);
+      }
+      searchStart = end + 1;
+    }
+    return NO_MATCH;
+  }
+
   private long findGeneralRegion(StringRegionInputScanner region, int start) {
     int len = region.length();
+    int cacheLo = 1;
+    int cacheHi = 0;
+    boolean cacheIn = false;
     int pos = start;
     int runStart = -1;
     int runCount = 0;
@@ -581,7 +1094,29 @@ final class CharClassRepeat {
       }
       int cp = region.codePointAt(pos);
       int nextPos = pos + Character.charCount(cp);
-      if (containsCodePoint(cp)) {
+      boolean inClass;
+      if (singleRange) {
+        inClass = cp >= rangeLo && cp <= rangeLo + rangeSpan;
+      } else if (cp < LOW_TABLE_LIMIT) {
+        inClass = lowTable != null ? lowTable[cp] : containsAsciiChar((char) cp);
+      } else if (cp >= cacheLo && cp <= cacheHi) {
+        inClass = cacheIn;
+      } else {
+        int idx = binarySearchInterval(ranges, cp);
+        if (idx >= 0) {
+          cacheLo = ranges[idx];
+          cacheHi = ranges[idx + 1];
+          cacheIn = true;
+          inClass = true;
+        } else {
+          int ins = ~idx;
+          cacheLo = ins > 0 ? ranges[ins - 1] + 1 : 0;
+          cacheHi = ins < ranges.length ? ranges[ins] - 1 : Character.MAX_CODE_POINT;
+          cacheIn = false;
+          inClass = false;
+        }
+      }
+      if (inClass) {
         if (runCount == 0) {
           runStart = pos;
         }
@@ -672,6 +1207,9 @@ final class CharClassRepeat {
       if (len - start < min) {
         return NO_MATCH;
       }
+      if (singleCharUtf8Literal != null) {
+        return findSingleAsciiCharUtf8(scanner, start);
+      }
       if (singleRange) {
         return findAsciiRangeUtf8(scanner, start);
       }
@@ -683,7 +1221,91 @@ final class CharClassRepeat {
       }
       return findUtf8Width2(scanner, start);
     }
+    if (len - start < (long) minUtf8BytesPerChar * min) {
+      return NO_MATCH;
+    }
     return findGeneralUtf8(scanner, start);
+  }
+
+  private long findSingleAsciiCharUtf8(Utf8InputScanner scanner, int from) {
+    byte[] bytes = scanner.bytes();
+    int offset = scanner.offset();
+    int len = scanner.length();
+    byte target = (byte) rangeLo;
+    int minLen = min;
+    int maxLen = max;
+    int lastProbe = len - minLen;
+    int litLen = singleCharUtf8Literal.length;
+    int misses = 0;
+    int probe = from + minLen - 1;
+    while (probe < len) {
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record();
+      }
+      if (bytes[offset + probe] != target) {
+        if (probe >= lastProbe) {
+          return NO_MATCH;
+        }
+        int searchStart = probe + 1;
+        if (++misses >= GAP_SCAN_MISS_THRESHOLD && len - searchStart >= GAP_SCAN_MIN_REMAINING) {
+          // Safe when litLen == minLen because [from, searchStart) contains no full match.
+          int alignedStart = litLen == minLen ? Math.max(from, searchStart & ~15) : searchStart;
+          return findSingleCharLiteralUtf8(scanner, alignedStart);
+        }
+        probe += minLen;
+        continue;
+      }
+      int floor = probe - (minLen - 1);
+      int runStart = probe;
+      while (runStart > floor) {
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record();
+        }
+        if (bytes[offset + runStart - 1] != target) {
+          break;
+        }
+        runStart--;
+      }
+      int needEnd = runStart + minLen;
+      if (needEnd > len) {
+        return NO_MATCH;
+      }
+      int end = probe + 1;
+      while (end < needEnd) {
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record();
+        }
+        if (bytes[offset + end] != target) {
+          break;
+        }
+        end++;
+      }
+      if (end == needEnd) {
+        if (greedy) {
+          int maxEnd = maxLen < 0 ? len : (int) Math.min((long) runStart + maxLen, len);
+          while (end < maxEnd) {
+            if (WorkCounterConfig.ENABLED) {
+              WorkCounter.record();
+            }
+            if (bytes[offset + end] != target) {
+              break;
+            }
+            end++;
+          }
+        }
+        return pack(runStart, end);
+      }
+      if (end >= lastProbe) {
+        return NO_MATCH;
+      }
+      int nextStart = end + 1;
+      if (++misses >= GAP_SCAN_MISS_THRESHOLD && len - nextStart >= GAP_SCAN_MIN_REMAINING) {
+        int alignedStart = litLen == minLen ? Math.max(from, nextStart & ~15) : nextStart;
+        return findSingleCharLiteralUtf8(scanner, alignedStart);
+      }
+      probe = end + minLen;
+    }
+    return NO_MATCH;
   }
 
   private long findAsciiRangeUtf8(Utf8InputScanner scanner, int from) {
@@ -695,7 +1317,7 @@ final class CharClassRepeat {
     int minLen = min;
     int maxLen = max;
     int lastProbe = len - minLen;
-    boolean canGapScan = selectiveAsciiRange && !WorkCounterConfig.ENABLED;
+    boolean canGapScan = selectiveAsciiRange || selectiveSmallAsciiSet;
     int misses = 0;
     int probe = from + minLen - 1;
     while (probe < len) {
@@ -707,16 +1329,23 @@ final class CharClassRepeat {
         if (probe >= lastProbe) {
           return NO_MATCH;
         }
+        int searchStart = probe + 1;
         if (canGapScan
-            && ++misses >= UTF8_RANGE_SCAN_MISS_THRESHOLD
-            && len - (probe + 1) >= UTF8_RANGE_SCAN_MIN_REMAINING) {
-          int hit = scanner.indexOfCodePointClass(ranges, bitmap0, bitmap1, probe + 1, len);
+            && ++misses >= GAP_SCAN_MISS_THRESHOLD
+            && len - searchStart >= GAP_SCAN_MIN_REMAINING) {
+          int hit = scanner.indexOfCodePointClass(ranges, bitmap0, bitmap1, searchStart, len);
+          if (WorkCounterConfig.ENABLED) {
+            WorkCounter.recordStartScan(hit < 0 ? len - searchStart : hit - searchStart);
+          }
           if (hit < 0 || len - hit < minLen) {
             return NO_MATCH;
           }
           int needEnd = hit + minLen;
           int end = hit + 1;
           while (end < needEnd) {
+            if (WorkCounterConfig.ENABLED) {
+              WorkCounter.record();
+            }
             byte nb = bytes[offset + end];
             if (nb < lo || nb > hi) {
               break;
@@ -727,6 +1356,9 @@ final class CharClassRepeat {
             if (greedy) {
               int maxEnd = maxLen < 0 ? len : (int) Math.min((long) hit + maxLen, len);
               while (end < maxEnd) {
+                if (WorkCounterConfig.ENABLED) {
+                  WorkCounter.record();
+                }
                 byte nb = bytes[offset + end];
                 if (nb < lo || nb > hi) {
                   break;
@@ -740,7 +1372,7 @@ final class CharClassRepeat {
             return NO_MATCH;
           }
           probe = end + minLen;
-          misses = UTF8_RANGE_SCAN_MISS_THRESHOLD - 1;
+          misses = GAP_SCAN_MISS_THRESHOLD - 1;
           continue;
         }
         probe += minLen;
@@ -807,6 +1439,8 @@ final class CharClassRepeat {
     int minLen = min;
     int maxLen = max;
     int lastProbe = len - minLen;
+    boolean canGapScan = selectiveSmallAsciiSet;
+    int misses = 0;
     int probe = from + minLen - 1;
     while (probe < len) {
       if (WorkCounterConfig.ENABLED) {
@@ -817,9 +1451,56 @@ final class CharClassRepeat {
         if (probe >= lastProbe) {
           return NO_MATCH;
         }
+        int searchStart = probe + 1;
+        if (canGapScan
+            && ++misses >= GAP_SCAN_MISS_THRESHOLD
+            && len - searchStart >= GAP_SCAN_MIN_REMAINING) {
+          int hit = scanner.indexOfCodePointClass(ranges, b0, b1, searchStart, len);
+          if (WorkCounterConfig.ENABLED) {
+            WorkCounter.recordStartScan(hit < 0 ? len - searchStart : hit - searchStart);
+          }
+          if (hit < 0 || len - hit < minLen) {
+            return NO_MATCH;
+          }
+          int needEnd = hit + minLen;
+          int end = hit + 1;
+          while (end < needEnd) {
+            if (WorkCounterConfig.ENABLED) {
+              WorkCounter.record();
+            }
+            byte nb = bytes[offset + end];
+            if (nb < 0 || (((nb < 64 ? b0 : b1) & (1L << nb)) == 0)) {
+              break;
+            }
+            end++;
+          }
+          if (end == needEnd) {
+            if (greedy) {
+              int maxEnd = maxLen < 0 ? len : (int) Math.min((long) hit + maxLen, len);
+              while (end < maxEnd) {
+                if (WorkCounterConfig.ENABLED) {
+                  WorkCounter.record();
+                }
+                byte nb = bytes[offset + end];
+                if (nb < 0 || (((nb < 64 ? b0 : b1) & (1L << nb)) == 0)) {
+                  break;
+                }
+                end++;
+              }
+            }
+            return pack(hit, end);
+          }
+          if (end >= lastProbe) {
+            return NO_MATCH;
+          }
+          probe = end + minLen;
+          misses = GAP_SCAN_MISS_THRESHOLD - 1;
+          continue;
+        }
         probe += minLen;
         continue;
       }
+      misses = 0;
       int floor = probe - (minLen - 1);
       int runStart = probe;
       while (runStart > floor) {
@@ -878,7 +1559,10 @@ final class CharClassRepeat {
     int minBytes = 2 * min;
     int stride = minBytes - 2;
     int maxPos = len - minBytes;
+    byte[] lit = singleCharUtf8Literal;
     int pos = from;
+    int asciiMisses = 0;
+    int litMisses = 0;
     while (pos <= maxPos) {
       int probe = pos + stride;
       if (WorkCounterConfig.ENABLED) {
@@ -889,16 +1573,36 @@ final class CharClassRepeat {
       int cpEnd;
       if (b < 0x80) {
         pos = probe + 1;
+        if (++asciiMisses >= GAP_SCAN_MISS_THRESHOLD && pos <= maxPos) {
+          int nextNonAscii = scanner.firstNonAscii(pos, len);
+          if (WorkCounterConfig.ENABLED) {
+            WorkCounter.recordStartScan(nextNonAscii - pos);
+          }
+          pos = nextNonAscii;
+          asciiMisses = 0;
+        }
         continue;
-      } else if (b >= 0xC2 && b <= 0xDF) {
+      }
+      asciiMisses = 0;
+      if (b >= 0xC2 && b <= 0xDF) {
         int b1 = bytes[offset + probe + 1] & 0xFF;
         if ((b1 & 0xC0) != 0x80) {
           pos = probe + 1;
+          if (lit != null
+              && ++litMisses >= GAP_SCAN_MISS_THRESHOLD
+              && len - pos >= GAP_SCAN_MIN_REMAINING) {
+            return findSingleCharLiteralUtf8(scanner, pos);
+          }
           continue;
         }
         int cp = ((b & 0x1F) << 6) | (b1 & 0x3F);
         if (!containsWidth2CodePoint(cp)) {
           pos = probe + 2;
+          if (lit != null
+              && ++litMisses >= GAP_SCAN_MISS_THRESHOLD
+              && len - pos >= GAP_SCAN_MIN_REMAINING) {
+            return findSingleCharLiteralUtf8(scanner, pos);
+          }
           continue;
         }
         lead = probe;
@@ -906,6 +1610,11 @@ final class CharClassRepeat {
       } else if ((b & 0xC0) == 0x80) {
         if (probe == pos) {
           pos = probe + 1;
+          if (lit != null
+              && ++litMisses >= GAP_SCAN_MISS_THRESHOLD
+              && len - pos >= GAP_SCAN_MIN_REMAINING) {
+            return findSingleCharLiteralUtf8(scanner, pos);
+          }
           continue;
         }
         int backLimit = Math.max(pos, probe - 3);
@@ -919,6 +1628,11 @@ final class CharClassRepeat {
             int cp = ((b0 & 0x1F) << 6) | (b & 0x3F);
             if (!containsWidth2CodePoint(cp)) {
               pos = probe + 1;
+              if (lit != null
+                  && ++litMisses >= GAP_SCAN_MISS_THRESHOLD
+                  && len - pos >= GAP_SCAN_MIN_REMAINING) {
+                return findSingleCharLiteralUtf8(scanner, pos);
+              }
               continue;
             }
             lead = candidateLead;
@@ -927,17 +1641,32 @@ final class CharClassRepeat {
             long decoded = scanner.decodeForward(candidateLead);
             int decEnd = InputScanner.position(decoded);
             pos = decEnd > probe ? decEnd : probe + 1;
+            if (lit != null
+                && ++litMisses >= GAP_SCAN_MISS_THRESHOLD
+                && len - pos >= GAP_SCAN_MIN_REMAINING) {
+              return findSingleCharLiteralUtf8(scanner, pos);
+            }
             continue;
           }
         } else {
           long decoded = scanner.decodeForward(candidateLead);
           int decEnd = InputScanner.position(decoded);
           pos = decEnd > probe ? decEnd : probe + 1;
+          if (lit != null
+              && ++litMisses >= GAP_SCAN_MISS_THRESHOLD
+              && len - pos >= GAP_SCAN_MIN_REMAINING) {
+            return findSingleCharLiteralUtf8(scanner, pos);
+          }
           continue;
         }
       } else {
         long decoded = scanner.decodeForward(probe);
         pos = InputScanner.position(decoded);
+        if (lit != null
+            && ++litMisses >= GAP_SCAN_MISS_THRESHOLD
+            && len - pos >= GAP_SCAN_MIN_REMAINING) {
+          return findSingleCharLiteralUtf8(scanner, pos);
+        }
         continue;
       }
 
@@ -1004,12 +1733,24 @@ final class CharClassRepeat {
       }
       int nb = bytes[offset + end] & 0xFF;
       pos = nb < 0x80 ? end + 1 : InputScanner.position(scanner.decodeForward(end));
+      if (lit != null
+          && ++litMisses >= GAP_SCAN_MISS_THRESHOLD
+          && len - pos >= GAP_SCAN_MIN_REMAINING) {
+        return findSingleCharLiteralUtf8(scanner, pos);
+      }
     }
     return NO_MATCH;
   }
 
   private long findGeneralUtf8(Utf8InputScanner scanner, int start) {
     int len = scanner.length();
+    long minBytes = (long) minUtf8BytesPerChar * min;
+    byte[] lit = singleCharUtf8Literal;
+    byte[] mixedPairUtf8 = mixedPairNonAsciiUtf8;
+    int misses = 0;
+    int cacheLo = 1;
+    int cacheHi = 0;
+    boolean cacheIn = false;
     int pos = start;
     int runStart = -1;
     int runCount = 0;
@@ -1021,6 +1762,36 @@ final class CharClassRepeat {
         if (WorkCounterConfig.ENABLED) {
           WorkCounter.record();
         }
+        if (nonAsciiOnly) {
+          runCount = 0;
+          if (pos + 1 < len && scanner.asciiAt(pos + 1) >= 0) {
+            if (lit != null) {
+              int nextNonAscii = scanner.firstNonAscii(pos + 1, len);
+              if (WorkCounterConfig.ENABLED) {
+                WorkCounter.recordStartScan(nextNonAscii - (pos + 1));
+              }
+              pos = nextNonAscii;
+              if (len - pos < minBytes) {
+                return NO_MATCH;
+              }
+              continue;
+            }
+            // Delegate long ASCII runs to indexOfNonAsciiClass so SWAR ASCII skipping stays in
+            // its own compilation root (independent of caller inline depth) and runs the same
+            // path in production and work-counter builds.
+            int hit = scanner.indexOfNonAsciiClass(ranges, pos, len);
+            if (hit < 0 || len - hit < minBytes) {
+              return NO_MATCH;
+            }
+            pos = hit;
+            continue;
+          }
+          pos++;
+          if (len - pos < minBytes) {
+            return NO_MATCH;
+          }
+          continue;
+        }
         cp = ascii;
         nextPos = pos + 1;
       } else {
@@ -1028,7 +1799,32 @@ final class CharClassRepeat {
         cp = InputScanner.codePoint(decoded);
         nextPos = InputScanner.position(decoded);
       }
-      if (containsCodePoint(cp)) {
+      boolean inClass;
+      if (singleRange) {
+        inClass = cp >= rangeLo && cp <= rangeLo + rangeSpan;
+      } else if (cp < LOW_TABLE_LIMIT) {
+        inClass = lowTable != null ? lowTable[cp] : containsAsciiChar((char) cp);
+      } else if (cp >= cacheLo && cp <= cacheHi) {
+        inClass = cacheIn;
+      } else {
+        int idx = binarySearchInterval(ranges, cp);
+        if (idx >= 0) {
+          cacheLo = ranges[idx];
+          cacheHi = ranges[idx + 1];
+          cacheIn = true;
+          inClass = true;
+        } else {
+          int ins = ~idx;
+          cacheLo = ins > 0 ? ranges[ins - 1] + 1 : 0;
+          cacheHi = ins < ranges.length ? ranges[ins] - 1 : Character.MAX_CODE_POINT;
+          cacheIn = false;
+          inClass = false;
+        }
+      }
+      if (inClass) {
+        if (lit == null) {
+          misses = 0;
+        }
         if (runCount == 0) {
           runStart = pos;
         }
@@ -1063,10 +1859,108 @@ final class CharClassRepeat {
         }
       } else {
         runCount = 0;
+        if (lit != null
+            && ++misses >= GAP_SCAN_MISS_THRESHOLD
+            && len - nextPos >= GAP_SCAN_MIN_REMAINING) {
+          return findSingleCharLiteralUtf8(scanner, nextPos);
+        }
+        if (mixedPairUtf8 != null
+            && ++misses >= GAP_SCAN_MISS_THRESHOLD
+            && len - nextPos >= GAP_SCAN_MIN_REMAINING) {
+          int hit = findMixedPairUtf8Candidate(scanner, nextPos, len);
+          if (WorkCounterConfig.ENABLED) {
+            WorkCounter.recordStartScan(hit < 0 ? len - nextPos : hit - nextPos);
+          }
+          if (hit < 0 || len - hit < minBytes) {
+            return NO_MATCH;
+          }
+          pos = hit;
+          continue;
+        }
       }
       pos = nextPos;
     }
     return NO_MATCH;
+  }
+
+  private int findMixedPairUtf8Candidate(Utf8InputScanner scanner, int searchStart, int len) {
+    int ascii = mixedPairAscii;
+    int first = scanner.indexOfAsciiOrNonAscii(ascii, searchStart, len);
+    if (first < 0 || scanner.asciiAt(first) == ascii) {
+      return first;
+    }
+    return scanner.indexOfMixedPair(ascii, mixedPairNonAsciiUtf8, first, len);
+  }
+
+  private long findSingleCharLiteralUtf8(Utf8InputScanner scanner, int searchStart) {
+    byte[] lit = singleCharUtf8Literal;
+    int litLen = lit.length;
+    int charBytes = litLen / singleCharUtf8Chars;
+    long minBytes = (long) charBytes * min;
+    byte[] bytes = scanner.bytes();
+    int offset = scanner.offset();
+    int len = scanner.length();
+    int minLen = min;
+    int maxLen = max;
+    while (len - searchStart >= minBytes) {
+      int hit =
+          litLen == 1
+              ? scanner.indexOfAscii(rangeLo, searchStart, len)
+              : singleCharUtf8RareByte < 0
+                  ? scanner.indexOf(lit, singleCharUtf8Failure, singleCharUtf8Shifts, searchStart)
+                  : scanner.indexOf(
+                      lit,
+                      singleCharUtf8Failure,
+                      singleCharUtf8Shifts,
+                      searchStart,
+                      singleCharUtf8RareByte);
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.recordStartScan(hit < 0 ? len - searchStart : hit - searchStart);
+      }
+      if (hit < 0 || len - hit < minBytes) {
+        return NO_MATCH;
+      }
+      int count = singleCharUtf8Chars;
+      int end = hit + litLen;
+      while (count < minLen
+          && end + charBytes <= len
+          && matchesSingleCharUtf8(bytes, offset + end, lit, charBytes)) {
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record();
+        }
+        end += charBytes;
+        count++;
+      }
+      if (count == minLen) {
+        if (greedy) {
+          while ((maxLen < 0 || count < maxLen)
+              && end + charBytes <= len
+              && matchesSingleCharUtf8(bytes, offset + end, lit, charBytes)) {
+            if (WorkCounterConfig.ENABLED) {
+              WorkCounter.record();
+            }
+            end += charBytes;
+            count++;
+          }
+        }
+        return pack(hit, end);
+      }
+      searchStart = end + 1;
+    }
+    return NO_MATCH;
+  }
+
+  private static boolean matchesSingleCharUtf8(byte[] bytes, int pos, byte[] lit, int charBytes) {
+    return switch (charBytes) {
+      case 1 -> bytes[pos] == lit[0];
+      case 2 -> bytes[pos] == lit[0] && bytes[pos + 1] == lit[1];
+      case 3 -> bytes[pos] == lit[0] && bytes[pos + 1] == lit[1] && bytes[pos + 2] == lit[2];
+      default ->
+          bytes[pos] == lit[0]
+              && bytes[pos + 1] == lit[1]
+              && bytes[pos + 2] == lit[2]
+              && bytes[pos + 3] == lit[3];
+    };
   }
 
   private long matchGreedyFromUtf8(Utf8InputScanner scanner, int start) {
@@ -1201,6 +2095,9 @@ final class CharClassRepeat {
         }
       }
       return true;
+    }
+    if (len < (long) minUtf8BytesPerChar * min) {
+      return false;
     }
     int count = 0;
     int pos = 0;
@@ -1394,6 +2291,9 @@ final class CharClassRepeat {
         end++;
       }
       return end >= min ? end : -1;
+    }
+    if (len < (long) minUtf8BytesPerChar * min) {
+      return -1;
     }
     int targetMax = greedy ? max : min;
     int pos = 0;

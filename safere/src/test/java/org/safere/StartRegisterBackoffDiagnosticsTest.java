@@ -96,6 +96,23 @@ class StartRegisterBackoffDiagnosticsTest {
         });
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void uninterruptedAsciiRangeStartsBackOffToReverseDfa(boolean utf8) {
+    String input = ("A".repeat(256) + "aaaa ").repeat(20);
+    Pattern pattern = Pattern.compile("[A-Z][a-z]{4,}");
+    List<OperationDiagnostics> events = recordDiagnostics();
+
+    assertThat(countFinds(pattern, input, utf8)).isEqualTo(20);
+    assertThat(events).hasSize(21);
+    assertThat(events.getFirst().reverseDfaSearchCount()).isZero();
+    assertThat(events.subList(10, 20))
+        .allSatisfy(event -> {
+          assertThat(event.forwardDfaSearchCount()).isEqualTo(1);
+          assertThat(event.reverseDfaSearchCount()).isEqualTo(1);
+        });
+  }
+
   @Test
   void denseWordSearchesStayOnStartRegister() {
     String ascii = "The quick brown fox jumps over the lazy dog ".repeat(10);

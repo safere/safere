@@ -2803,15 +2803,32 @@ final class Dfa {
       }
       int sId = s.id * numClasses;
       if (breakOnAcceleratedState) {
-        while (pos < limit) {
-          int ch = lowAt(stringText, text, pos);
-          if (ch < 0) {
-            break;
-          }
-          int cls = lowClassMap[ch];
-          int nsId = transitions[sId + cls];
-          if (nsId == 0) {
-            break;
+        int nonAccelSelfLoopRow = -1;
+        accelLoop:
+        while (true) {
+          int cls;
+          int nsId;
+          while (true) {
+            if (pos >= limit) {
+              break accelLoop;
+            }
+            int ch = lowAt(stringText, text, pos);
+            if (ch < 0) {
+              break accelLoop;
+            }
+            cls = lowClassMap[ch];
+            nsId = transitions[sId + cls];
+            if (nsId == 0) {
+              break accelLoop;
+            }
+            if (nsId < 0 || (nsId == sId && sId != nonAccelSelfLoopRow)) {
+              break;
+            }
+            if (WorkCounterConfig.ENABLED) {
+              WorkCounter.recordForwardDfaStep();
+            }
+            sId = nsId;
+            pos++;
           }
           if (WorkCounterConfig.ENABLED) {
             WorkCounter.recordForwardDfaStep();
@@ -2844,11 +2861,13 @@ final class Dfa {
               break;
             }
           }
-          if (nsId == sId && isAcceleratedState[stateId(sId)]) {
-            sId = nsId;
-            pos++;
-            hitAcceleratedState = true;
-            break;
+          if (nsId == sId) {
+            if (isAcceleratedState[stateId(sId)]) {
+              pos++;
+              hitAcceleratedState = true;
+              break;
+            }
+            nonAccelSelfLoopRow = sId;
           }
           sId = nsId;
           pos++;

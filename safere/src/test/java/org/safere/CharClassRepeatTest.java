@@ -454,6 +454,327 @@ class CharClassRepeatTest {
     assertThat(utf8Work.quarantines()).isGreaterThan(0);
   }
 
+  @Test
+  void nonAsciiUtf8RepeatsHandleAllAsciiMissAndLateMatchesAfterLongAsciiPrefix() {
+    String prefix = "The quick brown fox jumps over the lazy dog. ".repeat(512);
+    String[][] cases = {
+      {"[\u4e00-\u9fa5]{3,}", "\u4e00\u4e8c", "\u4e00\u4e8c\u4e09\u56db"},
+      {"[\u4e00-\u9fa5]{3,5}?", "\u4e00\u4e8c", "\u4e00\u4e8c\u4e09\u56db"},
+      {"[а-яА-Я]{2,5}", "а", "привет"},
+      {"[а-яА-Я]{8,13}", "дом", "воспоминание"},
+      {"[\\x{1F600}-\\x{1F64F}]{2,}", "\uD83D\uDE00", "\uD83D\uDE00\uD83D\uDE01\uD83D\uDE02"}
+    };
+    for (String[] tc : cases) {
+      String regex = tc[0];
+      String decoy = tc[1];
+      String hit = tc[2];
+      Pattern fast = Pattern.compile(regex);
+      Pattern slow =
+          Pattern.compile(
+              regex, 0, EnginePathOptions.builder().charClassMatchFastPaths(false).build());
+      assertThat(fast.matchDescriptor().charClassRepeat()).isNotNull();
+
+      // All-ASCII miss.
+      assertUtf8Parity(regex, fast, slow, prefix);
+      assertThat(fast.matcher(Utf8Input.trusted(prefix.getBytes(UTF_8))).find()).isFalse();
+
+      // First match after a long ASCII prefix (plus a short non-matching non-ASCII decoy).
+      String lateMatch = prefix + hit + " tail";
+      assertUtf8Parity(regex, fast, slow, lateMatch);
+      Utf8Matcher m = fast.matcher(Utf8Input.trusted(lateMatch.getBytes(UTF_8)));
+      assertThat(m.find()).isTrue();
+      assertThat(m.start()).isEqualTo(prefix.getBytes(UTF_8).length);
+
+      String afterDecoy = prefix + decoy + prefix + hit;
+      assertUtf8Parity(regex, fast, slow, afterDecoy);
+      Utf8Matcher dm = fast.matcher(Utf8Input.trusted(afterDecoy.getBytes(UTF_8)));
+      assertThat(dm.find()).isTrue();
+      assertThat(dm.start()).isEqualTo((prefix + decoy + prefix).getBytes(UTF_8).length);
+    }
+
+    // Malformed UTF-8 bytes decode to U+FFFD in 1 byte; classes including U+FFFD must still match.
+    Pattern includesReplacement = Pattern.compile("[\\u0800-\\uFFFF]{3,}");
+    Pattern slowReplacement =
+        Pattern.compile(
+            "[\\u0800-\\uFFFF]{3,}",
+            0,
+            EnginePathOptions.builder().charClassMatchFastPaths(false).build());
+    byte[] malformedThree = new byte[] {(byte) 0x80, (byte) 0x80, (byte) 0x80};
+    Utf8Matcher fastMal = includesReplacement.matcher(Utf8Input.trusted(malformedThree));
+    Utf8Matcher slowMal = slowReplacement.matcher(Utf8Input.trusted(malformedThree));
+    assertThat(fastMal.find()).isTrue().isEqualTo(slowMal.find());
+    assertThat(fastMal.start()).isZero();
+    assertThat(fastMal.end()).isEqualTo(3);
+    assertThat(includesReplacement.matcher(Utf8Input.trusted(malformedThree)).matches()).isTrue();
+    assertThat(includesReplacement.matcher(Utf8Input.trusted(malformedThree)).lookingAt()).isTrue();
+  }
+
+  @Test
+  @Tag("work-counter")
+  void nonAsciiUtf8RepeatsSkipAsciiPrefixesInBulk() {
+    String prefix = "The quick brown fox jumps over the lazy dog. ".repeat(512);
+    byte[] asciiBytes = prefix.getBytes(UTF_8);
+    int prefixLen = asciiBytes.length;
+
+    for (String[] tc :
+        new String[][] {
+          {"[\u4e00-\u9fa5]{3,}", "\u4e00\u4e8c\u4e09\u56db"},
+          {"[а-яА-Я]{2,5}", "приве"},
+          {"[а-яА-Я]{8,13}", "воспоминание"},
+          {"[\\x{1F600}-\\x{1F64F}]{2,}", "\uD83D\uDE00\uD83D\uDE01"}
+        }) {
+      Pattern pattern = Pattern.compile(tc[0]);
+      String match = tc[1];
+
+      // All-ASCII miss skips nearly the whole buffer via bulk scan with minimal scalar units.
+      WorkCounter.Breakdown missWork =
+          WorkCounter.countAllForTesting(() -> {
+            Utf8Matcher m = pattern.matcher(Utf8Input.trusted(asciiBytes));
+            assertThat(m.find()).isFalse();
+          });
+      assertThat(missWork.startScanCalls()).as("miss startScanCalls %s", tc[0]).isPositive();
+      assertThat(missWork.startSkippedUnits())
+          .as("miss startSkippedUnits %s", tc[0])
+          .isGreaterThan(prefixLen * 9L / 10);
+      assertThat(missWork.units()).as("miss scalar units %s", tc[0]).isLessThan(128L);
+
+      // Late match after long ASCII prefix finds the exact byte offset via bulk skip.
+      byte[] lateBytes = (prefix + match).getBytes(UTF_8);
+      WorkCounter.Breakdown lateWork =
+          WorkCounter.countAllForTesting(() -> {
+            Utf8Matcher m = pattern.matcher(Utf8Input.trusted(lateBytes));
+            assertThat(m.find()).isTrue();
+            assertThat(m.start()).isEqualTo(prefixLen);
+            assertThat(m.end()).isEqualTo(lateBytes.length);
+            assertThat(m.find()).isFalse();
+          });
+      assertThat(lateWork.startScanCalls()).as("late startScanCalls %s", tc[0]).isPositive();
+      assertThat(lateWork.startSkippedUnits())
+          .as("late startSkippedUnits %s", tc[0])
+          .isGreaterThan(prefixLen * 9L / 10);
+      assertThat(lateWork.units()).as("late scalar units %s", tc[0]).isLessThan(128L);
+    }
+  }
+
+  @Test
+  void singleCharAndSmallSetRepeatsMatchJdkAndUtf8Parity() {
+    String prose = "The quick brown fox jumps over the lazy dog. ".repeat(64);
+    String[] patterns = {
+      "\u2014{2,}",
+      "[\u2014\u2013]{2,}",
+      "\u4e00{2,}",
+      "#{1,6}",
+      "\u00e9{2,}",
+      "[<>]{1,2}",
+      "={3,}",
+      "(={3,})",
+      "={2,5}",
+      "={20,}",
+      " {2,}",
+      "\n{2,}",
+      "[,;]{2,}",
+      "[ab]{2,}",
+      "(?i)a{3,6}",
+      "[-\u2013]{3,}",
+      "[-\u2014]{2,}",
+      "[\"\u201d]{2,}",
+      "[a\u4e00]{2,}",
+      "[.\u2026]{2,}",
+      "[a\uD83D\uDE00]{2,}",
+      "\uD83D\uDE00{2,}",
+      "\uD83D\uDE00{20,}"
+    };
+    String[] inputs = {
+      prose,
+      prose + "\u2014\u2014" + prose + "\u2013\u2014\u2013 tail",
+      "a=b;c=d,".repeat(64) + "===" + "x=y".repeat(64) + "=".repeat(19) + "z" + "=".repeat(22),
+      "The quick brown fox   jumps  over   a\n\n\nlazy dog,, ;; <> <<>> aAaA abba ### #######",
+      "\u8fd9\u662f\u4e00\u4e2a\u6d4b\u8bd5".repeat(40)
+          + "\u4e00\u4e00\u4e00"
+          + "caf\u00e9 ".repeat(40)
+          + "\u00e9\u00e9\u00e9",
+      prose
+          + "\uD83D\uDE00x".repeat(32)
+          + "\uD83D\uDE00".repeat(19)
+          + "x"
+          + "\uD83D\uDE00".repeat(21),
+      "-\u2014-\u2014".repeat(16)
+          + "-a".repeat(32)
+          + "\u043f\u0440\u0438\u0432\u0435\u0442 ".repeat(32)
+          + "-\u2013-"
+          + "\u8fd9\u662f\u6d4b\u8bd5".repeat(32)
+          + "\"\u201d\" a\u4e00a .\u2026. a\uD83D\uDE00a"
+    };
+    for (String regex : patterns) {
+      Pattern fast = Pattern.compile(regex);
+      Pattern slow =
+          Pattern.compile(
+              regex, 0, EnginePathOptions.builder().charClassMatchFastPaths(false).build());
+      java.util.regex.Pattern jdk = java.util.regex.Pattern.compile(regex);
+      assertThat(fast.matchDescriptor().charClassRepeat()).as("extracted %s", regex).isNotNull();
+      for (String input : inputs) {
+        assertFindAllEqual(regex, fast, jdk, input);
+        assertUtf8Parity(regex, fast, slow, input);
+        assertThat(fast.find(Utf8Input.trusted(input.getBytes(UTF_8))))
+            .as("Pattern.find(Utf8Input) %s", regex)
+            .isEqualTo(jdk.matcher(input).find());
+        if (input.length() > 40) {
+          int rStart = 11;
+          int rEnd = input.length() - 9;
+          Matcher sm = fast.matcher(input).region(rStart, rEnd);
+          java.util.regex.Matcher jm = jdk.matcher(input).region(rStart, rEnd);
+          while (true) {
+            boolean sf = sm.find();
+            boolean jf = jm.find();
+            assertThat(sf).as("region find %s", regex).isEqualTo(jf);
+            if (!jf) {
+              break;
+            }
+            assertGroupsEqual(sm, jm);
+          }
+        }
+      }
+    }
+
+    // Verify replaceAll leaves appendTail state consistent with JDK (including trailing text).
+    String repInput = "head === middle ==== tail";
+    Pattern eqPat = Pattern.compile("={3,}");
+    java.util.regex.Pattern jdkEq = java.util.regex.Pattern.compile("={3,}");
+    Matcher sm = eqPat.matcher(repInput);
+    java.util.regex.Matcher jm = jdkEq.matcher(repInput);
+    assertThat(sm.replaceAll("X")).isEqualTo(jm.replaceAll("X"));
+    assertThat(sm.appendTail(new StringBuilder()).toString())
+        .isEqualTo(jm.appendTail(new StringBuilder()).toString());
+  }
+
+  @Test
+  void largeUnicodeClassRepeatsWithIntervalCacheMatchJdkAndUtf8() {
+    String cjk =
+        "\u8fd9\u662f\u4e00\u4e2a\u4e2d\u6587\u6d4b\u8bd5\u53e5\u5b50\uff0c\u4e0d\u5305\u542b\u4efb\u4f55\u963f\u62c9\u4f2f\u6570\u5b57\u3002"
+            + " ";
+    String[] inputs = {
+      cjk.repeat(40),
+      cjk + "12345" + cjk + "---!!!" + cjk + "\uD83D\uDE00\uD83D\uDE01\uD83D\uDE02" + cjk,
+      "abc 123 --- \u4e00\u4e8c\u4e09 !!! 456"
+    };
+    for (String regex :
+        new String[] {"\\P{L}{3,}", "[^\\p{L}\\p{N}]{3,}", "\\p{L}{2,}", "\\P{L}{2,4}?"}) {
+      Pattern fast = Pattern.compile(regex);
+      Pattern slow =
+          Pattern.compile(
+              regex, 0, EnginePathOptions.builder().charClassMatchFastPaths(false).build());
+      java.util.regex.Pattern jdk = java.util.regex.Pattern.compile(regex);
+      assertThat(fast.matchDescriptor().charClassRepeat()).as("extracted %s", regex).isNotNull();
+      for (String input : inputs) {
+        assertFindAllEqual(regex, fast, jdk, input);
+        assertUtf8Parity(regex, fast, slow, input);
+        assertMatchesAndLookingAtEqual(regex, fast, jdk, input);
+      }
+    }
+  }
+
+  @Test
+  void patternFindUtf8MatchesUtf8MatcherIncludingMalformedReplacementChar() {
+    Pattern pattern = Pattern.compile("[\\ufffd]{2,}?");
+    byte[] malformed = new byte[] {(byte) 0xE2, (byte) 0xE4, (byte) 0xAA};
+    Utf8Input input = Utf8Input.trusted(malformed);
+    Utf8Matcher matcher = pattern.matcher(input);
+    boolean matcherFound = matcher.find();
+    assertThat(pattern.find(input)).isEqualTo(matcherFound);
+    assertThat(matcherFound).isTrue();
+    assertThat(matcher.start()).isZero();
+    assertThat(matcher.end()).isEqualTo(2);
+  }
+
+  @Test
+  @Tag("work-counter")
+  void singleCharAndSmallSetGapScansStayLinearAndActivateInBulk() {
+    String prose = "The quick brown fox jumps over the lazy dog. ".repeat(256);
+    byte[] proseUtf8 = prose.getBytes(UTF_8);
+
+    // Absent single-char, small-set, and selective-range patterns activate bulk gap scans.
+    for (String regex :
+        new String[] {
+          "\u2014{2,}",
+          "[\u2014\u2013]{2,}",
+          "[-\u2014]{2,}",
+          "[a\u4e00]{2,}",
+          "#{1,6}",
+          "={3,}",
+          "[<>]{1,2}",
+          "[,;]{2,}",
+          "[0-9]{4,}"
+        }) {
+      Pattern pattern = Pattern.compile(regex);
+      WorkCounter.Breakdown strWork =
+          WorkCounter.countAllForTesting(() -> {
+            assertThat(pattern.matcher(prose).find()).isFalse();
+          });
+      if (!regex.equals("[0-9]{4,}")) {
+        assertThat(strWork.startScanCalls()).as("String startScanCalls %s", regex).isPositive();
+      }
+      assertThat(strWork.units())
+          .as("String linear units %s", regex)
+          .isLessThanOrEqualTo(prose.length() * 3L);
+
+      WorkCounter.Breakdown utf8Work =
+          WorkCounter.countAllForTesting(() -> {
+            assertThat(pattern.matcher(Utf8Input.trusted(proseUtf8)).find()).isFalse();
+          });
+      assertThat(utf8Work.startScanCalls()).as("UTF-8 startScanCalls %s", regex).isPositive();
+      assertThat(utf8Work.units())
+          .as("UTF-8 linear units %s", regex)
+          .isLessThanOrEqualTo(proseUtf8.length * 3L);
+    }
+
+    // Adversarial near-matches (min > MAX_SINGLE_CHAR_LITERAL_REPS and periodic singletons) stay
+    // linear.
+    String nearLong = ("=".repeat(19) + "x").repeat(200);
+    Pattern longEq = Pattern.compile("={20,}");
+    long strNearWork =
+        WorkCounter.countForTesting(() -> {
+          assertThat(longEq.matcher(nearLong).find()).isFalse();
+        });
+    assertThat(strNearWork).isLessThanOrEqualTo(nearLong.length() * 2L);
+
+    byte[] nearLongUtf8 = nearLong.getBytes(UTF_8);
+    long utf8NearWork =
+        WorkCounter.countForTesting(() -> {
+          assertThat(longEq.matcher(Utf8Input.trusted(nearLongUtf8)).find()).isFalse();
+        });
+    assertThat(utf8NearWork).isLessThanOrEqualTo(nearLongUtf8.length * 2L);
+
+    String periodicSingle = "x=y".repeat(2000);
+    Pattern eq2 = Pattern.compile("={2,5}");
+    WorkCounter.Breakdown periodicStr =
+        WorkCounter.countAllForTesting(() -> {
+          assertThat(eq2.matcher(periodicSingle).find()).isFalse();
+        });
+    assertThat(periodicStr.startScanCalls()).isPositive();
+    assertThat(periodicStr.units()).isLessThanOrEqualTo(periodicSingle.length() * 2L);
+
+    byte[] periodicUtf8 = periodicSingle.getBytes(UTF_8);
+    WorkCounter.Breakdown periodicBytes =
+        WorkCounter.countAllForTesting(() -> {
+          assertThat(eq2.matcher(Utf8Input.trusted(periodicUtf8)).find()).isFalse();
+        });
+    assertThat(periodicBytes.startScanCalls()).isPositive();
+    assertThat(periodicBytes.units()).isLessThanOrEqualTo(periodicUtf8.length * 2L);
+
+    // Mixed ASCII + non-ASCII pair on non-ASCII UTF-8 text activates indexOfMixedPair bulk scan.
+    byte[] cjkUtf8 =
+        "\u8fd9\u662f\u4e00\u4e2a\u4e2d\u6587\u6d4b\u8bd5\u53e5\u5b50\u3002"
+            .repeat(128)
+            .getBytes(UTF_8);
+    Pattern mixedDash = Pattern.compile("[-\u2014]{2,}");
+    WorkCounter.Breakdown mixedCjkWork =
+        WorkCounter.countAllForTesting(() -> {
+          assertThat(mixedDash.matcher(Utf8Input.trusted(cjkUtf8)).find()).isFalse();
+        });
+    assertThat(mixedCjkWork.startScanCalls()).isPositive();
+    assertThat(mixedCjkWork.units()).isLessThanOrEqualTo(cjkUtf8.length * 2L);
+  }
+
   private static void assertMatchesAndLookingAtEqual(
       String regex, Pattern safe, java.util.regex.Pattern jdk, String input) {
     Matcher sm = safe.matcher(input);

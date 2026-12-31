@@ -562,6 +562,66 @@ final class Utf8InputScanner extends ByteSwarScan implements InputScanner {
     return true;
   }
 
+  /**
+   * Returns the index of the first non-ASCII byte in {@code [start, limit)}, or {@code min(length,
+   * limit)} if every byte in the range is ASCII.
+   */
+  int firstNonAscii(int start, int limit) {
+    int position = Math.max(0, start);
+    int scanLen = Math.min(length, limit);
+    if (position >= scanLen) {
+      return scanLen;
+    }
+    return ByteSwarScan.firstNonAscii(bytes, offset, scanLen, position);
+  }
+
+  /**
+   * Returns the byte offset of the first code point matching {@code ranges} (which must contain no
+   * ASCII code points) in {@code [start, limit)}, or {@code -1}. Skips contiguous ASCII runs in
+   * 8-byte SWAR words in both production and work-counter builds so tests observe the same path.
+   */
+  int indexOfNonAsciiClass(int[] ranges, int start, int limit) {
+    int position = Math.max(0, start);
+    int scanLen = Math.min(length, limit);
+    if (position >= scanLen) {
+      return -1;
+    }
+    int wordEnd = scanLen - Long.BYTES;
+    while (position < scanLen) {
+      if (position <= wordEnd) {
+        long word = (long) LONG_VIEW.get(bytes, offset + position);
+        if ((word & BYTE_HIGH_BITS) == 0) {
+          int skipStart = position;
+          position += Long.BYTES;
+          while (position <= wordEnd
+              && ((long) LONG_VIEW.get(bytes, offset + position) & BYTE_HIGH_BITS) == 0) {
+            position += Long.BYTES;
+          }
+          if (WorkCounterConfig.ENABLED) {
+            WorkCounter.recordStartScan(position - skipStart);
+          }
+          continue;
+        }
+      }
+      int value = unsignedByteAt(position);
+      if (value < 0x80) {
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record();
+        }
+        position++;
+        continue;
+      }
+      int codePointPosition = position;
+      long decoded = decodeForward(position);
+      int codePoint = InputScanner.codePoint(decoded);
+      position = InputScanner.position(decoded);
+      if (InputScanner.classContains(ranges, 0, 0, codePoint)) {
+        return codePointPosition < scanLen ? codePointPosition : -1;
+      }
+    }
+    return -1;
+  }
+
   private int indexOfNonAsciiCodePointClass(int[] ranges, int start, int scanLen) {
     int position = start;
     int wordEnd = scanLen - Long.BYTES;

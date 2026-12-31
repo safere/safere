@@ -194,6 +194,25 @@ class ByteSwarScanTest {
     }
   }
 
+  @Test
+  void firstNonAsciiSearchHonorsTheStartAndLimit() {
+    for (int offset = 0; offset < Long.BYTES; offset++) {
+      for (int length : new int[] {0, 1, 7, 8, 9, 31, 32, 33, 40, 63, 64, 65, 128, 255}) {
+        int start = 5;
+        int limit = start + length;
+        byte[] storage = new byte[offset + limit + Long.BYTES];
+        Arrays.fill(storage, (byte) 0xC3);
+        Arrays.fill(storage, offset + start, offset + limit, (byte) 'a');
+        assertThat(ByteSwarScan.firstNonAscii(storage, offset, limit, start)).isEqualTo(limit);
+        for (int hit = start; hit < limit; hit++) {
+          storage[offset + hit] = (byte) 0xE4;
+          assertThat(ByteSwarScan.firstNonAscii(storage, offset, limit, start)).isEqualTo(hit);
+          storage[offset + hit] = 'a';
+        }
+      }
+    }
+  }
+
   private static int scan(byte[] storage, int offset, int length, byte[] triple, int start) {
     if ((triple[0] | triple[1] | triple[2]) >= 0) {
       return new Utf8InputScanner(storage, offset, length)
