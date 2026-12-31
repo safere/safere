@@ -404,7 +404,9 @@ final class CharClassRepeat {
         return findSingleCharString(text, len, start);
       }
       if (singleRange) {
-        return findSingleRangeString(text, len, start);
+        return smallBmpChars != null
+            ? findSingleRangeSmallSetString(text, len, start)
+            : findSingleRangeString(text, len, start);
       }
       if (asciiOnly) {
         return findAsciiBitmapString(text, len, start);
@@ -437,7 +439,10 @@ final class CharClassRepeat {
       if (singleCharLiteral != null) {
         res = findSingleCharString(region.text(), limit, base + start);
       } else if (singleRange) {
-        res = findSingleRangeString(region.text(), limit, base + start);
+        res =
+            smallBmpChars != null
+                ? findSingleRangeSmallSetString(region.text(), limit, base + start)
+                : findSingleRangeString(region.text(), limit, base + start);
       } else if (asciiOnly) {
         res = findAsciiBitmapString(region.text(), limit, base + start);
       } else {
@@ -537,15 +542,76 @@ final class CharClassRepeat {
     int minLen = min;
     int maxLen = max;
     int lastProbe = limit - minLen;
+    int probe = from + minLen - 1;
+    while (probe < limit) {
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record();
+      }
+      if ((char) (text.charAt(probe) - lo) > span) {
+        if (probe >= lastProbe) {
+          return NO_MATCH;
+        }
+        probe += minLen;
+        continue;
+      }
+      int floor = probe - (minLen - 1);
+      int runStart = probe;
+      while (runStart > floor) {
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record();
+        }
+        if ((char) (text.charAt(runStart - 1) - lo) > span) {
+          break;
+        }
+        runStart--;
+      }
+      int needEnd = runStart + minLen;
+      if (needEnd > limit) {
+        return NO_MATCH;
+      }
+      int end = probe + 1;
+      while (end < needEnd) {
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record();
+        }
+        if ((char) (text.charAt(end) - lo) > span) {
+          break;
+        }
+        end++;
+      }
+      if (end == needEnd) {
+        if (greedy) {
+          int maxEnd = maxLen < 0 ? limit : (int) Math.min((long) runStart + maxLen, limit);
+          while (end < maxEnd) {
+            if (WorkCounterConfig.ENABLED) {
+              WorkCounter.record();
+            }
+            if ((char) (text.charAt(end) - lo) > span) {
+              break;
+            }
+            end++;
+          }
+        }
+        return pack(runStart, end);
+      }
+      if (end >= lastProbe) {
+        return NO_MATCH;
+      }
+      probe = end + minLen;
+    }
+    return NO_MATCH;
+  }
+
+  private long findSingleRangeSmallSetString(String text, int limit, int from) {
+    int lo = rangeLo;
+    int span = rangeSpan;
+    int minLen = min;
+    int maxLen = max;
+    int lastProbe = limit - minLen;
     char[] smallSet = smallBmpChars;
     int misses = 0;
     int probe = from + minLen - 1;
     while (probe < limit) {
-      if (smallSet == null && !WorkCounterConfig.ENABLED) {
-        while (probe < lastProbe && (char) (text.charAt(probe) - lo) > span) {
-          probe += minLen;
-        }
-      }
       if (WorkCounterConfig.ENABLED) {
         WorkCounter.record();
       }
@@ -554,9 +620,7 @@ final class CharClassRepeat {
           return NO_MATCH;
         }
         int searchStart = probe + 1;
-        if (smallSet != null
-            && ++misses >= GAP_SCAN_MISS_THRESHOLD
-            && limit - searchStart >= GAP_SCAN_MIN_REMAINING) {
+        if (++misses >= GAP_SCAN_MISS_THRESHOLD && limit - searchStart >= GAP_SCAN_MIN_REMAINING) {
           int hit = StringInputScanner.indexOfSmallSet(text, smallSet, searchStart, limit);
           if (WorkCounterConfig.ENABLED) {
             WorkCounter.recordStartScan(hit < 0 ? limit - searchStart : hit - searchStart);
