@@ -110,8 +110,9 @@ auditable explanation. A workload cannot combine `trialExclusions` with
 ## Pattern profiles
 
 All workload patterns use Java regex syntax as their canonical representation.
-When another regex dialect needs different syntax for the same semantics,
-the pattern definition declares an exact alternate inline:
+Follow the [cross-engine benchmark policy](PERFORMANCE_GUIDE.md#cross-engine-benchmark-policy)
+when selecting translations or exclusions. The existing schema stores exact
+translations inline pending migration to central rules:
 
 ```json
 {
