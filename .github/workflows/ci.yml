@@ -621,6 +621,13 @@ jobs:
     steps: &cpp-smoke-steps
       - uses: actions/checkout@v7.0.1
 
+      # Reuse the macOS runner to exercise empty arrays under Bash 3.2 with set -u.
+      - name: Test Java benchmark wrappers with macOS system Bash
+        if: runner.os == 'macOS'
+        env:
+          SAFERE_BENCHMARK_TEST_BASH: /bin/bash
+        run: ./tools/machine-run -- python3 safere-benchmarks/scripts/test_benchmark_providers.py
+
       - name: Set up production JDK
         uses: actions/setup-java@v6.3.0
         with:

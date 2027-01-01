@@ -31,7 +31,10 @@ if "org.safere.benchmark.CrossEngineBenchmarkPlan" in args and "cold-start" in a
     print("No cross-engine trials for cold-start", file=sys.stderr)
     sys.exit(1)
 if "org.safere.benchmark.BenchmarkCollectionPlan" in args and "runner-arguments" in args:
-    print('-jar\\n"benchmark.jar"')
+    if os.environ.get("FAIL_RUNNER_ARGUMENTS"):
+        sys.exit(17)
+    # Echo the override names through the argument file read by the JMH stub.
+    print(json.dumps(args[args.index("runner-arguments") + 3:]))
 elif "org.safere.benchmark.BenchmarkCollectionPlan" in args and "declared-runner-arguments" in args:
     index = args.index("declared-runner-arguments")
     vector = any("scanProvider=vector" in arg for arg in args)
@@ -51,7 +54,8 @@ elif "org.safere.benchmark.BenchmarkCollectionPlan" in args:
 
 
 class BenchmarkProviderRunnerTest(unittest.TestCase):
-    def run_wrapper(self, wrapper, fail_vector=False, arguments=None, investigation=None):
+    def run_wrapper(self, wrapper, fail_vector=False, arguments=None, investigation=None,
+                    fail_runner_arguments=False):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             shutil.copyfile(ROOT / wrapper, root / wrapper)
@@ -78,6 +82,8 @@ class BenchmarkProviderRunnerTest(unittest.TestCase):
             env["SAFERE_MACHINE_LOCK_FILE"] = str(root / "machine.lock")
             if fail_vector:
                 env["FAIL_VECTOR"] = "1"
+            if fail_runner_arguments:
+                env["FAIL_RUNNER_ARGUMENTS"] = "1"
             result = subprocess.run([os.environ.get("SAFERE_BENCHMARK_TEST_BASH", "/bin/bash"),
                                      str(root / wrapper)] +
                                     (arguments or ["--smoke", "--declared"]),
@@ -86,6 +92,36 @@ class BenchmarkProviderRunnerTest(unittest.TestCase):
                      if calls_file.exists() else [])
             measurements = [call for call in calls if "-jvmArgs" in call["args"]]
             return result, measurements
+
+    def test_generated_arguments_forward_only_overridden_parameter_names(self):
+        for wrapper in ["run-java-benchmarks.sh", "run-java-memory-benchmarks.sh"]:
+            for selection, expected in [
+                (["ExampleBenchmark.standard"], []),
+                (["ExampleBenchmark.standard", "--", "-rf", "json"], []),
+                (["ExampleBenchmark.standard", "--", "-p", "first=a", "-p", "second=b"],
+                 ["first", "second"]),
+            ]:
+                with self.subTest(wrapper=wrapper, selection=selection):
+                    result, measurements = self.run_wrapper(
+                        wrapper, arguments=["--smoke"] + selection)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(len(measurements), 1, result.stderr)
+                    self.assertEqual(json.loads(measurements[0]["argument_file"]), expected)
+
+    def test_default_timing_selection_runs_without_overrides(self):
+        result, measurements = self.run_wrapper("run-java-benchmarks.sh", arguments=["--smoke"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(measurements), 1, result.stderr)
+        self.assertEqual(json.loads(measurements[0]["argument_file"]), [])
+
+    def test_argument_generation_failure_stops_before_measurement(self):
+        for wrapper in ["run-java-benchmarks.sh", "run-java-memory-benchmarks.sh"]:
+            with self.subTest(wrapper=wrapper):
+                result, measurements = self.run_wrapper(
+                    wrapper, arguments=["--smoke", "ExampleBenchmark.standard"],
+                    fail_runner_arguments=True)
+                self.assertEqual(result.returncode, 17, result.stderr)
+                self.assertEqual(measurements, [])
 
     def test_investigation_selection_is_explicit_and_uses_separate_inputs(self):
         result, measurements = self.run_wrapper("run-java-benchmarks.sh", arguments=[
