@@ -850,12 +850,14 @@ class MultiLiteralAccelerationTest {
       starts.add(start);
       start = TeddyVectorScan.indexOfTeddyUtf8(bytes, 0, bytes.length, model, start + 1);
     }
-    // The scalar tail, which is longer for wider vectors, may hand a position back to the caller
-    // instead of finishing the scan.
-    int result = start;
-    assertThat(result == -1 || VectorScanProvider.isFallback(result))
-        .as("result after the last match is absence or a fallback position: %s", result)
-        .isTrue();
+    if (start != -1) {
+      // The scalar tail, which is longer for wider vectors, may hand a position back to the caller
+      // instead of finishing the scan.
+      assertThat(VectorScanProvider.isFallback(start)).as("fallback in result %s", start).isTrue();
+      assertThat(VectorScanProvider.fallbackPosition(start))
+          .as("fallback position, which must be in the scalar tail")
+          .isGreaterThan(bytes.length - VECTOR_LOOP_PADDING);
+    }
     return starts;
   }
 
