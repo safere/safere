@@ -68,6 +68,16 @@ final class Ascii {
     return true;
   }
 
+  /** Returns whether every string has only ASCII characters. */
+  static boolean allAscii(String[] strings) {
+    for (String s : strings) {
+      if (!isAscii(s)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /** Returns true if the code point is an ASCII digit. */
   static boolean isDigit(int r) {
     return r >= '0' && r <= '9';

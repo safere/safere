@@ -66,37 +66,8 @@ sealed interface Utf8StartAccelerator {
       case MultiAnchorDescriptor.StartPlan.FixedOffset fo -> FixedOffset.create(fo);
       case MultiAnchorDescriptor.StartPlan.FixedOffsetClass fc ->
           new FixedOffsetClass(fc.scanInfo(), fc.offset(), fc.leadingClass());
-      case MultiAnchorDescriptor.StartPlan.MultiLiteral ml -> {
-        if (VectorScanProviders.vectorProviderAvailable()) {
-          MultiLiteralInfo info =
-              !ml.foldCase() && !ml.unicodeFold() ? MultiLiteralInfo.create(ml.literals()) : null;
-          TeddyModel teddy =
-              TeddyModel.compileForSelectedProvider(ml.literals(), ml.foldCase(), ml.unicodeFold());
-          if (info != null) {
-            yield new MultiLiteral(info, teddy, ml.prefixOnly());
-          }
-          if (teddy != null) {
-            MultiLiteralHashChain.ByteHashChain shortFallback =
-                MultiLiteralHashChain.ByteHashChain.compile(
-                    ml.literals(), ml.foldCase(), ml.unicodeFold(), teddy.foldCodePoints());
-            yield new Teddy(teddy, shortFallback, ml.prefixOnly());
-          }
-        }
-        if (!ml.foldCase()
-            && !ml.unicodeFold()
-            && ml.fallbackClassUsable(hasWordBoundary)
-            && ml.fallbackClass() instanceof CharClassScanInfo.AsciiSmallSet smallSet
-            && smallSet.chars().length <= 3) {
-          yield new CharClass(ml.fallbackClass());
-        }
-        MultiLiteralHashChain.ByteHashChain byteChain =
-            MultiLiteralHashChain.ByteHashChain.compile(
-                ml.literals(), ml.foldCase(), ml.unicodeFold());
-        if (byteChain != null) {
-          yield new ByteMultiLiteral(byteChain);
-        }
-        yield ml.fallbackClassUsable(hasWordBoundary) ? new CharClass(ml.fallbackClass()) : null;
-      }
+      case MultiAnchorDescriptor.StartPlan.MultiLiteral ml ->
+          createMultiLiteral(ml, hasWordBoundary, /* exactOnDecline= */ false);
       case MultiAnchorDescriptor.StartPlan.LeadingExpansion le -> {
         InnerLiteralSet innerLiterals = StringStartAccelerator.LeadingExpansion.innerLiterals(le);
         Utf8StartAccelerator inner =
@@ -129,6 +100,62 @@ sealed interface Utf8StartAccelerator {
   }
 
   /**
+   * Creates the scanner for a set of literals.
+   *
+   * @param exactOnDecline whether the caller cannot use a resume position in place of a candidate.
+   *     Only the Vector scanners for exact and ASCII-folded literals can then search on, so the
+   *     others and the hash chains are not built
+   */
+  @ColdPath("Compile time.")
+  private static Utf8StartAccelerator createMultiLiteral(
+      MultiAnchorDescriptor.StartPlan.MultiLiteral ml,
+      boolean hasWordBoundary,
+      boolean exactOnDecline) {
+    if (VectorScanProviders.vectorProviderAvailable() && !(exactOnDecline && ml.unicodeFold())) {
+      MultiLiteralInfo info =
+          !ml.foldCase() && !ml.unicodeFold() ? MultiLiteralInfo.create(ml.literals()) : null;
+      TeddyModel teddy =
+          TeddyModel.compileForSelectedProvider(ml.literals(), ml.foldCase(), ml.unicodeFold());
+      if (info != null) {
+        return new MultiLiteral(info, teddy, vectorPolicy(ml));
+      }
+      if (teddy != null) {
+        MultiLiteralHashChain.ByteHashChain shortFallback =
+            exactOnDecline
+                ? null
+                : MultiLiteralHashChain.ByteHashChain.compile(
+                    ml.literals(), ml.foldCase(), ml.unicodeFold(), teddy.foldCodePoints());
+        return new Teddy(teddy, shortFallback, vectorPolicy(ml));
+      }
+    }
+    if (!ml.foldCase()
+        && !ml.unicodeFold()
+        && ml.fallbackClassUsable(hasWordBoundary)
+        && ml.fallbackClass() instanceof CharClassScanInfo.AsciiSmallSet smallSet
+        && smallSet.chars().length <= 3) {
+      return new CharClass(ml.fallbackClass());
+    }
+    MultiLiteralHashChain.ByteHashChain byteChain =
+        exactOnDecline
+            ? null
+            : MultiLiteralHashChain.ByteHashChain.compile(
+                ml.literals(), ml.foldCase(), ml.unicodeFold());
+    if (byteChain != null) {
+      return new ByteMultiLiteral(byteChain);
+    }
+    return ml.fallbackClassUsable(hasWordBoundary) ? new CharClass(ml.fallbackClass()) : null;
+  }
+
+  private static AcceleratorPolicy vectorPolicy(MultiAnchorDescriptor.StartPlan.MultiLiteral plan) {
+    if (plan.prefixOnly()) {
+      return AcceleratorPolicy.VECTOR_MULTI_LITERAL_PREFIX;
+    }
+    return !plan.foldCase() && !plan.unicodeFold() && Ascii.allAscii(plan.literals())
+        ? AcceleratorPolicy.VECTOR_MULTI_LITERAL
+        : AcceleratorPolicy.MULTI_LITERAL;
+  }
+
+  /**
    * Creates the scanner for a leading expansion's inner plan, or returns null if the expansion has
    * no use for one. The plan decides this, so that no scanner is built only to be discarded.
    */
@@ -143,12 +170,10 @@ sealed interface Utf8StartAccelerator {
         && usesUnicodeFoldFilter(lit)) {
       return null;
     }
-    // A required leading class rejects lower-bound results one at a time. Only the Vector scanners
-    // for exact and ASCII-folded literals can search on instead of returning one.
+    // A required leading class would reject resume positions one at a time.
     if (le.minRepetition() > 0
-        && le.innerPlan() instanceof MultiAnchorDescriptor.StartPlan.MultiLiteral ml
-        && (ml.unicodeFold() || !VectorScanProviders.vectorProviderAvailable())) {
-      return ml.fallbackClassUsable(hasWordBoundary) ? new CharClass(ml.fallbackClass()) : null;
+        && le.innerPlan() instanceof MultiAnchorDescriptor.StartPlan.MultiLiteral ml) {
+      return createMultiLiteral(ml, hasWordBoundary, /* exactOnDecline= */ true);
     }
     return create(le.innerPlan(), hasWordBoundary, unixLines);
   }
@@ -835,17 +860,12 @@ sealed interface Utf8StartAccelerator {
   }
 
   record Teddy(
-      TeddyModel model, MultiLiteralHashChain.ByteHashChain shortWindowFallback, boolean prefixOnly)
+      TeddyModel model,
+      MultiLiteralHashChain.ByteHashChain shortWindowFallback,
+      AcceleratorPolicy policy)
       implements Utf8StartAccelerator {
     Teddy(TeddyModel model) {
-      this(model, null, false);
-    }
-
-    @Override
-    public AcceleratorPolicy policy() {
-      return prefixOnly
-          ? AcceleratorPolicy.VECTOR_MULTI_LITERAL_PREFIX
-          : AcceleratorPolicy.VECTOR_MULTI_LITERAL;
+      this(model, null, AcceleratorPolicy.VECTOR_MULTI_LITERAL);
     }
 
     int findCandidate(Utf8InputScanner scanner, int fromIndex) {
@@ -857,6 +877,9 @@ sealed interface Utf8StartAccelerator {
       VectorScanProvider provider = VectorScanProviders.providerFor(ScanKind.TEDDY, window);
       if (provider == null) {
         ScanAudit.record(ScanKind.TEDDY, ScanDirection.FORWARD, window, ScanPath.DECLINED);
+        if (exactOnDecline) {
+          return model.findAfterDecline(scanner, fromIndex, VectorScanProvider.UNSUPPORTED, true);
+        }
         return shortWindowFallback != null
             ? shortWindowFallback.search(scanner, fromIndex)
             : fromIndex;
@@ -1044,6 +1067,17 @@ sealed interface Utf8StartAccelerator {
       return minRepetition == 0 && !hasLeadingAssertions && !wideLeadingClass;
     }
 
+    /**
+     * Returns whether a window is too short for the Teddy scan. A required leading class needs the
+     * position of a literal, and without Teddy that takes a search per literal, which is slower
+     * than the DFA.
+     */
+    private boolean leavesShortWindowToDfa(int window) {
+      return minRepetition > 0
+          && inner instanceof Teddy
+          && VectorScanProviders.providerForPolicy(ScanKind.TEDDY, window) == null;
+    }
+
     int findInnerCandidate(Utf8InputScanner scanner, int searchPos) {
       if (innerLiterals != null) {
         return innerLiterals.indexOf(scanner, searchPos);
@@ -1110,6 +1144,9 @@ sealed interface Utf8StartAccelerator {
       // MIN_WIDE_LEADING_SKIP saves less than the literal scan and the walk cost. Such searches
       // start at the search start, as they would with no start plan.
       if (wideLeadingClass && textLen - floor < MultiAnchorCompiler.MIN_WIDE_LEADING_SKIP) {
+        return floor;
+      }
+      if (leavesShortWindowToDfa(textLen - floor)) {
         return floor;
       }
       boolean useCursor =
@@ -1190,17 +1227,10 @@ sealed interface Utf8StartAccelerator {
     }
   }
 
-  record MultiLiteral(MultiLiteralInfo info, TeddyModel teddyModel, boolean prefixOnly)
+  record MultiLiteral(MultiLiteralInfo info, TeddyModel teddyModel, AcceleratorPolicy policy)
       implements Utf8StartAccelerator {
     MultiLiteral(MultiLiteralInfo info, TeddyModel teddyModel) {
-      this(info, teddyModel, false);
-    }
-
-    @Override
-    public AcceleratorPolicy policy() {
-      return prefixOnly
-          ? AcceleratorPolicy.VECTOR_MULTI_LITERAL_PREFIX
-          : AcceleratorPolicy.VECTOR_MULTI_LITERAL;
+      this(info, teddyModel, AcceleratorPolicy.VECTOR_MULTI_LITERAL);
     }
 
     int findCandidate(Utf8InputScanner scanner, int fromIndex) {

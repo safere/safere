@@ -127,7 +127,7 @@ record AcceleratorPolicy(
   /** Policy for vectorized literal and fixed-offset substring searches (AVX2 / SWAR). */
   static final AcceleratorPolicy LITERAL = of(16, true, MatchStrategy.LITERAL);
 
-  /** Policy for vectorized multi-literal and Teddy SIMD filters. */
+  /** Policy for Vector scanners of a whole alternation of ASCII literals. */
   static final AcceleratorPolicy VECTOR_MULTI_LITERAL = of(64, true, MatchStrategy.LITERAL);
 
   /**
@@ -139,8 +139,13 @@ record AcceleratorPolicy(
   static final AcceleratorPolicy VECTOR_MULTI_LITERAL_PREFIX = of(64, false, MatchStrategy.LITERAL);
 
   /**
-   * Policy for String and scalar UTF-8 multi-literal start accelerators. Charges skips so adaptive
-   * backoff hands dense match streams back to the DFA while keeping sparse searches accelerated.
+   * Policy for String and scalar UTF-8 multi-literal start accelerators, and for the Vector
+   * scanners of a case-insensitive or non-ASCII alternation. Charges skips so adaptive backoff
+   * hands dense match streams back to the DFA while keeping sparse searches accelerated.
+   *
+   * <p>A scanner that meets a run of near misses returns a resume position, not a match start, and
+   * in {@code (?iu)} sets a near miss is expensive to refute. Without the charge every {@code
+   * find()} of a sequence would repeat the attempt.
    */
   static final AcceleratorPolicy MULTI_LITERAL = of(24, false, MatchStrategy.LITERAL);
 

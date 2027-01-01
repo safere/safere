@@ -102,9 +102,14 @@ final class TeddyVectorScan {
           int bit = Long.numberOfTrailingZeros(activeLanes);
           int candidatePos = pos + bit;
           byte bucketMask = match0.lane(bit);
-          long work = verifyCandidate(bytes, offset, length, model, candidatePos, bucketMask);
+          long work =
+              verifyCandidate(bytes, offset, length, model, startPos, candidatePos, bucketMask);
           if (work < 0) {
             return candidatePos;
+          }
+          if (outgrowsProgress(work, startPos, candidatePos, denseAllowance(model))) {
+            // Other literals at candidatePos may not have been checked yet.
+            return VectorScanProvider.encodeFallback(candidatePos);
           }
           return indexOfTeddyUtf8WithBackoff(
               bytes, offset, length, model, startPos, candidatePos, work);
@@ -165,6 +170,7 @@ final class TeddyVectorScan {
     int[][] bucketLiterals = model.bucketLiterals();
     byte[][] utf8Literals = model.utf8Literals();
     int[][][] foldCodePoints = model.foldCodePoints();
+    long denseAllowance = denseAllowance(model);
 
     for (; pos <= limit; pos += vectorLen) {
       ByteVector input0 = ByteVector.fromArray(SPECIES, bytes, offset + pos + off0);
@@ -197,7 +203,6 @@ final class TeddyVectorScan {
             int bit = Long.numberOfTrailingZeros(activeLanes);
             int candidatePos = pos + bit;
             byte bucketMask = match0.lane(bit);
-            // The strike budget below already limits dense candidates.
             boolean dense = candidatePos - lastCandidate < MIN_DENSITY_STRIDE;
 
             // Valid UTF-8 literals never start on a continuation byte (10xxxxxx).
@@ -222,10 +227,8 @@ final class TeddyVectorScan {
                   }
                   if (work > 0) {
                     verificationWork += work;
-                    if (dense
-                        ? WorkLimit.isExhausted(verificationWork, workLimit)
-                        : WorkLimit.outgrowsProgress(
-                            verificationWork, candidatePos - initialStart)) {
+                    if (outgrowsProgress(
+                        verificationWork, initialStart, candidatePos, dense ? denseAllowance : 0)) {
                       // Other literals at candidatePos may not have been checked yet.
                       return VectorScanProvider.encodeFallback(candidatePos);
                     }
@@ -254,10 +257,17 @@ final class TeddyVectorScan {
 
   /**
    * Verifies all literals in {@code bucketMask} at {@code candidatePos}. Returns {@code -1} on a
-   * match, or the non-negative verification work performed on a miss.
+   * match, or the non-negative verification work performed on a miss. Stops early once the work
+   * {@linkplain #outgrowsProgress outgrows} the distance from {@code startPos}.
    */
   private static long verifyCandidate(
-      byte[] bytes, int offset, int length, TeddyModel model, int candidatePos, byte bucketMask) {
+      byte[] bytes,
+      int offset,
+      int length,
+      TeddyModel model,
+      int startPos,
+      int candidatePos,
+      byte bucketMask) {
     if ((bytes[offset + candidatePos] & 0xC0) == 0x80) {
       return 0;
     }
@@ -265,6 +275,7 @@ final class TeddyVectorScan {
     int[][] bucketLiterals = model.bucketLiterals();
     byte[][] utf8Literals = model.utf8Literals();
     int[][][] foldCodePoints = model.foldCodePoints();
+    long denseAllowance = denseAllowance(model);
     long candidateWork = 0;
     int mask = bucketMask & 0xFF;
     while (mask != 0) {
@@ -278,9 +289,24 @@ final class TeddyVectorScan {
           return -1;
         }
         candidateWork += work;
+        if (outgrowsProgress(candidateWork, startPos, candidatePos, denseAllowance)) {
+          return candidateWork;
+        }
       }
     }
     return candidateWork;
+  }
+
+  /**
+   * Returns what the strike budget lets dense candidates cost, with one literal checked at each.
+   */
+  private static long denseAllowance(TeddyModel model) {
+    return (long) (STRIKE_BUDGET / STRIKE_CHARGE) * model.maxLength();
+  }
+
+  private static boolean outgrowsProgress(
+      long work, int startPos, int candidatePos, long allowance) {
+    return WorkLimit.outgrowsProgress(work - allowance, candidatePos - startPos);
   }
 
   private static int encodeBoundaryFallback(

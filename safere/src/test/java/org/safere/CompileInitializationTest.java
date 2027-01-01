@@ -201,6 +201,14 @@ class CompileInitializationTest {
   }
 
   @Test
+  void requiredLeadingClassDoesNotBuildShortWindowHashChain()
+      throws IOException, InterruptedException, URISyntaxException {
+    assertThat(compileWithVectorProvider("(?i)[0-9]+(?:alpha|bravo|charlie|delta|echo)"))
+        .contains(TEDDY_MODEL_INIT)
+        .doesNotContain(HASH_CHAIN_INIT);
+  }
+
+  @Test
   void requiredLeadingClassDoesNotBuildUnicodeTeddyModel()
       throws IOException, InterruptedException, URISyntaxException {
     assertThat(compileWithVectorProvider("(?iu)[0-9]+(?:москва|казань)"))
