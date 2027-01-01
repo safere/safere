@@ -569,6 +569,19 @@ class StartRegisterSearchTest {
     }
   }
 
+  /** A scan for the initials {@code [A-D]} would be charged, and so is the literal scan. */
+  @Test
+  void eventHeavyStringSearchWithInitialsInARangeLosesCredit() {
+    StartRegisterSearch search = search("(?:ALPHA|BRAVO|CHARLIE|DELTA)[0-9]+");
+    String text = "ALPHA_".repeat(StartRegisterSearch.MAX_EVENTS_PER_SEARCH + 4);
+    int credit = search.creditForTesting();
+
+    assertThat(
+            search.find(new StringInputScanner(text), 0, AdaptiveBackoff.pack(0, 0, text.length())))
+        .isEqualTo(StartRegisterSearch.NO_MATCH);
+    assertThat(search.creditForTesting()).isLessThan(credit);
+  }
+
   /** Searches with a scan for these first characters are exempt, and so is the literal scan. */
   @ParameterizedTest
   @CsvSource({

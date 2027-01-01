@@ -83,7 +83,7 @@ sealed interface StringStartAccelerator {
         if (!ml.foldCase()
             && !ml.unicodeFold()
             && ml.literals().length >= 7
-            && ml.fallbackClassUsable(hasWordBoundary)
+            && ml.fallbackClassSelective(hasWordBoundary)
             && MultiLiteral.allInitialsInLowTable(ml.literals())) {
           yield CharClass.create(ml.fallbackClass(), searchesEveryUtf16Unit);
         }

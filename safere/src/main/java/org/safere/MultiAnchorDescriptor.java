@@ -94,14 +94,14 @@ final class MultiAnchorDescriptor {
   }
 
   /**
-   * Returns whether the plan searches for a literal set whose first characters a class scan could
-   * find instead, directly or behind a leading expansion. See {@link
-   * StartPlan.MultiLiteral#fallbackClassUsable}.
+   * Returns whether the plan searches for a literal set whose first characters are selective,
+   * directly or behind a leading expansion. See {@link
+   * StartPlan.MultiLiteral#fallbackClassSelective}.
    */
-  boolean multiLiteralHasUsableClass(boolean hasWordBoundary) {
+  boolean multiLiteralHasSelectiveClass(boolean hasWordBoundary) {
     StartPlan plan =
         startPlan instanceof StartPlan.LeadingExpansion le ? le.innerPlan() : startPlan;
-    return plan instanceof StartPlan.MultiLiteral ml && ml.fallbackClassUsable(hasWordBoundary);
+    return plan instanceof StartPlan.MultiLiteral ml && ml.fallbackClassSelective(hasWordBoundary);
   }
 
   /**
@@ -255,9 +255,21 @@ final class MultiAnchorDescriptor {
 
       /**
        * Returns whether a scan for the first character of a literal can stand in for the literal
-       * search. A word-boundary program needs the literals' own positions.
+       * search where no scanner for the literals is available. A word-boundary program needs the
+       * literals' own positions.
        */
       boolean fallbackClassUsable(boolean hasWordBoundary) {
+        return !hasWordBoundary
+            && fallbackClass != null
+            && (fallbackClass.isSelective() || fallbackClass.isSelectiveAsciiRange());
+      }
+
+      /**
+       * Returns whether the first characters alone are selective enough to be worth preferring to a
+       * scanner for the literals. Unlike {@link #fallbackClassUsable}, excludes ASCII ranges such
+       * as {@code [A-F]}, whose scan is slow on runs of their characters.
+       */
+      boolean fallbackClassSelective(boolean hasWordBoundary) {
         return !hasWordBoundary && fallbackClass != null && fallbackClass.isSelective();
       }
     }

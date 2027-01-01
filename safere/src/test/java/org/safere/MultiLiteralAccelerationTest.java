@@ -496,6 +496,39 @@ class MultiLiteralAccelerationTest {
         .isEqualTo(compiles);
   }
 
+  /** No String scanner takes six ASCII literals this short, so only their initials remain. */
+  @ParameterizedTest
+  @CsvSource({
+    "ALFA|BETA|CITY|DOVE|ECHO|FISH, true",
+    "[0-9]+(?:ALFA|BETA|CITY|DOVE|ECHO|FISH), true",
+    "alfa|beta|city|dove|echo|fish, false",
+    "\\b(?:ALFA|BETA|CITY|DOVE|ECHO|FISH), false",
+  })
+  void largeSetOfShortLiteralsScansForInitialsInARareRange(String regex, boolean accelerated) {
+    Pattern pattern = Pattern.compile(regex);
+    StringStartAccelerator accelerator = pattern.stringStartAccelerator();
+    if (accelerator instanceof StringStartAccelerator.LeadingExpansion expansion) {
+      accelerator = expansion.inner();
+    }
+
+    if (accelerated) {
+      assertThat(accelerator).isInstanceOf(StringStartAccelerator.CharClass.class);
+      assertThat(accelerator.policy()).isEqualTo(AcceleratorPolicy.ASCII_RANGE);
+    } else {
+      assertThat(accelerator).isNull();
+    }
+    for (String text : new String[] {"x".repeat(300) + "12FISH", "FISHER".repeat(60), "FIS"}) {
+      assertThat(pattern.matcher(text).results().map(MatchResult::start).toList())
+          .as("%s in %s", regex, text)
+          .isEqualTo(
+              java.util.regex.Pattern.compile(regex)
+                  .matcher(text)
+                  .results()
+                  .map(MatchResult::start)
+                  .toList());
+    }
+  }
+
   /** The gaps cross the ends of the stages and the first windows of each String scan. */
   @ParameterizedTest
   @ValueSource(

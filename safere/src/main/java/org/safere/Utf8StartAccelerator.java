@@ -130,7 +130,7 @@ sealed interface Utf8StartAccelerator {
     }
     if (!ml.foldCase()
         && !ml.unicodeFold()
-        && ml.fallbackClassUsable(hasWordBoundary)
+        && ml.fallbackClassSelective(hasWordBoundary)
         && ml.fallbackClass() instanceof CharClassScanInfo.AsciiSmallSet smallSet
         && smallSet.chars().length <= 3) {
       return new CharClass(ml.fallbackClass());
