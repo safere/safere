@@ -3406,6 +3406,9 @@ public final class Matcher implements MatchResult {
     return hit;
   }
 
+  /** Positions that {@link #indexOfIgnoreCase} reads one at a time where anchors are close. */
+  private static final int SCALAR_ANCHOR_WINDOW = 32;
+
   /**
    * ASCII case-insensitive indexOf for Java's default CASE_INSENSITIVE semantics, with precomputed
    * anchor and optional 2-gram filter.
@@ -3445,40 +3448,41 @@ public final class Matcher implements MatchResult {
     int anchorEnd = lastStart + anchorOffset + 1;
     int startFrom = anchorOffset == 0 ? 1 : 0;
 
-    // Short scalar prologue once per call for nearby matches without indexOf setup.
-    int scalarLimit = pos + Math.min(32, lastStart - pos + 1);
-    for (; pos < scalarLimit; pos++) {
-      if (WorkCounterConfig.ENABLED) {
-        WorkCounter.record();
-      }
-      char c = text.charAt(pos + anchorOffset);
-      if (twoCases ? (c | 0x20) == low : c == low) {
-        int shift = classHashChain != null ? classHashChain.shiftAt(text, pos) : 0;
-        if (shift == 0) {
-          if (Ascii.regionMatchesIgnoreCase(text, pos, prefix, startFrom, prefixLen)) {
-            return pos;
+    // Read the first positions one at a time: a nearby match then needs no indexOf setup.
+    int scalarLimit = pos + Math.min(SCALAR_ANCHOR_WINDOW, lastStart - pos + 1);
+    while (true) {
+      for (; pos < scalarLimit; pos++) {
+        if (WorkCounterConfig.ENABLED) {
+          WorkCounter.record();
+        }
+        char c = text.charAt(pos + anchorOffset);
+        if (twoCases ? (c | 0x20) == low : c == low) {
+          int shift = classHashChain != null ? classHashChain.shiftAt(text, pos) : 0;
+          if (shift == 0) {
+            if (Ascii.regionMatchesIgnoreCase(text, pos, prefix, startFrom, prefixLen)) {
+              return pos;
+            }
+            verificationWork += prefixLen;
+            if (workLimit < 0) {
+              workLimit = WorkLimit.forRemaining(length - pos);
+            }
+            if (WorkLimit.isExhausted(verificationWork, workLimit)) {
+              return Ascii.indexOfLinearIgnoreCase(text, prefix, pos + 1);
+            }
+          } else {
+            pos += shift - 1;
           }
-          verificationWork += prefixLen;
-          if (workLimit < 0) {
-            workLimit = WorkLimit.forRemaining(length - pos);
-          }
-          if (WorkLimit.isExhausted(verificationWork, workLimit)) {
-            return Ascii.indexOfLinearIgnoreCase(text, prefix, pos + 1);
-          }
-        } else {
-          pos += shift - 1;
         }
       }
-    }
 
-    if (pos > lastStart) {
-      return -1;
-    }
-    if (workLimit < 0) {
-      workLimit = WorkLimit.forRemaining(length - pos);
-    }
+      if (pos > lastStart) {
+        return -1;
+      }
+      if (workLimit < 0) {
+        workLimit = WorkLimit.forRemaining(length - pos);
+      }
 
-    while (pos <= lastStart) {
+      int searchStart = pos;
       int nextAnchor = indexOfFoldAnchor(text, low, high, pos + anchorOffset, anchorEnd);
       if (nextAnchor < 0) {
         return -1;
@@ -3497,8 +3501,13 @@ public final class Matcher implements MatchResult {
       } else {
         pos = candidatePos + shift;
       }
+      // indexOfFoldAnchor searches a whole window for the case that does not occur, which nearby
+      // anchors of the other case do not repay.
+      scalarLimit = pos;
+      if (candidatePos - searchStart < SCALAR_ANCHOR_WINDOW && pos <= lastStart) {
+        scalarLimit += Math.min(SCALAR_ANCHOR_WINDOW, lastStart - pos + 1);
+      }
     }
-    return -1;
   }
 
   /**

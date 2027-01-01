@@ -41,7 +41,14 @@ final class MultiLiteralHashChain {
   private static final int MAX_LITERALS = 32;
   private static final int MAX_WINDOWED_EXACT_LITERALS = 8;
   private static final int MAX_SHORT_DIRECT_LITERAL_LEN = 12;
-  private static final int WINDOWED_INITIAL_WINDOW = 512;
+
+  /**
+   * Input units that {@link StringWindowed} first searches for each literal. One nearby match costs
+   * a pass over the window for every literal before it, so the window starts small.
+   */
+  private static final int WINDOWED_INITIAL_WINDOW = 64;
+
+  private static final int WINDOWED_GROWTH_FACTOR = 4;
   private static final int WINDOWED_PROLOGUE_LEN = 8;
   private static final int WINDOWED_MIN_ANCHORED_SPAN = 256;
 
@@ -241,7 +248,7 @@ final class MultiLiteralHashChain {
           return best;
         }
         pos = limit;
-        window = (int) Math.min((long) window * 2, end - pos);
+        window = (int) Math.min((long) window * WINDOWED_GROWTH_FACTOR, end - pos);
       }
       return -1;
     }

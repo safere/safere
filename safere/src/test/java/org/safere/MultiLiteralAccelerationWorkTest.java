@@ -175,6 +175,34 @@ class MultiLiteralAccelerationWorkTest {
         () -> assertThat(search.getAsBoolean()).isFalse());
   }
 
+  /** The last alternative matches, so every other one is searched for first. */
+  @ParameterizedTest
+  @ValueSource(ints = {25, 60, 300})
+  void nearbyMatchesOfTheLastAlternativeCostABoundedWindow(int gap) {
+    Pattern pattern = Pattern.compile("alpha|bravo|charlie|delta|echo|foxtrot|golf|hotel");
+    String text = ("x".repeat(gap) + "hotel").repeat(400);
+
+    long work =
+        WorkCounter.countWithForwardDfaStepsForTesting(
+            () -> assertThat(pattern.matcher(text).results()).hasSize(400));
+
+    assertThat(work).isLessThanOrEqualTo(text.length() * 20L);
+  }
+
+  /** The other case of the anchor never occurs, so each search for it covers a whole window. */
+  @ParameterizedTest
+  @CsvSource({"(?i)key, Kxx", "(?i)keyword_to_find, Kexx"})
+  void denseAnchorsOfOneCaseDoNotRescanForTheOther(String regex, String unit) {
+    Pattern pattern = Pattern.compile(regex);
+    String text = unit.repeat(4_096);
+
+    long work =
+        WorkCounter.countWithForwardDfaStepsForTesting(
+            () -> assertThat(pattern.matcher(text).find()).isFalse());
+
+    assertThat(work).isLessThanOrEqualTo(text.length() * 16L);
+  }
+
   @Test
   void leadingExpansionAndPrefixOnlyMultiLiteralNearMissScaleLinearly() {
     record Case(String regex, String unit) {}

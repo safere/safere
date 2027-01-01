@@ -278,7 +278,9 @@ sealed interface StringStartAccelerator {
 
     @Override
     public AcceleratorPolicy policy() {
-      return AcceleratorPolicy.MULTI_LITERAL;
+      return windowed != null
+          ? AcceleratorPolicy.WINDOWED_MULTI_LITERAL
+          : AcceleratorPolicy.MULTI_LITERAL;
     }
 
     int findCandidate(String text, int fromIndex) {
