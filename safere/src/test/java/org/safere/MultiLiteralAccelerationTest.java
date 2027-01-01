@@ -540,6 +540,24 @@ class MultiLiteralAccelerationTest {
     }
   }
 
+  /** After a few long near misses the String scan stops comparing literals at each position. */
+  @ParameterizedTest
+  @CsvSource({"Bravo, a", "Казань, а", "\uD83D\uDE00ab, a", "ab, \uD83D\uDE00"})
+  void stringScanFindsMatchesAfterLongNearMisses(String hit, String unit) {
+    String prefix = unit.repeat(40);
+    String regex = String.join("|", hit, prefix + "1", prefix + "2", prefix + "3", prefix + "4");
+    Pattern pattern = Pattern.compile(regex);
+    java.util.regex.Pattern jdk = java.util.regex.Pattern.compile(regex);
+    for (int run = 0; run <= 130; run++) {
+      for (String end : new String[] {hit, "3", "x" + hit, ""}) {
+        String text = unit.repeat(run) + end;
+        assertThat(pattern.matcher(text).results().map(MatchResult::start).toList())
+            .as("%s repeated %d times before %s", unit, run, end)
+            .isEqualTo(jdk.matcher(text).results().map(MatchResult::start).toList());
+      }
+    }
+  }
+
   /** The gaps cross the ends of the stages and the first windows of each String scan. */
   @ParameterizedTest
   @ValueSource(

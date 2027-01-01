@@ -185,26 +185,33 @@ final class MultiLiteralHashChain {
       // Nearby matches are found here, without a substring search per literal.
       int lastPossible = end - minLength;
       int prologueEnd = start + Math.min(lastPossible - start + 1, WINDOWED_PROLOGUE_LEN);
-      for (int p = start; p < prologueEnd; p++) {
+      long prologueWork = 0;
+      int pos = start;
+      for (; pos < prologueEnd; pos++) {
         if (WorkCounterConfig.ENABLED) {
           WorkCounter.record();
         }
-        char c = text.charAt(p);
+        char c = text.charAt(pos);
         if ((firstCharBloom & (1L << (c & 63))) != 0) {
           for (String lit : literals) {
-            if (lit.charAt(0) == c && WorkLimit.candidateInBounds(p, start, end, lit.length())) {
+            if (lit.charAt(0) == c && WorkLimit.candidateInBounds(pos, start, end, lit.length())) {
               if (WorkCounterConfig.ENABLED) {
                 WorkCounter.record(lit.length());
               }
-              if (text.startsWith(lit, p)) {
-                return p;
+              if (text.startsWith(lit, pos)) {
+                return pos;
               }
+              prologueWork += lit.length();
             }
+          }
+          if (WorkLimit.outgrowsProgress(prologueWork, pos - start)) {
+            // Long near misses this dense cost more than a search for each literal's anchor.
+            pos++;
+            break;
           }
         }
       }
 
-      int pos = prologueEnd;
       if (pos > start
           && pos < end
           && Character.isLowSurrogate(text.charAt(pos))

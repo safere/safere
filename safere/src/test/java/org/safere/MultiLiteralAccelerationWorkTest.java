@@ -193,6 +193,30 @@ class MultiLiteralAccelerationWorkTest {
     assertThat(work).isLessThanOrEqualTo(text.length() * 20L);
   }
 
+  /** Long literals share the run before each match, so every position in it starts a near miss. */
+  @ParameterizedTest
+  @CsvSource({
+    "Казань, а, 20",
+    "Казань, а, 49",
+    "Казань, а, 300",
+    "Bravo, a, 20",
+    "Bravo, a, 49",
+    "Bravo, a, 300",
+  })
+  void longNearMissesBeforeEachMatchCostABoundedWindow(String hit, String unit, int run) {
+    String prefix = unit.repeat(40);
+    Pattern pattern =
+        Pattern.compile(
+            String.join("|", hit, prefix + "1", prefix + "2", prefix + "3", prefix + "4"));
+    String text = (unit.repeat(run) + hit + " ").repeat(400);
+
+    long work =
+        WorkCounter.countWithForwardDfaStepsForTesting(
+            () -> assertThat(pattern.matcher(text).results()).hasSize(400));
+
+    assertThat(work).isLessThanOrEqualTo(text.length() * 20L);
+  }
+
   /** The other case of the anchor never occurs, so each search for it covers a whole window. */
   @ParameterizedTest
   @CsvSource({"(?i)key, Kxx", "(?i)keyword_to_find, Kexx"})
