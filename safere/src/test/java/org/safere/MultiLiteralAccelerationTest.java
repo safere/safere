@@ -508,10 +508,12 @@ class MultiLiteralAccelerationTest {
   void stringScansFindMatchesAtEveryDistance(String regex) {
     Pattern pattern = Pattern.compile(regex);
     java.util.regex.Pattern jdk = java.util.regex.Pattern.compile(regex);
-    for (String filler : new String[] {"x", "K", "k", "delt", "Твер", "kKx"}) {
+    // The last filler has anchors of one case that are too far apart to be read one by one.
+    String[] fillers = {"x", "K", "k", "delt", "Твер", "kKx", "x".repeat(40) + "K"};
+    for (String filler : fillers) {
       for (int gap = 0; gap <= 700; gap++) {
         String text = filler.repeat(gap / filler.length() + 1).substring(0, gap);
-        for (String hit : new String[] {"charlie", "Самара", "kEYWORD", "99"}) {
+        for (String hit : new String[] {"charlie", "Самара", "kEYWORD", "KEYWORD", "99"}) {
           String input = text + hit + text + hit;
           assertThat(pattern.matcher(input).results().map(MatchResult::start).toList())
               .as("%s on %d of %s before %s", regex, gap, filler, hit)

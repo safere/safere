@@ -94,6 +94,17 @@ final class MultiAnchorDescriptor {
   }
 
   /**
+   * Returns whether the plan searches for a literal set whose first characters a class scan could
+   * find instead, directly or behind a leading expansion. See {@link
+   * StartPlan.MultiLiteral#fallbackClassUsable}.
+   */
+  boolean multiLiteralHasUsableClass(boolean hasWordBoundary) {
+    StartPlan plan =
+        startPlan instanceof StartPlan.LeadingExpansion le ? le.innerPlan() : startPlan;
+    return plan instanceof StartPlan.MultiLiteral ml && ml.fallbackClassUsable(hasWordBoundary);
+  }
+
+  /**
    * Returns whether {@code find()} should run the start accelerator before {@code
    * findRejectPrefilter}.
    *

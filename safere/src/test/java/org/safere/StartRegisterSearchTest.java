@@ -554,7 +554,7 @@ class StartRegisterSearchTest {
   @ParameterizedTest
   @CsvSource({
     "(?i)bravo|aaaaaaaac, aaab_",
-    "(?i)[0-9]+(?:alpha|bravo|charlie), 12 _",
+    "(?i)[0-9]*(?:alpha|bravo|charlie|delta|echoes), 1a _",
   })
   void eventHeavySearchWithMultiLiteralScanLosesCredit(String regex, String unit) {
     StartRegisterSearch search = search(regex);
@@ -566,6 +566,28 @@ class StartRegisterSearchTest {
 
       assertThat(search.find(input, 0, quarantined)).isEqualTo(StartRegisterSearch.NO_MATCH);
       assertThat(search.creditForTesting()).isLessThan(credit);
+    }
+  }
+
+  /** Searches with a scan for these first characters are exempt, and so is the literal scan. */
+  @ParameterizedTest
+  @CsvSource({
+    "(?:delta|bravo)[0-9]+, delta_",
+    "(?iu)москва|казань, моск_",
+    "[0-9]*(?:Москва|Казань), 1Моск_",
+  })
+  void eventHeavySearchWithSelectiveFirstCharactersKeepsCredit(String regex, String unit) {
+    StartRegisterSearch search = search(regex);
+    String text = unit.repeat(StartRegisterSearch.MAX_EVENTS_PER_SEARCH + 4);
+    for (InputScanner input :
+        List.of(new StringInputScanner(text), new Utf8InputScanner(text.getBytes(UTF_8)))) {
+      int credit = search.creditForTesting();
+      long quarantined = AdaptiveBackoff.pack(0, 0, input.length());
+
+      assertThat(search.find(input, 0, quarantined)).isEqualTo(StartRegisterSearch.NO_MATCH);
+      assertThat(search.searchEventsForTesting())
+          .isGreaterThan(StartRegisterSearch.MAX_EVENTS_PER_SEARCH);
+      assertThat(search.creditForTesting()).isGreaterThan(credit);
     }
   }
 

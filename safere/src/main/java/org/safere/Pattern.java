@@ -161,6 +161,7 @@ public final class Pattern implements Serializable {
   private final transient CharClassScanInfo charClassPrefix;
   private final transient CharClassScanInfo anchoredCharClassPrefix;
   private final transient Utf8StartAccelerator utf8StartAccelerator;
+  private final transient boolean multiLiteralHasUsableClass;
   private final transient AcceleratorPolicy utf8StartPolicy;
   private final transient StringStartAccelerator stringStartAccelerator;
   private final transient AcceleratorPolicy stringStartPolicy;
@@ -332,7 +333,8 @@ public final class Pattern implements Serializable {
                 flatDfaProg(),
                 dfaStartAcceleration() ? stringStartAccelerator : null,
                 dfaStartAcceleration() ? utf8StartAccelerator : null,
-                innerLiteralSearch != null);
+                innerLiteralSearch != null,
+                multiLiteralHasUsableClass);
       }
     }
     return cache.startRegister;
@@ -436,6 +438,8 @@ public final class Pattern implements Serializable {
     this.utf8StartAccelerator =
         Utf8StartAccelerator.create(
             resolvedMultiAnchor, prog.hasWordBoundary(), prog.lineStartUnixLines());
+    this.multiLiteralHasUsableClass =
+        resolvedMultiAnchor.multiLiteralHasUsableClass(prog.hasWordBoundary());
     this.utf8StartPolicy =
         this.utf8StartAccelerator != null ? this.utf8StartAccelerator.policy() : null;
     // Fold the option into prepared literal data so the search methods need no extra guard.
