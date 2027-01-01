@@ -23,6 +23,8 @@ class CompileInitializationTest {
   private static final String CASE_FOLD_INIT =
       "Initializing 'org/safere/UnicodeGeneratedTables$CaseFold'";
   private static final String INDEX_NAME = "org/safere/UnicodeCaseFolding$UnicodeCaseClosureIndex";
+  private static final String TEDDY_MODEL_INIT = "Initializing 'org/safere/TeddyModel'";
+  private static final String HASH_CHAIN_INIT = "Initializing 'org/safere/MultiLiteralHashChain";
   // Generated crosscheck tests copy this disabled test without its SafeRE-only probe class.
   private static final String PROBE_CLASS_NAME = "org.safere.CompileInitializationProbe";
 
@@ -172,6 +174,69 @@ class CompileInitializationTest {
   void fourMemberFoldClassStillBuildsIndexDuringCompilation(String locale)
       throws IOException, InterruptedException, URISyntaxException {
     assertThat(runFreshProcess("[Θθϑϴ]", locale)).contains(INDEX_NAME);
+  }
+
+  @Test
+  void caseSensitiveClassAlternationDoesNotBuildCaseClosureIndex()
+      throws IOException, InterruptedException, URISyntaxException {
+    assertThat(runFreshProcess("[αβ]|[γδ]")).doesNotContain(INDEX_NAME);
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "(?iu)[0-9]+(?:москва|казань)",
+        "(?i)[0-9]+(?:silva|kelvin)",
+        "[0-9]+(?:alpha|bravo)",
+        "[0-9]+(?:москва|казань)",
+      })
+  void requiredLeadingClassDoesNotBuildHashChains(String regex)
+      throws IOException, InterruptedException, URISyntaxException {
+    assertThat(runFreshProcess(regex)).doesNotContain(HASH_CHAIN_INIT);
+  }
+
+  @Test
+  void requiredLeadingClassDoesNotBuildUnicodeTeddyModel()
+      throws IOException, InterruptedException, URISyntaxException {
+    assertThat(compileWithVectorProvider("(?iu)[0-9]+(?:москва|казань)"))
+        .doesNotContain(TEDDY_MODEL_INIT, HASH_CHAIN_INIT);
+  }
+
+  @Test
+  void foldedAlternationWithoutLeadingClassBuildsScannersDuringCompilation()
+      throws IOException, InterruptedException, URISyntaxException {
+    assertThat(runFreshProcess("(?iu)москва|казань")).contains(HASH_CHAIN_INIT);
+    assertThat(compileWithVectorProvider("(?iu)москва|казань")).contains(TEDDY_MODEL_INIT);
+  }
+
+  private static String compileWithVectorProvider(String regex)
+      throws IOException, InterruptedException, URISyntaxException {
+    return runFreshProcess(
+        regex,
+        "",
+        "compile",
+        "-Xmx64m",
+        "--add-modules=jdk.incubator.vector",
+        "-Dorg.safere.experimental.vectorScanProvider=vector");
+  }
+
+  /** The alternatives are too long for {@code ShiftDfa}, which also analyzes captures early. */
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "(?:alpha|bravo)([0-9]{1000})",
+        "(alpha|bravo)[0-9]{1000}",
+        "(ярославская|новосибирск)",
+        "(?i)(alphabetical|bravissimo)",
+        "(?iu)(ярославская|новосибирск)",
+      })
+  void alternationsWithoutLiteralRunnerLeaveCaptureAnalysisLazy(String regex) {
+    assertThat(Pattern.compile(regex).fixedOffsetCapturesAnalyzed()).isFalse();
+  }
+
+  @Test
+  void exactAsciiAlternationAnalyzesCapturesDuringCompilation() {
+    assertThat(Pattern.compile("(alphabetical|bravissimo)").fixedOffsetCapturesAnalyzed()).isTrue();
   }
 
   @Test

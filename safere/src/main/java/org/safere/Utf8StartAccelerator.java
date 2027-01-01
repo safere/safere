@@ -54,7 +54,7 @@ sealed interface Utf8StartAccelerator {
         if (!lit.utf8Compatible()) {
           yield create(lit.utf8Fallback(), hasWordBoundary, unixLines);
         }
-        yield lit.unicodeFold() || !Ascii.isAscii(lit.prefix())
+        yield usesUnicodeFoldFilter(lit)
             ? UnicodeCaseInsensitiveLiteral.create(lit.prefix())
             : CaseInsensitiveLiteral.create(lit.prefix());
       }
@@ -78,16 +78,15 @@ sealed interface Utf8StartAccelerator {
           if (teddy != null) {
             MultiLiteralHashChain.ByteHashChain shortFallback =
                 MultiLiteralHashChain.ByteHashChain.compile(
-                    ml.literals(), ml.foldCase(), ml.unicodeFold());
+                    ml.literals(), ml.foldCase(), ml.unicodeFold(), teddy.foldCodePoints());
             yield new Teddy(teddy, shortFallback, ml.prefixOnly());
           }
         }
-        if (!hasWordBoundary
-            && !ml.foldCase()
+        if (!ml.foldCase()
             && !ml.unicodeFold()
+            && ml.fallbackClassUsable(hasWordBoundary)
             && ml.fallbackClass() instanceof CharClassScanInfo.AsciiSmallSet smallSet
-            && smallSet.chars().length <= 3
-            && ml.fallbackClass().isSelective()) {
+            && smallSet.chars().length <= 3) {
           yield new CharClass(ml.fallbackClass());
         }
         MultiLiteralHashChain.ByteHashChain byteChain =
@@ -96,32 +95,17 @@ sealed interface Utf8StartAccelerator {
         if (byteChain != null) {
           yield new ByteMultiLiteral(byteChain);
         }
-        if (!hasWordBoundary && ml.fallbackClass() != null && ml.fallbackClass().isSelective()) {
-          yield new CharClass(ml.fallbackClass());
-        }
-        yield null;
+        yield ml.fallbackClassUsable(hasWordBoundary) ? new CharClass(ml.fallbackClass()) : null;
       }
       case MultiAnchorDescriptor.StartPlan.LeadingExpansion le -> {
         InnerLiteralSet innerLiterals = StringStartAccelerator.LeadingExpansion.innerLiterals(le);
         Utf8StartAccelerator inner =
-            innerLiterals != null ? null : create(le.innerPlan(), hasWordBoundary, unixLines);
+            innerLiterals != null ? null : createInner(le, hasWordBoundary, unixLines);
         boolean wideLeadingClass = MultiAnchorCompiler.isWideLeadingClass(le.leadingClass());
         // A wide leading expansion needs a selective inner literal to pay for walking backward.
         // A folded literal with mixed UTF-8 widths may have degraded to a single class.
         // The wrapper also lacks the Unicode folded filter's cursor, and the byte DFA is faster
         // than scanning a non-ASCII inner class after an optional single character.
-        if (le.minRepetition() > 0
-            && (inner instanceof ByteMultiLiteral
-                || (inner instanceof Teddy t
-                    && t.model().mode() == TeddyModel.MODE_UNICODE_IGNORE_CASE))) {
-          inner =
-              le.innerPlan() instanceof MultiAnchorDescriptor.StartPlan.MultiLiteral ml
-                      && !hasWordBoundary
-                      && ml.fallbackClass() != null
-                      && ml.fallbackClass().isSelective()
-                  ? new CharClass(ml.fallbackClass())
-                  : null;
-        }
         if (inner instanceof UnicodeCaseInsensitiveLiteral
             || (inner instanceof CharClass cc
                 && (wideLeadingClass || (le.maxRepetition() == 1 && !cc.scanInfo().isAscii())))) {
@@ -142,6 +126,35 @@ sealed interface Utf8StartAccelerator {
       case MultiAnchorDescriptor.StartPlan.LineAnchor la ->
           LineAnchor.create(la, hasWordBoundary, unixLines);
     };
+  }
+
+  /**
+   * Creates the scanner for a leading expansion's inner plan, or returns null if the expansion has
+   * no use for one. The plan decides this, so that no scanner is built only to be discarded.
+   */
+  @ColdPath("Compile time.")
+  private static Utf8StartAccelerator createInner(
+      MultiAnchorDescriptor.StartPlan.LeadingExpansion le,
+      boolean hasWordBoundary,
+      boolean unixLines) {
+    if (le.innerPlan() instanceof MultiAnchorDescriptor.StartPlan.Literal lit
+        && lit.foldCase()
+        && lit.utf8Compatible()
+        && usesUnicodeFoldFilter(lit)) {
+      return null;
+    }
+    // A required leading class rejects lower-bound results one at a time. Only the Vector scanners
+    // for exact and ASCII-folded literals can search on instead of returning one.
+    if (le.minRepetition() > 0
+        && le.innerPlan() instanceof MultiAnchorDescriptor.StartPlan.MultiLiteral ml
+        && (ml.unicodeFold() || !VectorScanProviders.vectorProviderAvailable())) {
+      return ml.fallbackClassUsable(hasWordBoundary) ? new CharClass(ml.fallbackClass()) : null;
+    }
+    return create(le.innerPlan(), hasWordBoundary, unixLines);
+  }
+
+  private static boolean usesUnicodeFoldFilter(MultiAnchorDescriptor.StartPlan.Literal literal) {
+    return literal.unicodeFold() || !Ascii.isAscii(literal.prefix());
   }
 
   /**

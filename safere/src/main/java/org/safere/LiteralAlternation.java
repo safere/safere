@@ -113,8 +113,7 @@ final class LiteralAlternation {
   }
 
   /**
-   * Returns the search for an alternation of exact ASCII literals, or null. Leading groups around
-   * the whole alternation are unwrapped; groups inside an alternative are not rejected here.
+   * Returns the search for the literals of {@link #exactAlternatives}, or null if there are none.
    *
    * <p>Matches report only group zero. The caller must ensure every user group is a fixed offset
    * from group zero ({@link FixedOffsetCaptures}), which also rules out groups inside an
@@ -124,10 +123,21 @@ final class LiteralAlternation {
    * literal search even when there are too many first bytes for ordinary start acceleration.
    */
   static LiteralAlternation compile(
-      Regexp ast,
+      String[] literals,
       boolean wholeInputRejection,
       boolean dfaEnabled,
       Utf8StartAccelerator.CharClass utf8FirstByteScan) {
+    return literals == null
+        ? null
+        : new LiteralAlternation(literals, wholeInputRejection, dfaEnabled, utf8FirstByteScan);
+  }
+
+  /**
+   * Returns the literals of an alternation of exact ASCII literals, or null if {@code ast} is not
+   * one that this search supports. Leading groups around the whole alternation are unwrapped;
+   * groups inside an alternative are not rejected here.
+   */
+  static String[] exactAlternatives(Regexp ast) {
     while (ast.op == RegexpOp.NON_CAPTURE || ast.op == RegexpOp.CAPTURE) {
       ast = ast.sub();
     }
@@ -141,7 +151,7 @@ final class LiteralAlternation {
         return null;
       }
     }
-    return new LiteralAlternation(literals, wholeInputRejection, dfaEnabled, utf8FirstByteScan);
+    return literals;
   }
 
   /**

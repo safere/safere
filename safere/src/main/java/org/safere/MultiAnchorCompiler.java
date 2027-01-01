@@ -2963,6 +2963,10 @@ final class MultiAnchorCompiler {
         return -1;
       }
     }
+    // Reject an ordinary class such as [αβ] before the closure index is built.
+    if (!cc.contains(UnicodeCaseFolding.cycleFoldRune(rep))) {
+      return -1;
+    }
     CharClass expected = literalCharClass(rep, ParseFlags.FOLD_CASE | ParseFlags.UNICODE_CASE);
     if (expected.numRanges() != cc.numRanges()) {
       return -1;

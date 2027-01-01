@@ -246,6 +246,14 @@ final class MultiAnchorDescriptor {
       public MultiLiteral {
         Objects.requireNonNull(literals, "literals");
       }
+
+      /**
+       * Returns whether a scan for the first character of a literal can stand in for the literal
+       * search. A word-boundary program needs the literals' own positions.
+       */
+      boolean fallbackClassUsable(boolean hasWordBoundary) {
+        return !hasWordBoundary && fallbackClass != null && fallbackClass.isSelective();
+      }
     }
 
     /**

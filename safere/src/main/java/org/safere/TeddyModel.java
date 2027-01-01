@@ -1094,21 +1094,13 @@ final class TeddyModel implements Serializable {
         is3Byte);
   }
 
+  /**
+   * Returns the code points that match {@code codePoint} under Unicode folding, itself included, or
+   * null if there are more than the four that the multi-literal scanners support.
+   */
   static int[] unicodeFoldVariants(int codePoint) {
-    CharClassBuilder builder = new CharClassBuilder();
-    UnicodeCaseFolding.addUnicodeFoldedRange(builder, codePoint, codePoint);
-    CharClass closure = builder.build();
-    if (closure.numRunes() > 4) {
-      return null;
-    }
-    int[] variants = new int[closure.numRunes()];
-    int count = 0;
-    for (int i = 0; i < closure.numRanges(); i++) {
-      for (int cp = closure.lo(i); cp <= closure.hi(i); cp++) {
-        variants[count++] = cp;
-      }
-    }
-    return variants;
+    int[] closure = UnicodeCaseFolding.unicodeFoldClosure(codePoint);
+    return closure.length <= 4 ? closure : null;
   }
 
   static boolean hasUnpairedSurrogate(String s) {

@@ -7,12 +7,15 @@ package org.safere;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.Arrays;
 import java.util.stream.Stream;
+import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Tests for SafeRE's documented Unicode case-folding model where it intentionally diverges from
@@ -91,6 +94,32 @@ class UnicodeCaseFoldingModelTest {
         }
       }
     }
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {"!", "Iiİı", "Kk\u212A", "Ssſ", "Σςσ", "Θθϑϴ", "\uD801\uDC00\uD801\uDC28"})
+  void foldClosureListsTheWholeFamilyInAscendingOrder(String family) {
+    int[] expected = family.codePoints().sorted().distinct().toArray();
+
+    assertThat(family.codePoints().mapToObj(UnicodeCaseFolding::unicodeFoldClosure))
+        .allSatisfy(closure -> assertThat(closure).containsExactly(expected));
+  }
+
+  @Test
+  void foldClosureContainsTheSameCodePointsAsTheFoldedClass() {
+    SoftAssertions softly = new SoftAssertions();
+    for (int cp = 0; cp <= Character.MAX_CODE_POINT; cp++) {
+      CharClassBuilder builder = new CharClassBuilder();
+      UnicodeCaseFolding.addUnicodeFoldedRange(builder, cp, cp);
+      CharClass folded = builder.build();
+      int[] closure = UnicodeCaseFolding.unicodeFoldClosure(cp);
+      if (closure.length != folded.numRunes()
+          || !Arrays.stream(closure).allMatch(folded::contains)) {
+        softly.fail("U+%04X: closure %s, folded class %s", cp, Arrays.toString(closure), folded);
+      }
+    }
+    softly.assertAll();
   }
 
   @Test

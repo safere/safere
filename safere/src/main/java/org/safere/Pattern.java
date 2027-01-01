@@ -500,19 +500,24 @@ public final class Pattern implements Serializable {
                 && !lit.foldCase()
             ? InnerLiteralSearch.compile(ast, rejectPrefilter)
             : null;
-    boolean literalAlternationShape =
+    // The start plan also covers non-ASCII, folded, and prefix-only alternations, which the
+    // literal-alternation runner rejects, so ask the runner before analyzing captures for it.
+    String[] exactAlternatives =
         this.matchDescriptor.literalMatch() == null
-            && resolvedMultiAnchor.startPlan()
-                instanceof MultiAnchorDescriptor.StartPlan.MultiLiteral ml
-            && !ml.foldCase()
-            && !ml.unicodeFold()
-            && (rejectPrefilter == null
-                || rejectPrefilter instanceof RejectPrefilter.DisjointLiterals);
+                && resolvedMultiAnchor.startPlan()
+                    instanceof MultiAnchorDescriptor.StartPlan.MultiLiteral ml
+                && !ml.foldCase()
+                && !ml.prefixOnly()
+                && (rejectPrefilter == null
+                    || rejectPrefilter instanceof RejectPrefilter.DisjointLiterals)
+            ? LiteralAlternation.exactAlternatives(ast)
+            : null;
     // Analyze captures eagerly only for the small programs these runners accept.
     this.capturesAdmitFastPaths =
         numGroups() == 0
             || (((enginePathOptions.literalFastPaths()
-                        && (this.matchDescriptor.literalMatch() != null || literalAlternationShape))
+                        && (this.matchDescriptor.literalMatch() != null
+                            || exactAlternatives != null))
                     || (enginePathOptions.charClassMatchFastPaths()
                         && this.matchDescriptor.charClassRepeat() != null)
                     || shiftDfaShape())
@@ -520,9 +525,9 @@ public final class Pattern implements Serializable {
     // The literal-alternation runner skips canReject on its initial String find().
     // The filter's type still selects its window policy; fallback operations retain the filter.
     this.literalAlternation =
-        literalAlternationShape && capturesAdmitFastPaths
+        capturesAdmitFastPaths
             ? LiteralAlternation.compile(
-                ast,
+                exactAlternatives,
                 rejectPrefilter instanceof RejectPrefilter.DisjointLiterals,
                 enginePathOptions.dfa(),
                 utf8StartAccelerator instanceof Utf8StartAccelerator.CharClass charClass

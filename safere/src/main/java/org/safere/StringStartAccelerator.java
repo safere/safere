@@ -83,9 +83,7 @@ sealed interface StringStartAccelerator {
         if (!ml.foldCase()
             && !ml.unicodeFold()
             && ml.literals().length >= 7
-            && !hasWordBoundary
-            && ml.fallbackClass() != null
-            && ml.fallbackClass().isSelective()
+            && ml.fallbackClassUsable(hasWordBoundary)
             && MultiLiteral.allInitialsInLowTable(ml.literals())) {
           yield CharClass.create(ml.fallbackClass(), searchesEveryUtf16Unit);
         }
@@ -93,24 +91,25 @@ sealed interface StringStartAccelerator {
         if (multi != null) {
           yield multi;
         }
-        yield hasWordBoundary || ml.fallbackClass() == null || !ml.fallbackClass().isSelective()
-            ? null
-            : CharClass.create(ml.fallbackClass(), searchesEveryUtf16Unit);
+        yield ml.fallbackClassUsable(hasWordBoundary)
+            ? CharClass.create(ml.fallbackClass(), searchesEveryUtf16Unit)
+            : null;
       }
       case MultiAnchorDescriptor.StartPlan.LeadingExpansion le -> {
         InnerLiteralSet innerLiterals = LeadingExpansion.innerLiterals(le);
-        StringStartAccelerator inner =
-            innerLiterals != null
-                ? null
-                : create(le.innerPlan(), hasWordBoundary, searchesEveryUtf16Unit);
-        if (le.minRepetition() > 0 && inner instanceof MultiLiteral) {
+        StringStartAccelerator inner;
+        if (innerLiterals != null) {
+          inner = null;
+        } else if (le.minRepetition() > 0
+            && le.innerPlan() instanceof MultiAnchorDescriptor.StartPlan.MultiLiteral ml) {
+          // A required leading class rejects a multi-literal scanner's lower-bound results one at
+          // a time, so scan for the first characters instead of building that scanner.
           inner =
-              le.innerPlan() instanceof MultiAnchorDescriptor.StartPlan.MultiLiteral ml
-                      && !hasWordBoundary
-                      && ml.fallbackClass() != null
-                      && ml.fallbackClass().isSelective()
+              ml.fallbackClassUsable(hasWordBoundary)
                   ? CharClass.create(ml.fallbackClass(), searchesEveryUtf16Unit)
                   : null;
+        } else {
+          inner = create(le.innerPlan(), hasWordBoundary, searchesEveryUtf16Unit);
         }
         yield inner != null || innerLiterals != null
             ? new LeadingExpansion(

@@ -592,6 +592,17 @@ final class MultiLiteralHashChain {
     }
 
     static ByteHashChain compile(String[] literals, boolean foldCase, boolean unicodeFold) {
+      return compile(literals, foldCase, unicodeFold, null);
+    }
+
+    /**
+     * Compiles a hash chain for {@code literals}, or returns null if they are ineligible.
+     *
+     * @param foldCodePoints the case variants of each literal's code points, as in {@link
+     *     TeddyModel#foldCodePoints}, or null to compute the variants that a Unicode fold needs
+     */
+    static ByteHashChain compile(
+        String[] literals, boolean foldCase, boolean unicodeFold, int[][][] foldCodePoints) {
       if (literals == null || literals.length < 2 || literals.length > MAX_LITERALS) {
         return null;
       }
@@ -601,7 +612,7 @@ final class MultiLiteralHashChain {
       if (foldCase && !unicodeFold) {
         return compileAsciiFold(literals);
       }
-      return compileUnicodeFold(literals);
+      return compileUnicodeFold(literals, foldCodePoints);
     }
 
     private static ByteHashChain compileExact(String[] literals) {
@@ -728,7 +739,7 @@ final class MultiLiteralHashChain {
           prefixLen);
     }
 
-    private static ByteHashChain compileUnicodeFold(String[] literals) {
+    private static ByteHashChain compileUnicodeFold(String[] literals, int[][][] knownFolds) {
       int n = literals.length;
       int[][][] foldCodePoints = new int[n][][];
       byte[][][][] encodedVariants = new byte[n][][][];
@@ -748,7 +759,8 @@ final class MultiLiteralHashChain {
         byte[][][] litEncoded = new byte[cps.length][][];
         int litMinBytes = 0;
         for (int j = 0; j < cps.length; j++) {
-          int[] variants = TeddyModel.unicodeFoldVariants(cps[j]);
+          int[] variants =
+              knownFolds != null ? knownFolds[i][j] : TeddyModel.unicodeFoldVariants(cps[j]);
           if (variants == null) {
             return null;
           }
