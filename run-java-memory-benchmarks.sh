@@ -263,7 +263,8 @@ write_generated_jmh_arguments() {
   java $JVM_ARGS \
     -cp "$BENCHMARK_JAR" \
     org.safere.benchmark.BenchmarkCollectionPlan \
-    runner-arguments "$bench" "$BENCHMARK_JAR" "${overridden_parameters[@]}" \
+    runner-arguments "$bench" "$BENCHMARK_JAR" \
+    ${overridden_parameters[@]+"${overridden_parameters[@]}"} \
     > "$GENERATED_JMH_ARGUMENT_FILE"
   if [ ${#CROSS_ENGINE_PREFIXES[@]} -gt 0 ] && [ "$override_timing" = false ]; then
     java $JVM_ARGS \
