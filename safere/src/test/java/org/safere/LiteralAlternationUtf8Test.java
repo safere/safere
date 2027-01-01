@@ -115,7 +115,9 @@ class LiteralAlternationUtf8Test {
     // The DFA can start in the dense tail after the literal search rules out the padding.
     String padding = "x".repeat(32_768);
     String shortTail = padding + "aabb".repeat(1_024);
-    LiteralAlternation plan = LiteralAlternation.compile(pattern.ast(), false, true, null);
+    LiteralAlternation plan =
+        LiteralAlternation.compile(
+            LiteralAlternation.exactAlternatives(pattern.ast()), false, true, null);
     for (long result :
         new long[] {
           plan.find(shortTail, 0), plan.find(new Utf8InputScanner(shortTail.getBytes(UTF_8)), 0)

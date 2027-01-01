@@ -14,6 +14,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @DisabledForCrosscheck("implementation test invokes the experimental Teddy vector kernel directly")
 class TeddyVectorScanTest {
@@ -248,38 +250,44 @@ class TeddyVectorScanTest {
     assertThat(found).isEqualTo(prefix.length());
   }
 
-  @Test
-  void periodicLongNearMissTriggersWorkLimitWithoutSkippingBucketSibling() {
+  /** Up to eight literals have a bucket each and are verified by a loop of their own. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void periodicLongNearMissTriggersWorkLimitWithoutSkippingSibling(boolean sharedBucket) {
     assumeTrue(VectorScanProviders.vectorProviderAvailable(), "Vector provider is not enabled");
     assumeTrue(TeddyVectorScan.isSupported(), "Teddy vector width is not supported");
-    // Construct a long periodic literal (length 1089) whose 3-byte prefix recurs every 68 bytes
-    // (>= 64-byte density stride so the strike counter does not trip). Each full candidate misses
-    // both longLit (1089) and its bucket sibling (73), charging 1162 work. With total length 3000
-    // (workLimit = 6000), 5 misses charge 5810 (< 6000), and the 6th candidate at position 340
-    // exhausts the budget on longLit (5810 + 1089 = 6899 >= 6000) right before checking sibling.
-    // Placing the sibling match at exact position 340 guarantees that returning candidatePos + 1
-    // would fail both the exact resume-position check and the end-to-end Pattern find().
+    // The 3-byte prefix of the long literal (length 1089) recurs every 68 bytes, which is above
+    // the 64-byte density stride, so the strike counter does not trip. The candidate at 0 misses
+    // both the long literal and its sibling (length 73) and charges 1162 units. At 68, the
+    // long literal alone brings the work far beyond what the 68 bytes covered allow, so the scan
+    // stops before it checks the sibling, which matches there. A fallback to the next position
+    // would lose that match.
     String unit = "abc" + "x".repeat(65);
     String longLit = unit.repeat(16) + "z";
-    String[] literals = {
-      longLit,
-      "banana",
-      "cherry",
-      "durian",
-      "elderberry",
-      "fig",
-      "grape",
-      "honeydew",
-      "abc" + "x".repeat(65) + "MATCH"
-    };
+    String sibling = unit + "MATCH";
+    String[] literals =
+        sharedBucket
+            ? new String[] {
+              longLit,
+              "banana",
+              "cherry",
+              "durian",
+              "elderberry",
+              "fig",
+              "grape",
+              "honeydew",
+              sibling
+            }
+            : new String[] {longLit, "banana", "cherry", "durian", sibling};
     TeddyModel model = TeddyModel.compile(literals, 64);
     assertThat(model).isNotNull();
-    assertThat(model.literalBuckets()[0]).isEqualTo(model.literalBuckets()[8]);
+    int[] buckets = model.literalBuckets();
+    assertThat(buckets[0] == buckets[buckets.length - 1]).isEqualTo(sharedBucket);
 
-    String prefix = unit.repeat(6) + "MATCH";
+    String prefix = unit.repeat(2) + "MATCH";
     String hay = prefix + "y".repeat(3000 - prefix.length());
     byte[] bytes = hay.getBytes(US_ASCII);
-    int expectedMatch = unit.length() * 5;
+    int expectedMatch = unit.length();
     int res = TeddyVectorScan.indexOfTeddyUtf8(bytes, 0, bytes.length, model, 0);
     assertThat(VectorScanProvider.isFallback(res)).isTrue();
     assertThat(VectorScanProvider.fallbackPosition(res)).isEqualTo(expectedMatch);
@@ -289,7 +297,7 @@ class TeddyVectorScanTest {
     Utf8Matcher matcher = pattern.matcher(Utf8Input.validated(bytes));
     assertThat(matcher.find()).isTrue();
     assertThat(matcher.start()).isEqualTo(expectedMatch);
-    assertThat(matcher.end()).isEqualTo(expectedMatch + literals[8].length());
+    assertThat(matcher.end()).isEqualTo(expectedMatch + sibling.length());
   }
 
   @Test

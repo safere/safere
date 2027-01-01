@@ -161,6 +161,7 @@ public final class Pattern implements Serializable {
   private final transient CharClassScanInfo charClassPrefix;
   private final transient CharClassScanInfo anchoredCharClassPrefix;
   private final transient Utf8StartAccelerator utf8StartAccelerator;
+  private final transient boolean multiLiteralHasSelectiveClass;
   private final transient AcceleratorPolicy utf8StartPolicy;
   private final transient StringStartAccelerator stringStartAccelerator;
   private final transient AcceleratorPolicy stringStartPolicy;
@@ -332,7 +333,8 @@ public final class Pattern implements Serializable {
                 flatDfaProg(),
                 dfaStartAcceleration() ? stringStartAccelerator : null,
                 dfaStartAcceleration() ? utf8StartAccelerator : null,
-                innerLiteralSearch != null);
+                innerLiteralSearch != null,
+                multiLiteralHasSelectiveClass);
       }
     }
     return cache.startRegister;
@@ -436,6 +438,8 @@ public final class Pattern implements Serializable {
     this.utf8StartAccelerator =
         Utf8StartAccelerator.create(
             resolvedMultiAnchor, prog.hasWordBoundary(), prog.lineStartUnixLines());
+    this.multiLiteralHasSelectiveClass =
+        resolvedMultiAnchor.multiLiteralHasSelectiveClass(prog.hasWordBoundary());
     this.utf8StartPolicy =
         this.utf8StartAccelerator != null ? this.utf8StartAccelerator.policy() : null;
     // Fold the option into prepared literal data so the search methods need no extra guard.
@@ -500,17 +504,24 @@ public final class Pattern implements Serializable {
                 && !lit.foldCase()
             ? InnerLiteralSearch.compile(ast, rejectPrefilter)
             : null;
-    boolean literalAlternationShape =
+    // The start plan also covers non-ASCII, folded, and prefix-only alternations, which the
+    // literal-alternation runner rejects, so ask the runner before analyzing captures for it.
+    String[] exactAlternatives =
         this.matchDescriptor.literalMatch() == null
-            && resolvedMultiAnchor.startPlan()
-                instanceof MultiAnchorDescriptor.StartPlan.MultiLiteral
-            && (rejectPrefilter == null
-                || rejectPrefilter instanceof RejectPrefilter.DisjointLiterals);
+                && resolvedMultiAnchor.startPlan()
+                    instanceof MultiAnchorDescriptor.StartPlan.MultiLiteral ml
+                && !ml.foldCase()
+                && !ml.prefixOnly()
+                && (rejectPrefilter == null
+                    || rejectPrefilter instanceof RejectPrefilter.DisjointLiterals)
+            ? LiteralAlternation.exactAlternatives(ast)
+            : null;
     // Analyze captures eagerly only for the small programs these runners accept.
     this.capturesAdmitFastPaths =
         numGroups() == 0
             || (((enginePathOptions.literalFastPaths()
-                        && (this.matchDescriptor.literalMatch() != null || literalAlternationShape))
+                        && (this.matchDescriptor.literalMatch() != null
+                            || exactAlternatives != null))
                     || (enginePathOptions.charClassMatchFastPaths()
                         && this.matchDescriptor.charClassRepeat() != null)
                     || shiftDfaShape())
@@ -518,9 +529,9 @@ public final class Pattern implements Serializable {
     // The literal-alternation runner skips canReject on its initial String find().
     // The filter's type still selects its window policy; fallback operations retain the filter.
     this.literalAlternation =
-        literalAlternationShape && capturesAdmitFastPaths
+        capturesAdmitFastPaths
             ? LiteralAlternation.compile(
-                ast,
+                exactAlternatives,
                 rejectPrefilter instanceof RejectPrefilter.DisjointLiterals,
                 enginePathOptions.dfa(),
                 utf8StartAccelerator instanceof Utf8StartAccelerator.CharClass charClass
@@ -2208,6 +2219,25 @@ public final class Pattern implements Serializable {
     return fallback;
   }
 
+  /**
+   * Returns the UTF-8 search for a whole-pattern ASCII case-insensitive literal, or null for other
+   * literals. It is the start accelerator where that searches for the same literal.
+   */
+  private Utf8StartAccelerator.CaseInsensitiveLiteral utf8IgnoreCaseSearch(String literal) {
+    if (!matchDescriptor.literalFoldCase()
+        || matchDescriptor.literalUnicodeFold()
+        || literal.isEmpty()
+        || !Ascii.isAscii(literal)) {
+      return null;
+    }
+    return utf8StartAccelerator instanceof Utf8StartAccelerator.CaseInsensitiveLiteral search
+            && search.prefix().length() == literal.length()
+            && Ascii.regionMatchesIgnoreCase(search.prefix(), 0, literal, literal.length())
+        ? search
+        : (Utf8StartAccelerator.CaseInsensitiveLiteral)
+            Utf8StartAccelerator.CaseInsensitiveLiteral.create(literal);
+  }
+
   private Matcher.PreparedMatchRunner createBasePreparedRunner(boolean regionActive) {
     String literal = matchDescriptor.literalMatch();
     if (canUseLiteralPreparedRunner(literal, capturesAdmitFastPaths, enginePathOptions)) {
@@ -2224,7 +2254,8 @@ public final class Pattern implements Serializable {
           matchDescriptor.literalFoldCase()
               ? createLiteralFallbackRunner(regionActive)
               : Matcher.FallbackPreparedRunner.INSTANCE,
-          matchDescriptor.classHashChain());
+          matchDescriptor.classHashChain(),
+          utf8IgnoreCaseSearch(literal));
     }
 
     return createLiteralFallbackRunner(regionActive);

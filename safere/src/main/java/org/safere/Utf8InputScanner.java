@@ -839,7 +839,8 @@ final class Utf8InputScanner extends ByteSwarScan implements InputScanner {
     if (prefix.isEmpty()) {
       return start <= maxStart ? start : -1;
     }
-    int limit = Math.min(length, maxStart + prefix.length());
+    // Clamp the start rather than the end: maxStart plus the prefix length can overflow.
+    int limit = Math.min(maxStart, length - prefix.length()) + prefix.length();
     return indexOfLinearIgnoreCase(bytes, offset, limit, prefix, failure, start);
   }
 

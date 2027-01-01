@@ -196,10 +196,17 @@ final class ByteVectorScan {
 
     ByteVector lowVec = ByteVector.broadcast(SPECIES, low);
     ByteVector highVec = ByteVector.broadcast(SPECIES, high);
+    boolean foldBit = low != high && (low ^ high) == 0x20 && (low & 0x20) != 0;
+    boolean exactOnly = low == high;
 
     for (; pos <= limit; pos += vectorLen) {
       ByteVector inputVec = ByteVector.fromArray(SPECIES, bytes, offset + pos);
-      VectorMask<Byte> matchMask = inputVec.compare(EQ, lowVec).or(inputVec.compare(EQ, highVec));
+      VectorMask<Byte> matchMask =
+          foldBit
+              ? inputVec.or((byte) 0x20).compare(EQ, lowVec)
+              : exactOnly
+                  ? inputVec.compare(EQ, lowVec)
+                  : inputVec.compare(EQ, lowVec).or(inputVec.compare(EQ, highVec));
 
       if (matchMask.anyTrue()) {
         long activeLanes = matchMask.toLong();
@@ -306,16 +313,18 @@ final class ByteVectorScan {
     int baseOffset2 = offset + offset2;
     boolean hasHigh1 = (low1 != high1);
     boolean hasHigh2 = (low2 != high2);
+    boolean fold1 = hasHigh1 && (low1 ^ high1) == 0x20 && (low1 & 0x20) != 0;
+    boolean fold2 = hasHigh2 && (low2 ^ high2) == 0x20 && (low2 & 0x20) != 0;
 
-    if (hasHigh1 && hasHigh2) {
+    if (fold1 && fold2) {
       for (; pos <= limit; pos += vectorLen) {
         ByteVector inputVec1 = ByteVector.fromArray(SPECIES, bytes, baseOffset1 + pos);
-        VectorMask<Byte> mask1 = inputVec1.compare(EQ, lowVec1).or(inputVec1.compare(EQ, highVec1));
+        VectorMask<Byte> mask1 = inputVec1.or((byte) 0x20).compare(EQ, lowVec1);
         if (!mask1.anyTrue()) {
           continue;
         }
         ByteVector inputVec2 = ByteVector.fromArray(SPECIES, bytes, baseOffset2 + pos);
-        VectorMask<Byte> mask2 = inputVec2.compare(EQ, lowVec2).or(inputVec2.compare(EQ, highVec2));
+        VectorMask<Byte> mask2 = inputVec2.or((byte) 0x20).compare(EQ, lowVec2);
         VectorMask<Byte> matchMask = mask1.and(mask2);
 
         if (matchMask.anyTrue()) {
@@ -340,17 +349,21 @@ final class ByteVectorScan {
       for (; pos <= limit; pos += vectorLen) {
         ByteVector inputVec1 = ByteVector.fromArray(SPECIES, bytes, baseOffset1 + pos);
         VectorMask<Byte> mask1 =
-            hasHigh1
-                ? inputVec1.compare(EQ, lowVec1).or(inputVec1.compare(EQ, highVec1))
-                : inputVec1.compare(EQ, lowVec1);
+            fold1
+                ? inputVec1.or((byte) 0x20).compare(EQ, lowVec1)
+                : hasHigh1
+                    ? inputVec1.compare(EQ, lowVec1).or(inputVec1.compare(EQ, highVec1))
+                    : inputVec1.compare(EQ, lowVec1);
         if (!mask1.anyTrue()) {
           continue;
         }
         ByteVector inputVec2 = ByteVector.fromArray(SPECIES, bytes, baseOffset2 + pos);
         VectorMask<Byte> mask2 =
-            hasHigh2
-                ? inputVec2.compare(EQ, lowVec2).or(inputVec2.compare(EQ, highVec2))
-                : inputVec2.compare(EQ, lowVec2);
+            fold2
+                ? inputVec2.or((byte) 0x20).compare(EQ, lowVec2)
+                : hasHigh2
+                    ? inputVec2.compare(EQ, lowVec2).or(inputVec2.compare(EQ, highVec2))
+                    : inputVec2.compare(EQ, lowVec2);
         VectorMask<Byte> matchMask = mask1.and(mask2);
 
         if (matchMask.anyTrue()) {
@@ -460,8 +473,7 @@ final class ByteVectorScan {
           for (int i = 0; i < numLits; i++) {
             int candidatePos = matchIndex - anchorOffsets[i];
             String lit = literals[i];
-            if (candidatePos >= start
-                && candidatePos + lit.length() <= length
+            if (WorkLimit.candidateInBounds(candidatePos, start, length, lit.length())
                 && (bytes[offset + matchIndex] & 0xFF) == (anchorChars[i] & 0xFF)) {
               if (WorkCounterConfig.ENABLED) {
                 WorkCounter.record(lit.length());
@@ -485,7 +497,8 @@ final class ByteVectorScan {
       int value = bytes[offset + pos] & 0xFF;
       for (int i = 0; i < numLits; i++) {
         String lit = literals[i];
-        if (value == anchorChars[i] && pos + lit.length() <= length) {
+        if (value == anchorChars[i]
+            && WorkLimit.candidateInBounds(pos, start, length, lit.length())) {
           if (WorkCounterConfig.ENABLED) {
             WorkCounter.record(lit.length());
           }

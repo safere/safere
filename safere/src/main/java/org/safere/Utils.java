@@ -35,6 +35,24 @@ final class Utils {
     return r >= MIN_RUNE && r <= MAX_RUNE && (r < MIN_SURROGATE || r > MAX_SURROGATE);
   }
 
+  /** Returns whether {@code s} has a surrogate outside a pair, which UTF-8 cannot encode. */
+  static boolean hasUnpairedSurrogate(String s) {
+    int len = s.length();
+    for (int i = 0; i < len; i++) {
+      char c = s.charAt(i);
+      if (Character.isHighSurrogate(c)) {
+        if (i + 1 < len && Character.isLowSurrogate(s.charAt(i + 1))) {
+          i++;
+        } else {
+          return true;
+        }
+      } else if (Character.isLowSurrogate(c)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** Returns true if the code point is an ASCII letter or digit. */
   public static boolean isAlnum(int r) {
     return Ascii.isAlnum(r);

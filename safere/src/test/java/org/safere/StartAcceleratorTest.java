@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Random;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.safere.Pattern.FixedOffsetLiteral;
 
@@ -34,26 +35,52 @@ class StartAcceleratorTest {
   }
 
   @Test
-  void stringMultiLiteralPlanRetainsSelectiveCharacterClassFallback() {
+  void stringMultiLiteralPlanSelectsMultiLiteralAccelerator() {
     MultiAnchorDescriptor.StartPlan plan = Pattern.compile("apple|banana|cherry").startPlan();
 
     assertThat(plan).isInstanceOf(MultiAnchorDescriptor.StartPlan.MultiLiteral.class);
     assertThat(StringStartAccelerator.create(plan, false))
-        .isInstanceOf(StringStartAccelerator.CharClass.class);
+        .isInstanceOf(StringStartAccelerator.MultiLiteral.class);
+  }
+
+  /** A String hash chain skips less than the length of the shortest literal per probe. */
+  @ParameterizedTest
+  @CsvSource({
+    "(?iu)москва|тверь, true",
+    "(?iu)москва|омск, false",
+    "(?iu)дом|вода, false",
+    "(?i)alpha|bravo, true",
+    "(?i)alpha|echo, false",
+  })
+  void foldedAlternationUsesStringHashChainFromFiveCharacters(String regex, boolean expected) {
+    StringStartAccelerator accelerator = Pattern.compile(regex).stringStartAccelerator();
+
+    assertThat(accelerator instanceof StringStartAccelerator.MultiLiteral)
+        .as("hash chain in %s", accelerator)
+        .isEqualTo(expected);
   }
 
   @Test
-  void utf8MultiLiteralPlanDoesNotUseNonselectiveCharacterClassFallback() {
-    MultiAnchorDescriptor.StartPlan plan = Pattern.compile("afoo|bfoo|cfoo|dfoo").startPlan();
+  void utf8MultiLiteralPlanSelectsMultiLiteralAccelerator() {
+    MultiAnchorDescriptor.StartPlan plan = Pattern.compile("afooo|bfooo|cfooo|dfooo").startPlan();
 
     assertThat(plan).isInstanceOf(MultiAnchorDescriptor.StartPlan.MultiLiteral.class);
     Utf8StartAccelerator accelerator = Utf8StartAccelerator.create(plan, false);
     if (VectorScanProviders.vectorProviderAvailable()) {
       assertThat(accelerator).isInstanceOf(Utf8StartAccelerator.MultiLiteral.class);
-    } else if (VectorScanProviders.vectorProviderAvailable()) {
-      assertThat(accelerator).isInstanceOf(Utf8StartAccelerator.Teddy.class);
     } else {
-      assertThat(accelerator).isNull();
+      assertThat(accelerator).isInstanceOf(Utf8StartAccelerator.ByteMultiLiteral.class);
+    }
+
+    // Short ASCII literals below the 5-byte hash-chain threshold still skip non-selective
+    // fallbacks on the non-Vector provider because the flat ASCII DFA outperforms short skips.
+    MultiAnchorDescriptor.StartPlan shortPlan = Pattern.compile("afoo|bfoo|cfoo|dfoo").startPlan();
+    assertThat(shortPlan).isInstanceOf(MultiAnchorDescriptor.StartPlan.MultiLiteral.class);
+    Utf8StartAccelerator shortAcc = Utf8StartAccelerator.create(shortPlan, false);
+    if (VectorScanProviders.vectorProviderAvailable()) {
+      assertThat(shortAcc).isInstanceOf(Utf8StartAccelerator.MultiLiteral.class);
+    } else {
+      assertThat(shortAcc).isNull();
     }
   }
 
@@ -760,13 +787,13 @@ class StartAcceleratorTest {
   }
 
   @Test
-  void literalAlternationRetainsStringCharacterClassFallback() {
+  void literalAlternationSelectsStringMultiLiteralAccelerator() {
     Pattern pattern = Pattern.compile("apple|banana|cherry");
 
     assertThat(pattern.startPlan())
         .isInstanceOf(MultiAnchorDescriptor.StartPlan.MultiLiteral.class);
     assertThat(pattern.stringStartAccelerator())
-        .isInstanceOf(StringStartAccelerator.CharClass.class);
+        .isInstanceOf(StringStartAccelerator.MultiLiteral.class);
   }
 
   @Test

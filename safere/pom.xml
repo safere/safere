@@ -345,6 +345,7 @@ final class WorkCounterConfig {
                   </argLine>
                   <includes>
                     <include>org/safere/ByteScanTest.java</include>
+                    <include>org/safere/MultiLiteralAccelerationTest.java</include>
                     <include>org/safere/MultiLiteralTest.java</include>
                     <include>org/safere/ScanDispatchAuditTest.java</include>
                     <include>org/safere/StartAcceleratorTest.java</include>
@@ -375,6 +376,7 @@ final class WorkCounterConfig {
                   </argLine>
                   <includes>
                     <include>org/safere/ByteScanTest.java</include>
+                    <include>org/safere/MultiLiteralAccelerationTest.java</include>
                     <include>org/safere/MultiLiteralTest.java</include>
                     <include>org/safere/ScanDispatchAuditTest.java</include>
                     <include>org/safere/StartAcceleratorTest.java</include>

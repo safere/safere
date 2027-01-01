@@ -28,8 +28,8 @@ import java.util.HashMap;
  * <p>A search answers {@link #FALLBACK} whenever it can't vouch for the match start: the match
  * belongs to an attempt without a register, the match is empty, the start position is not a code
  * point boundary, or the cache budget ran out. The caller then runs the ordinary forward and
- * reverse DFA search. Fallbacks, zero-hit handoffs, and event-heavy searches without an exempt
- * start accelerator waste work, so {@link #find} also tracks them and stops using the automaton for
+ * reverse DFA search. Fallbacks, zero-hit handoffs, and some event-heavy searches ({@link
+ * #chargesEvents}) waste work, so {@link #find} also tracks them and stops using the automaton for
  * a while when they are too frequent (see {@link #FALLBACK_COST} and {@link
  * #MAX_EVENTS_PER_SEARCH}).
  *
@@ -77,8 +77,7 @@ final class StartRegisterSearch {
   static final int BLIND_EVENTS = 256;
 
   // Adaptive switch. Each answered search earns HIT_GAIN credit, up to MAX_CREDIT, unless it is
-  // subject to event penalties (no start accelerator, or an ASCII_RANGE start accelerator) and
-  // spends too many register events for its match length (see below).
+  // charged for its register events (chargesEvents) and spends too many for its match length.
   // Each fallback costs FALLBACK_COST and each handoff costs HANDOFF_COST, so a pattern that keeps
   // handing off without matching pauses instead of paying a handoff scan after every hit. A
   // fallback can rescan up to the match end (about twice the forward work), while a hit saves a
@@ -99,11 +98,11 @@ final class StartRegisterSearch {
   static final int HANDOFF_COST = FALLBACK_COST;
 
   /**
-   * Register events allowed per answered search subject to event penalties (no start accelerator or
-   * {@link AcceleratorPolicy#ASCII_RANGE}) before charging credit. Dense matches (such as {@code
-   * \b\w+\b}) take only a couple of events; patterns that exit the plain inner loop repeatedly on
-   * failed attempts before finding a match within {@link #HANDOFF_DISTANCE} (or across
-   * uninterrupted dense ASCII runs) can be slower than the ordinary forward and reverse DFA.
+   * Register events allowed per answered search before {@link #chargesEvents} charges credit. Dense
+   * matches (such as {@code \b\w+\b}) take only a couple of events; patterns that exit the plain
+   * inner loop repeatedly on failed attempts before finding a match within {@link
+   * #HANDOFF_DISTANCE} (or across uninterrupted dense ASCII runs) can be slower than the ordinary
+   * forward and reverse DFA.
    */
   static final int MAX_EVENTS_PER_SEARCH = 8;
 
@@ -196,6 +195,8 @@ final class StartRegisterSearch {
   private final AcceleratorPolicy stringPolicy;
   private final Utf8StartAccelerator utf8Accelerator;
   private final AcceleratorPolicy utf8Policy;
+  private final boolean chargesStringEvents;
+  private final boolean chargesUtf8Events;
   private final LeadingExpansionCursor leadingExpansionCursor;
   private final boolean flat;
   private final int unanchoredStart;
@@ -271,7 +272,8 @@ final class StartRegisterSearch {
       Prog prog,
       StringStartAccelerator stringAccelerator,
       Utf8StartAccelerator utf8Accelerator,
-      boolean hasInnerLiteral) {
+      boolean hasInnerLiteral,
+      boolean selectiveFirstCharacter) {
     this.prog = prog;
     // Once starts fail, let the forward DFA probe the suffix on its usual failure budget.
     this.handoffDistance =
@@ -280,6 +282,14 @@ final class StartRegisterSearch {
     this.stringPolicy = stringAccelerator != null ? stringAccelerator.policy() : null;
     this.utf8Accelerator = utf8Accelerator;
     this.utf8Policy = utf8Accelerator != null ? utf8Accelerator.policy() : null;
+    this.chargesStringEvents =
+        stringPolicy == null
+            || stringPolicy.equals(AcceleratorPolicy.ASCII_RANGE)
+            || (!selectiveFirstCharacter && isMultiLiteralScan(stringAccelerator));
+    this.chargesUtf8Events =
+        utf8Policy == null
+            || utf8Policy.equals(AcceleratorPolicy.ASCII_RANGE)
+            || (!selectiveFirstCharacter && isMultiLiteralScan(utf8Accelerator));
     this.leadingExpansionCursor =
         stringAccelerator instanceof StringStartAccelerator.LeadingExpansion
                 || utf8Accelerator instanceof Utf8StartAccelerator.LeadingExpansion
@@ -321,14 +331,20 @@ final class StartRegisterSearch {
    */
   static StartRegisterSearch create(
       Prog prog, StringStartAccelerator stringAccelerator, Utf8StartAccelerator utf8Accelerator) {
-    return create(prog, stringAccelerator, utf8Accelerator, false);
+    return create(prog, stringAccelerator, utf8Accelerator, false, false);
   }
 
+  /**
+   * As {@link #create(Prog, StringStartAccelerator, Utf8StartAccelerator)}. {@code
+   * selectiveFirstCharacter} says that few input positions can start a literal of a multi-literal
+   * accelerator's set; see {@link #chargesEvents}.
+   */
   static StartRegisterSearch create(
       Prog prog,
       StringStartAccelerator stringAccelerator,
       Utf8StartAccelerator utf8Accelerator,
-      boolean hasInnerLiteral) {
+      boolean hasInnerLiteral,
+      boolean selectiveFirstCharacter) {
     if (prog.anchorStart()
         || prog.anchorEnd()
         || prog.hasTextAnchor()
@@ -357,7 +373,8 @@ final class StartRegisterSearch {
         return null;
       }
     }
-    return new StartRegisterSearch(prog, stringAccelerator, utf8Accelerator, hasInnerLiteral);
+    return new StartRegisterSearch(
+        prog, stringAccelerator, utf8Accelerator, hasInnerLiteral, selectiveFirstCharacter);
   }
 
   /**
@@ -390,7 +407,7 @@ final class StartRegisterSearch {
     } else if (result <= HANDOFF) {
       penalize(HANDOFF_COST);
     } else if (searchEvents > MAX_EVENTS_PER_SEARCH
-        && !exemptsEventPenalty(text)
+        && chargesEvents(text)
         && searchEvents > savedReverseUnits(result) / MATCH_UNITS_PER_EVENT) {
       penalize(
           Math.min(MAX_EVENT_COST, Math.max(FALLBACK_COST, searchEvents / MAX_EVENTS_PER_SEARCH)));
@@ -419,13 +436,34 @@ final class StartRegisterSearch {
     }
   }
 
-  // Keys on accelerator kind, not whether startBackoff currently allows skipping.
-  // Selective ASCII-range accelerators stay subject to event penalties because uninterrupted runs
-  // of matching start characters keep the engine out of the start state, so scan backoff never
-  // observes them.
-  private boolean exemptsEventPenalty(InputScanner text) {
-    AcceleratorPolicy policy = startPolicy(text);
-    return policy != null && !policy.equals(AcceleratorPolicy.ASCII_RANGE);
+  /**
+   * Returns whether an event-heavy search of {@code text} costs credit. That is the case without a
+   * start accelerator and with two kinds whose own backoff leaves such a search slow. Uninterrupted
+   * runs of a selective ASCII range's characters keep the engine out of the start state, so scan
+   * backoff never observes them. A multi-literal scan for a set whose first characters are too
+   * common to scan for backs off on near misses, which then run unaccelerated. A range behind a
+   * leading expansion is not charged, a multi-literal scan there is. Depends on the accelerator,
+   * not on whether {@code startBackoff} currently allows skipping.
+   */
+  private boolean chargesEvents(InputScanner text) {
+    return text instanceof Utf8InputScanner ? chargesUtf8Events : chargesStringEvents;
+  }
+
+  private static boolean isMultiLiteralScan(StringStartAccelerator accelerator) {
+    StringStartAccelerator scan =
+        accelerator instanceof StringStartAccelerator.LeadingExpansion le && le.inner() != null
+            ? le.inner()
+            : accelerator;
+    return scan.policy().equals(AcceleratorPolicy.MULTI_LITERAL);
+  }
+
+  private static boolean isMultiLiteralScan(Utf8StartAccelerator accelerator) {
+    Utf8StartAccelerator scan =
+        accelerator instanceof Utf8StartAccelerator.LeadingExpansion le && le.inner() != null
+            ? le.inner()
+            : accelerator;
+    return scan.policy().equals(AcceleratorPolicy.MULTI_LITERAL)
+        || scan.policy().equals(AcceleratorPolicy.VECTOR_MULTI_LITERAL_PREFIX);
   }
 
   /** Returns the position at which a {@link #HANDOFF} result continues. */

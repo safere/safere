@@ -14,6 +14,7 @@ import java.util.Random;
 import java.util.regex.PatternSyntaxException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** Tests for {@link StartRegisterSearch}, the forward find that also recovers the match start. */
@@ -547,6 +548,49 @@ class StartRegisterSearchTest {
     }
     assertThat(trailingMiss.find(gapInput, 0, AdaptiveBackoff.NEUTRAL))
         .isEqualTo(StartRegisterSearch.SKIPPED);
+  }
+
+  /** Near misses make the multi-literal scan back off, which leaves the search unaccelerated. */
+  @ParameterizedTest
+  @CsvSource({
+    "(?i)bravo|aaaaaaaac, aaab_",
+    "(?i)[0-9]*(?:alpha|bravo|charlie|delta|echoes), 1a _",
+    "(?:alpha|bravo|charlie|delta|echoes)[0-9]+, alpha_",
+    "(?:ALPHA|BRAVO|CHARLIE|DELTA)[0-9]+, ALPHA_",
+  })
+  void eventHeavySearchWithMultiLiteralScanLosesCredit(String regex, String unit) {
+    StartRegisterSearch search = search(regex);
+    String text = unit.repeat(StartRegisterSearch.MAX_EVENTS_PER_SEARCH + 4);
+    long quarantined = AdaptiveBackoff.pack(0, 0, text.length());
+    for (InputScanner input :
+        List.of(new StringInputScanner(text), new Utf8InputScanner(text.getBytes(UTF_8)))) {
+      int credit = search.creditForTesting();
+
+      assertThat(search.find(input, 0, quarantined)).isEqualTo(StartRegisterSearch.NO_MATCH);
+      assertThat(search.creditForTesting()).isLessThan(credit);
+    }
+  }
+
+  /** Searches with a scan for these first characters are exempt, and so is the literal scan. */
+  @ParameterizedTest
+  @CsvSource({
+    "(?:delta|bravo)[0-9]+, delta_",
+    "(?iu)москва|казань, моск_",
+    "[0-9]*(?:Москва|Казань), 1Моск_",
+  })
+  void eventHeavySearchWithSelectiveFirstCharactersKeepsCredit(String regex, String unit) {
+    StartRegisterSearch search = search(regex);
+    String text = unit.repeat(StartRegisterSearch.MAX_EVENTS_PER_SEARCH + 4);
+    for (InputScanner input :
+        List.of(new StringInputScanner(text), new Utf8InputScanner(text.getBytes(UTF_8)))) {
+      int credit = search.creditForTesting();
+      long quarantined = AdaptiveBackoff.pack(0, 0, input.length());
+
+      assertThat(search.find(input, 0, quarantined)).isEqualTo(StartRegisterSearch.NO_MATCH);
+      assertThat(search.searchEventsForTesting())
+          .isGreaterThan(StartRegisterSearch.MAX_EVENTS_PER_SEARCH);
+      assertThat(search.creditForTesting()).isGreaterThan(credit);
+    }
   }
 
   @Test

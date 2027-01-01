@@ -36,6 +36,20 @@ final class UnicodeCaseFolding {
     UnicodeCaseClosureIndex.addSourcesForTargetsInRange(ccb, lo, hi);
   }
 
+  /** Returns {@code cp} and every code point that matches it under Unicode folding, ascending. */
+  static int[] unicodeFoldClosure(int cp) {
+    return UnicodeCaseClosureIndex.closureOf(cp);
+  }
+
+  /**
+   * Returns {@link #unicodeFoldClosure}, or null if it has more than the four code points that the
+   * multi-literal scanners support.
+   */
+  static int[] boundedFoldClosure(int cp) {
+    int[] closure = unicodeFoldClosure(cp);
+    return closure.length <= 4 ? closure : null;
+  }
+
   static boolean hasUnicodeCaseVariant(int cp) {
     return cycleFoldRune(cp) != cp || hasExtraCaseLink(cp);
   }
@@ -101,6 +115,25 @@ final class UnicodeCaseFolding {
         ccb.addRune(source(pair));
         index++;
       }
+    }
+
+    private static int[] closureOf(int cp) {
+      int from = lowerBoundTarget(cp);
+      int to = from;
+      while (to < TARGET_TO_SOURCE.length && target(TARGET_TO_SOURCE[to]) == cp) {
+        to++;
+      }
+      // The sources of one target are ascending and do not include the target itself.
+      int[] closure = new int[to - from + 1];
+      int count = 0;
+      while (from < to && source(TARGET_TO_SOURCE[from]) < cp) {
+        closure[count++] = source(TARGET_TO_SOURCE[from++]);
+      }
+      closure[count++] = cp;
+      while (from < to) {
+        closure[count++] = source(TARGET_TO_SOURCE[from++]);
+      }
+      return closure;
     }
 
     private static int lowerBoundTarget(int target) {

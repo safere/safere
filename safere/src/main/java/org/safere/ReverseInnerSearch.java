@@ -156,7 +156,10 @@ final class ReverseInnerSearch {
 
   /** Whether a start plan already accelerates from an inner literal. */
   enum StartPlanKind {
-    /** {@code None} or {@code CharClass}: no inner-literal accelerator, so a plan applies. */
+    /**
+     * {@code None}, {@code CharClass}, or a {@code MultiLiteral} that covers only the prefix: no
+     * inner-literal accelerator, so a plan applies.
+     */
     UNACCELERATED,
     /** {@code LeadingExpansion} or {@code FixedOffset}: analyzed, but not yet a candidate. */
     INNER_LITERAL,
@@ -344,9 +347,11 @@ final class ReverseInnerSearch {
           la.innerPlan() instanceof MultiAnchorDescriptor.StartPlan.Literal
               ? null
               : StartPlanKind.LINE_ANCHOR;
+      // A literal after the alternation can be rarer than all of its alternatives together.
+      case MultiAnchorDescriptor.StartPlan.MultiLiteral ml ->
+          ml.prefixOnly() ? StartPlanKind.UNACCELERATED : null;
       // These already start at a literal, have no literal pivot, or keep their own accelerator.
       case MultiAnchorDescriptor.StartPlan.Literal unusedLit -> null;
-      case MultiAnchorDescriptor.StartPlan.MultiLiteral unusedMl -> null;
       case MultiAnchorDescriptor.StartPlan.FixedOffsetClass unusedFc -> null;
     };
   }

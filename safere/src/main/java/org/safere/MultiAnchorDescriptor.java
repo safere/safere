@@ -78,11 +78,30 @@ final class MultiAnchorDescriptor {
     return startPlan instanceof StartPlan.Literal lit && lit.unicodeFold();
   }
 
+  /**
+   * Returns the class that the first code point of every match belongs to, or {@code null} if the
+   * start plan records none. A {@link StartPlan.MultiLiteral} plan keeps it as its fallback class.
+   */
   CharClassScanInfo charClassPrefix() {
     if (startAnchored) {
       return null;
     }
-    return startPlan instanceof StartPlan.CharClass cc ? cc.scanInfo() : null;
+    return switch (startPlan) {
+      case StartPlan.CharClass cc -> cc.scanInfo();
+      case StartPlan.MultiLiteral ml -> ml.fallbackClass();
+      default -> null;
+    };
+  }
+
+  /**
+   * Returns whether the plan searches for a literal set whose first characters are selective,
+   * directly or behind a leading expansion. See {@link
+   * StartPlan.MultiLiteral#fallbackClassSelective}.
+   */
+  boolean multiLiteralHasSelectiveClass(boolean hasWordBoundary) {
+    StartPlan plan =
+        startPlan instanceof StartPlan.LeadingExpansion le ? le.innerPlan() : startPlan;
+    return plan instanceof StartPlan.MultiLiteral ml && ml.fallbackClassSelective(hasWordBoundary);
   }
 
   /**
@@ -127,7 +146,7 @@ final class MultiAnchorDescriptor {
     return switch (le.innerPlan()) {
       case StartPlan.Literal lit -> !lit.foldCase() && rejectImpliedByLiteral(lit.prefix());
       case StartPlan.MultiLiteral ml -> {
-        if (ml.literals().length == 0) {
+        if (ml.foldCase() || ml.unicodeFold() || ml.literals().length == 0) {
           yield false;
         }
         for (String literal : ml.literals()) {
@@ -216,9 +235,46 @@ final class MultiAnchorDescriptor {
     }
 
     @SuppressWarnings("ArrayRecordComponent")
-    record MultiLiteral(String[] literals, CharClassScanInfo fallbackClass) implements StartPlan {
+    record MultiLiteral(
+        String[] literals,
+        CharClassScanInfo fallbackClass,
+        boolean foldCase,
+        boolean unicodeFold,
+        boolean prefixOnly)
+        implements StartPlan {
+      MultiLiteral(String[] literals, CharClassScanInfo fallbackClass) {
+        this(literals, fallbackClass, false, false, false);
+      }
+
       public MultiLiteral {
         Objects.requireNonNull(literals, "literals");
+        if (unicodeFold && !foldCase) {
+          throw new IllegalArgumentException("unicodeFold requires foldCase");
+        }
+      }
+
+      /**
+       * Returns whether a scan for the first character of a literal can stand in for the literal
+       * search where no scanner for the literals is available. A word-boundary program needs the
+       * literals' own positions. A scan for an ASCII range such as {@code [A-F]} is slower than the
+       * DFA on runs of its characters, so an exact ASCII set does without it where the pattern ends
+       * with the literals.
+       */
+      boolean fallbackClassUsable(boolean hasWordBoundary) {
+        return !hasWordBoundary
+            && fallbackClass != null
+            && (fallbackClass.isSelective()
+                || (fallbackClass.isSelectiveAsciiRange()
+                    && (prefixOnly || foldCase || !Ascii.allAscii(literals))));
+      }
+
+      /**
+       * Returns whether the first characters alone are selective enough to be worth preferring to a
+       * scanner for the literals. Unlike {@link #fallbackClassUsable}, never accepts an ASCII
+       * range.
+       */
+      boolean fallbackClassSelective(boolean hasWordBoundary) {
+        return !hasWordBoundary && fallbackClass != null && fallbackClass.isSelective();
       }
     }
 

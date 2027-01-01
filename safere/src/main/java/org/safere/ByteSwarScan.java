@@ -209,36 +209,26 @@ abstract class ByteSwarScan {
     long workLimit = WorkLimit.forRemaining(length - pos);
 
     int maxAnchorOffset = Math.max(offset1, offset2);
+    int limitScalar = lastMatchStart(length, prefixLen);
     // Both anchor word loads and the immediate full-prefix check must fit in the slice.
     int wordEnd = lastWideScanStart(length, prefixLen, maxAnchorOffset, Long.BYTES);
     long repeatedLow1 = (low1 & 0xFFL) * BYTE_ONES;
     long repeatedHigh1 = (high1 & 0xFFL) * BYTE_ONES;
     long repeatedLow2 = (low2 & 0xFFL) * BYTE_ONES;
     long repeatedHigh2 = (high2 & 0xFFL) * BYTE_ONES;
-    boolean hasHigh1 = (low1 != high1);
-    boolean hasHigh2 = (low2 != high2);
+    // OR-ing 0x20 is bit-exact for ASCII letter pairs ('A'..'Z' <-> 'a'..'z').
+    boolean fold1 = low1 != high1 && (low1 ^ high1) == 0x20 && (low1 & 0x20) != 0;
+    boolean fold2 = low2 != high2 && (low2 ^ high2) == 0x20 && (low2 & 0x20) != 0;
+    long foldMask1 = fold1 ? 0x2020_2020_2020_2020L : 0L;
+    long foldMask2 = fold2 ? 0x2020_2020_2020_2020L : 0L;
+    boolean fallbackHigh1 = low1 != high1 && !fold1;
+    boolean fallbackHigh2 = low2 != high2 && !fold2;
 
     while (pos <= wordEnd) {
-      byte c1 = bytes[offset + pos + offset1];
-      if (c1 == low1 || c1 == high1) {
-        byte c2 = bytes[offset + pos + offset2];
-        if (c2 == low2 || c2 == high2) {
-          if (Ascii.regionMatchesIgnoreCase(bytes, offset + pos, prefix, prefixLen)) {
-            return pos;
-          }
-          verificationWork += prefixLen;
-          if (WorkLimit.isExhausted(verificationWork, workLimit)) {
-            return VectorScanProvider.UNSUPPORTED;
-          }
-          pos++;
-          continue;
-        }
-      }
-
       long word1 = (long) LONG_VIEW.get(bytes, offset + pos + offset1);
-      long lowDiff1 = word1 ^ repeatedLow1;
-      long match1 = (lowDiff1 - BYTE_ONES) & ~lowDiff1;
-      if (hasHigh1) {
+      long diff1 = (word1 | foldMask1) ^ repeatedLow1;
+      long match1 = (diff1 - BYTE_ONES) & ~diff1;
+      if (fallbackHigh1) {
         long highDiff1 = word1 ^ repeatedHigh1;
         match1 |= (highDiff1 - BYTE_ONES) & ~highDiff1;
       }
@@ -249,18 +239,23 @@ abstract class ByteSwarScan {
       }
 
       long word2 = (long) LONG_VIEW.get(bytes, offset + pos + offset2);
-      long lowDiff2 = word2 ^ repeatedLow2;
-      long match2 = (lowDiff2 - BYTE_ONES) & ~lowDiff2;
-      if (hasHigh2) {
+      long diff2 = (word2 | foldMask2) ^ repeatedLow2;
+      long match2 = (diff2 - BYTE_ONES) & ~diff2;
+      if (fallbackHigh2) {
         long highDiff2 = word2 ^ repeatedHigh2;
         match2 |= (highDiff2 - BYTE_ONES) & ~highDiff2;
       }
 
       long candidates = highBits1 & match2;
       if (candidates != 0) {
-        for (int index = 0; index < Long.BYTES; index++) {
+        if (!LITTLE_ENDIAN) {
+          candidates = Long.reverseBytes(candidates);
+        }
+        while (candidates != 0) {
+          int index = Long.numberOfTrailingZeros(candidates) >>> 3;
+          candidates &= candidates - 1;
           int candidatePos = pos + index;
-          if (candidatePos <= lastMatchStart(length, prefixLen)) {
+          if (candidatePos <= limitScalar) {
             byte v1 = bytes[offset + candidatePos + offset1];
             byte v2 = bytes[offset + candidatePos + offset2];
             if ((v1 == low1 || v1 == high1) && (v2 == low2 || v2 == high2)) {
@@ -278,7 +273,6 @@ abstract class ByteSwarScan {
       pos += Long.BYTES;
     }
 
-    int limitScalar = lastMatchStart(length, prefixLen);
     for (; pos <= limitScalar; pos++) {
       byte v1 = bytes[offset + pos + offset1];
       byte v2 = bytes[offset + pos + offset2];
@@ -320,29 +314,26 @@ abstract class ByteSwarScan {
     int wordEnd = lastLoadStart(length, prefixLen - 1, Long.BYTES);
     long repeatedLow = (low & 0xFFL) * BYTE_ONES;
     long repeatedHigh = (high & 0xFFL) * BYTE_ONES;
+    boolean fold = low != high && (low ^ high) == 0x20 && (low & 0x20) != 0;
+    long foldMask = fold ? 0x2020_2020_2020_2020L : 0L;
+    boolean fallbackHigh = low != high && !fold;
 
     while (pos <= wordEnd) {
-      // Tier 0: Immediate anchor check in 1 CPU cycle
-      byte currentAnchor = bytes[offset + pos + anchorOffset];
-      if (currentAnchor == low || currentAnchor == high) {
-        if (Ascii.regionMatchesIgnoreCase(bytes, offset + pos, prefix, prefixLen)) {
-          return pos;
-        }
-        verificationWork += prefixLen;
-        if (WorkLimit.isExhausted(verificationWork, workLimit)) {
-          return VectorScanProvider.UNSUPPORTED;
-        }
-        pos++;
-        continue;
-      }
-
       long word = (long) LONG_VIEW.get(bytes, offset + pos + anchorOffset);
-      long lowDiff = word ^ repeatedLow;
-      long highDiff = word ^ repeatedHigh;
-      if (((((lowDiff - BYTE_ONES) & ~lowDiff) | ((highDiff - BYTE_ONES) & ~highDiff))
-              & BYTE_HIGH_BITS)
-          != 0) {
-        for (int index = 0; index < Long.BYTES; index++) {
+      long diff = (word | foldMask) ^ repeatedLow;
+      long match = (diff - BYTE_ONES) & ~diff;
+      if (fallbackHigh) {
+        long highDiff = word ^ repeatedHigh;
+        match |= (highDiff - BYTE_ONES) & ~highDiff;
+      }
+      long candidates = match & BYTE_HIGH_BITS;
+      if (candidates != 0) {
+        if (!LITTLE_ENDIAN) {
+          candidates = Long.reverseBytes(candidates);
+        }
+        while (candidates != 0) {
+          int index = Long.numberOfTrailingZeros(candidates) >>> 3;
+          candidates &= candidates - 1;
           byte value = bytes[offset + pos + anchorOffset + index];
           if (value == low || value == high) {
             int candidatePos = pos + index;
