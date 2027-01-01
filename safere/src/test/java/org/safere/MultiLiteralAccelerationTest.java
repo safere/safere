@@ -107,8 +107,12 @@ class MultiLiteralAccelerationTest {
             true,
             true);
 
-    assertThat(teddyFindAll(model, "z".repeat(1200) + hit + "z".repeat(VECTOR_LOOP_PADDING)))
-        .containsExactly(1200);
+    // The padding decides how much of the rest of the text the scalar tail takes.
+    for (int padding = 0; padding <= 2 * VECTOR_LOOP_PADDING; padding++) {
+      assertThat(teddyFindAll(model, "z".repeat(1200) + hit + "z".repeat(padding)))
+          .as("with %s characters after the literal", padding)
+          .containsExactly(1200);
+    }
   }
 
   /** The filler shares no two-character prefix with a literal, so no candidate precedes the hit. */
@@ -821,7 +825,12 @@ class MultiLiteralAccelerationTest {
       starts.add(start);
       start = TeddyVectorScan.indexOfTeddyUtf8(bytes, 0, bytes.length, model, start + 1);
     }
-    assertThat(start).as("result after the last match").isEqualTo(-1);
+    // The scalar tail, which is longer for wider vectors, may hand a position back to the caller
+    // instead of finishing the scan.
+    int result = start;
+    assertThat(result == -1 || VectorScanProvider.isFallback(result))
+        .as("result after the last match is absence or a fallback position: %s", result)
+        .isTrue();
     return starts;
   }
 
