@@ -42,7 +42,7 @@ jobs:
           python-version: '3.13'
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
 
       - name: Test snapshot publication ordering
         run: python .github/scripts/test_snapshot_freshness.py
