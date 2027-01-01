@@ -262,6 +262,7 @@ public final class ReplacementFuzzer {
     FuzzSupport.MatcherPair replaceFirstMatcher = pattern.matcher(input);
     if (replaceFirstMatcher.replaceFirst(replacement)) {
       replaceFirstMatcher.hasReplacementMatchState();
+      replaceFirstMatcher.appendTail(new StringBuilder());
     }
 
     // A rejected template may still produce partial output before the append loop reaches the
