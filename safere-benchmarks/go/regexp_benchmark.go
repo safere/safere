@@ -240,6 +240,14 @@ func prepare(entry planEntry) func() any {
 		return func() any { return re.MatchString(text) }
 	case "utf8CaptureBounds":
 		includeEnd := stringArgument(entry.Arguments, "bounds") != "start"
+		var observed []int
+		actual := captureBounds(re, text, groups, includeEnd, &observed)
+		expected := stringsArgument(entry.Arguments, "expectedBounds")
+		if !slices.Equal(observed, expected) {
+			panic(fmt.Sprintf("%s capture bounds mismatch: expected %v, got %v",
+				entry.WorkloadID, expected, observed))
+		}
+		validate(entry, actual)
 		return func() any { return captureBounds(re, text, groups, includeEnd, nil) }
 	case "findAllCount":
 		return func() any { return len(re.FindAllStringIndex(text, -1)) }
@@ -327,11 +335,10 @@ func prepare(entry planEntry) func() any {
 	}
 }
 
-func validate(entry planEntry, operation func() any) {
+func validate(entry planEntry, actual any) {
 	if entry.Expected == nil {
 		return
 	}
-	actual := operation()
 	expected := entry.Expected.Value
 	if number, ok := expected.(float64); ok {
 		expected = int(number)
@@ -484,6 +491,25 @@ func printJSON(value any) {
 	fmt.Println(string(data))
 }
 
+func prepareChecked(entry planEntry, validateOnly bool) func() any {
+	operation := prepare(entry)
+	// Capture preparation checks both the individual bounds and their sum.
+	if entry.Operation != "utf8CaptureBounds" && (entry.Expected != nil || validateOnly) {
+		validate(entry, operation())
+	}
+	return operation
+}
+
+func validateTrial(entry planEntry) (err error) {
+	defer func() {
+		if failure := recover(); failure != nil {
+			err = fmt.Errorf("%s@%s failed: %v", entry.WorkloadID, engineID, failure)
+		}
+	}()
+	prepareChecked(entry, true)
+	return nil
+}
+
 func main() {
 	if len(os.Args) == 3 && os.Args[1] == "--cold-child" {
 		coldChild(os.Args[2])
@@ -500,12 +526,15 @@ func main() {
 	manifestPath := "../../target/benchmark-corpus/manifest.json"
 	smoke, list, listExclusions := false, false, false
 	var filters []string
+	validateOnly := false
 	args := os.Args[1:]
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--manifest":
 			i++
 			manifestPath = args[i]
+		case "--validate":
+			validateOnly = true
 		case "--smoke":
 			smoke = true
 		case "--list":
@@ -517,6 +546,10 @@ func main() {
 		}
 	}
 
+	if validateOnly && (smoke || list || listExclusions) {
+		panic("--validate cannot be combined with smoke or list modes")
+	}
+	checked, executed, failed := 0, 0, 0
 	plan := loadManifest(manifestPath)
 	for _, entry := range plan.ExecutionPlan.Entries {
 		if entry.EngineID != engineID || !matchesFilter(entry.WorkloadID, filters) {
@@ -530,6 +563,20 @@ func main() {
 		}
 		if entry.Status != "runnable" {
 			panic("unknown execution-plan status: " + entry.Status)
+		}
+		if validateOnly {
+			if entry.Measurement.Mode != "averageTime" && entry.Measurement.Mode != "compileOnly" {
+				continue
+			}
+			if err := validateTrial(entry); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				failed++
+			} else if entry.Expected != nil || entry.Operation == "utf8CaptureBounds" {
+				checked++
+			} else {
+				executed++
+			}
+			continue
 		}
 		if list {
 			fmt.Println(entry.WorkloadID)
@@ -549,19 +596,13 @@ func main() {
 			printJSON(measureCold(entry, smoke))
 			continue
 		}
-		operation := prepare(entry)
-		if entry.Operation == "utf8CaptureBounds" {
-			var observed []int
-			captureBounds(regexp.MustCompile(entry.Patterns[0]), loadBenchmarkInput(entry.Inputs[0]),
-				stringsArgument(entry.Arguments, "groups"),
-				stringArgument(entry.Arguments, "bounds") != "start", &observed)
-			expected := stringsArgument(entry.Arguments, "expectedBounds")
-			if !slices.Equal(observed, expected) {
-				panic(fmt.Sprintf("%s capture bounds mismatch: expected %v, got %v",
-					entry.WorkloadID, expected, observed))
-			}
-		}
-		validate(entry, operation)
+		operation := prepareChecked(entry, false)
 		printJSON(measure(entry, operation, smoke))
+	}
+	if validateOnly {
+		fmt.Printf("%s checked=%d executed=%d failed=%d\n", engineID, checked, executed, failed)
+		if failed != 0 || checked+executed == 0 {
+			os.Exit(1)
+		}
 	}
 }

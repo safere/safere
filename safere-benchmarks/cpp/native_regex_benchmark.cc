@@ -28,6 +28,7 @@
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <sys/wait.h>
@@ -410,7 +411,7 @@ std::string load_benchmark_input(const std::string& key) {
   if (entry == benchmark_input_manifest.end()) {
     fprintf(stderr, "ERROR: unknown materialized benchmark input: %s\n",
             key.c_str());
-    exit(1);
+    throw std::runtime_error("input verification failed");
   }
   std::filesystem::path path =
       benchmark_input_directory / entry->at("file").get<std::string>();
@@ -418,7 +419,7 @@ std::string load_benchmark_input(const std::string& key) {
   if (!input.is_open()) {
     fprintf(stderr, "ERROR: cannot open materialized benchmark input: %s\n",
             path.string().c_str());
-    exit(1);
+    throw std::runtime_error("input verification failed");
   }
   std::string text((std::istreambuf_iterator<char>(input)),
                    std::istreambuf_iterator<char>());
@@ -428,7 +429,7 @@ std::string load_benchmark_input(const std::string& key) {
             "ERROR: materialized benchmark input has wrong size: %s "
             "(expected %zu, found %zu)\n",
             key.c_str(), expected_size, text.size());
-    exit(1);
+    throw std::runtime_error("input verification failed");
   }
   std::string expected_sha256 = entry->at("sha256").get<std::string>();
   std::string actual_sha256 = sha256_hex(text);
@@ -437,7 +438,7 @@ std::string load_benchmark_input(const std::string& key) {
             "ERROR: materialized benchmark input has wrong SHA-256: %s "
             "(expected %s, found %s)\n",
             key.c_str(), expected_sha256.c_str(), actual_sha256.c_str());
-    exit(1);
+    throw std::runtime_error("input verification failed");
   }
   return text;
 }
@@ -633,25 +634,27 @@ json execute_workload(
   fprintf(
       stderr, "ERROR: unsupported runnable operation: %s\n",
       operation.c_str());
-  exit(1);
+  throw std::runtime_error("unsupported operation");
 }
 
 #endif
 
+enum class RunMode { Standard, Smoke, Validate };
+
 template <typename Execute>
-void measure_trial(const json& entry, bool smoke, Execute execute) {
+void measure_trial(const json& entry, RunMode mode, Execute execute) {
   const std::string id = entry.at("workloadId");
   json expected = entry.value("expected", json());
   if (!expected.is_null()) {
     json actual = execute();
     if (actual != expected.at("value")) {
-      fprintf(
-          stderr, "ERROR: result mismatch for %s: expected %s, got %s\n",
-          id.c_str(), expected.at("value").dump().c_str(),
-          actual.dump().c_str());
-      exit(1);
+      throw std::runtime_error("result mismatch: expected " + expected.at("value").dump() +
+                               ", got " + actual.dump());
     }
+  } else if (mode == RunMode::Validate) {
+    do_not_optimize(execute());
   }
+  if (mode == RunMode::Validate) return;
   auto operation = [&]() { do_not_optimize(execute()); };
   std::string timing_unit = entry.at("measurement").at("timingUnit");
   std::string unit;
@@ -671,24 +674,25 @@ void measure_trial(const json& entry, bool smoke, Execute execute) {
     exit(1);
   }
   BenchResult result =
-      smoke ? measure(id, operation, 0, 0, 1, 0.001, unit, divisor)
-            : measure(id, operation, 2, 2, 10, 2, unit, divisor);
+      mode == RunMode::Smoke
+          ? measure(id, operation, 0, 0, 1, 0.001, unit, divisor)
+          : measure(id, operation, 2, 2, 10, 2, unit, divisor);
   print_json(result);
 }
 
 // Bind the operation outside the timed loop for all native boolean searches.
 template <typename Text, typename Search>
-void measure_search(const json& entry, bool smoke,
+void measure_search(const json& entry, RunMode mode,
                     const std::vector<Text>& texts, Search search) {
   if (entry.at("operation") == "matchesCorpus") {
-    measure_trial(entry, smoke, [&] {
+    measure_trial(entry, mode, [&] {
       int count = 0;
       for (const auto& candidate : texts) count += search(candidate);
       return count;
     });
   } else {
     const auto& text = texts.at(0);
-    measure_trial(entry, smoke, [&] { return search(text); });
+    measure_trial(entry, mode, [&] { return search(text); });
   }
 }
 
@@ -699,7 +703,7 @@ std::string anchored(const std::string& pattern, bool whole) {
 }
 
 void run_hyperscan(const json& entry, const std::vector<std::string>& texts,
-                   bool smoke) {
+                   RunMode mode) {
   const std::string op = entry.at("operation");
   const auto& patterns = entry.at("patterns");
   const auto& args = entry.at("arguments");
@@ -719,11 +723,11 @@ void run_hyperscan(const json& entry, const std::vector<std::string>& texts,
     auto scratch = set.make_scratch();
     const auto& text = texts.at(0);
     if (result == "boolean") {
-      measure_trial(entry, smoke, [&] { return set.find(text, scratch); });
+      measure_trial(entry, mode, [&] { return set.find(text, scratch); });
     } else {
       std::vector<unsigned> ids;
       ids.reserve(count);
-      measure_trial(entry, smoke, [&]() -> const std::vector<unsigned>& {
+      measure_trial(entry, mode, [&]() -> const std::vector<unsigned>& {
         set.matching_ids(text, scratch, ids);
         return ids;
       });
@@ -741,7 +745,7 @@ void run_hyperscan(const json& entry, const std::vector<std::string>& texts,
     pattern = anchored(pattern, false);
   }
   if (op == "compile") {
-    measure_trial(entry, smoke, [&] {
+    measure_trial(entry, mode, [&] {
       auto database = HyperscanRegex::compile(pattern);
       do_not_optimize(database);
       return true;
@@ -751,7 +755,7 @@ void run_hyperscan(const json& entry, const std::vector<std::string>& texts,
   std::vector<std::string_view> subjects(texts.begin(), texts.end());
   auto& text = subjects.at(0);
   if (op == "compileAndFind" || op == "compileAndMatches") {
-    measure_trial(entry, smoke, [&] {
+    measure_trial(entry, mode, [&] {
       auto regex = HyperscanRegex::compile(pattern);
       return regex.find(text, regex.make_scratch());
     });
@@ -785,12 +789,12 @@ void run_hyperscan(const json& entry, const std::vector<std::string>& texts,
   // SafeRE searches the pre-sliced window with Pattern.find, without a matcher.
   if (op != "findInWindow" &&
       entry.at("lifecycle").at("matcher") == "newPerInvocation") {
-    measure_search(entry, smoke, subjects, [&](std::string_view candidate) {
+    measure_search(entry, mode, subjects, [&](std::string_view candidate) {
       return regex.find(candidate, regex.make_scratch());
     });
   } else {
     auto scratch = regex.make_scratch();
-    measure_search(entry, smoke, subjects, [&](std::string_view candidate) {
+    measure_search(entry, mode, subjects, [&](std::string_view candidate) {
       return regex.find(candidate, scratch);
     });
   }
@@ -801,9 +805,52 @@ void run_hyperscan(const json& entry, const std::vector<std::string>& texts,
 long re2_retained_bytes(const std::string& pattern, const std::string& input, int searches);
 #endif
 
-void run_execution_plan(
-    const std::vector<std::string>& filters, bool smoke, bool list,
+void run_ordinary(const json& entry, RunMode mode) {
+  std::vector<std::string> texts;
+  for (const auto& input : entry.at("inputs")) {
+    texts.push_back(load_benchmark_input(input.get<std::string>()));
+  }
+#ifdef SAFERE_HYPERSCAN
+  run_hyperscan(entry, texts, mode);
+#else
+  std::vector<std::unique_ptr<RE2>> regexes;
+  for (const auto& pattern : entry.at("patterns")) {
+    regexes.push_back(std::make_unique<RE2>(pattern.get<std::string>()));
+    if (!regexes.back()->ok()) {
+      throw std::runtime_error("planned pattern failed to compile");
+    }
+  }
+  const auto& op = entry.at("operation");
+  if (op == "find" || op == "matches" || op == "matchesCorpus") {
+    const auto& regex = *regexes.front();
+    auto anchor = op == "find" ? RE2::UNANCHORED : RE2::ANCHOR_BOTH;
+    measure_search(entry, mode, texts, [&](const std::string& candidate) {
+      return regex.Match(candidate, 0, candidate.size(), anchor, nullptr, 0);
+    });
+    return;
+  }
+  if (op == "utf8CaptureBounds") {
+    std::vector<int> observed;
+    const auto& arguments = entry.at("arguments");
+    int sum = capture_bounds(
+        *regexes.front(), texts.front(), arguments.at("groups").get<std::vector<int>>(),
+        arguments.value("bounds", "startEnd") == "startEnd", &observed);
+    if (observed != arguments.at("expectedBounds").get<std::vector<int>>()) {
+      throw std::runtime_error("capture bounds mismatch");
+    }
+    if (mode == RunMode::Validate) {
+      measure_trial(entry, mode, [sum] { return sum; });
+      return;
+    }
+  }
+  measure_trial(entry, mode, [&] { return execute_workload(entry, regexes, texts); });
+#endif
+}
+
+int run_execution_plan(
+    const std::vector<std::string>& filters, RunMode mode, bool list,
     bool list_exclusions) {
+  int checked = 0, executed = 0, failed = 0;
   for (const auto& entry : benchmark_execution_plan.at("entries")) {
     if (entry.at("engineId") != kEngineId) continue;
     std::string id = entry.at("workloadId");
@@ -835,6 +882,9 @@ void run_execution_plan(
       continue;
     }
     if (list_exclusions) continue;
+    const auto& measurement = entry.at("measurement").at("mode");
+    if (mode == RunMode::Validate && measurement != "averageTime" &&
+        measurement != "compileOnly") continue;
 
 #if defined(SAFERE_RE2_MEMORY) || defined(SAFERE_HYPERSCAN)
     if (memory) {
@@ -864,52 +914,29 @@ void run_execution_plan(
     }
 #endif
     if (entry.at("measurement").at("mode") == "singleShotColdStart") {
-      print_json(measure_cold(entry, smoke));
+      print_json(measure_cold(entry, mode == RunMode::Smoke));
       continue;
     }
-    std::vector<std::string> texts;
-    for (const auto& input : entry.at("inputs")) {
-      texts.push_back(load_benchmark_input(input.get<std::string>()));
-    }
-#ifdef SAFERE_HYPERSCAN
     try {
-      run_hyperscan(entry, texts, smoke);
+      run_ordinary(entry, mode);
+      if (mode == RunMode::Validate) {
+        if (entry.contains("expected") || entry.at("operation") == "utf8CaptureBounds") {
+          ++checked;
+        } else {
+          ++executed;
+        }
+      }
     } catch (const std::exception& error) {
-      fprintf(stderr, "ERROR: %s: %s\n", id.c_str(), error.what());
-      exit(1);
+      fprintf(stderr, "%s@%s failed: %s\n", id.c_str(), kEngineId, error.what());
+      if (mode != RunMode::Validate) return 1;
+      ++failed;
     }
-#else
-    std::vector<std::unique_ptr<RE2>> regexes;
-    for (const auto& pattern : entry.at("patterns")) {
-      regexes.push_back(std::make_unique<RE2>(pattern.get<std::string>()));
-      if (!regexes.back()->ok()) {
-        fprintf(stderr, "ERROR: planned pattern failed to compile: %s\n", id.c_str());
-        exit(1);
-      }
-    }
-    const auto& op = entry.at("operation");
-    if (op == "find" || op == "matches" || op == "matchesCorpus") {
-      const auto& regex = *regexes.front();
-      auto anchor = op == "find" ? RE2::UNANCHORED : RE2::ANCHOR_BOTH;
-      measure_search(entry, smoke, texts, [&](const std::string& candidate) {
-        return regex.Match(candidate, 0, candidate.size(), anchor, nullptr, 0);
-      });
-      continue;
-    }
-    if (op == "utf8CaptureBounds") {
-      std::vector<int> observed;
-      const auto& arguments = entry.at("arguments");
-      capture_bounds(
-          *regexes.front(), texts.front(), arguments.at("groups").get<std::vector<int>>(),
-          arguments.value("bounds", "startEnd") == "startEnd", &observed);
-      if (observed != arguments.at("expectedBounds").get<std::vector<int>>()) {
-        fprintf(stderr, "ERROR: capture bounds mismatch for %s\n", id.c_str());
-        exit(1);
-      }
-    }
-    measure_trial(entry, smoke, [&] { return execute_workload(entry, regexes, texts); });
-#endif
   }
+  if (mode == RunMode::Validate) {
+    printf("%s checked=%d executed=%d failed=%d\n", kEngineId, checked, executed, failed);
+    if (failed || checked + executed == 0) return 1;
+  }
+  return 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -995,9 +1022,9 @@ int main(int argc, char* argv[]) {
         {"resultConsumption", "boolean"},
         {"measurement", {{"timingUnit", "nanoseconds"}}},
         {"expected", {{"value", true}}}};
-    run_hyperscan(trial, {"xb"}, true);
+    run_hyperscan(trial, {"xb"}, RunMode::Smoke);
     trial["expected"]["value"] = false;
-    run_hyperscan(trial, {"xx"}, true);
+    run_hyperscan(trial, {"xx"}, RunMode::Smoke);
 
     // Only the first region excludes x. Scanning the whole input also finds x.
     trial["workloadId"] = "SelfTest.window";
@@ -1010,7 +1037,7 @@ int main(int argc, char* argv[]) {
         {"steps", {{{"kind", "reset"}},
                    {{"kind", "region"}, {"start", 1}, {"end", 4}},
                    {{"kind", "region"}, {"start", 0}, {"end", 1}}}}};
-    run_hyperscan(trial, {"x有"}, true);
+    run_hyperscan(trial, {"x有"}, RunMode::Smoke);
 #else
     RE2 pattern("(a+)-(b+)");
     if (!pattern.ok()) {
@@ -1109,6 +1136,7 @@ int main(int argc, char* argv[]) {
   std::string manifest_path = "../../target/benchmark-corpus/manifest.json";
   std::vector<std::string> filters;
   bool smoke = false;
+  bool validate = false;
   bool list = false;
   bool list_exclusions = false;
 
@@ -1116,6 +1144,8 @@ int main(int argc, char* argv[]) {
     std::string arg = argv[i];
     if (arg == "--manifest" && i + 1 < argc) {
       manifest_path = argv[++i];
+    } else if (arg == "--validate") {
+      validate = true;
     } else if (arg == "--smoke") {
       smoke = true;
     } else if (arg == "--list") {
@@ -1127,8 +1157,11 @@ int main(int argc, char* argv[]) {
     }
   }
 
+  if (validate && (smoke || list || list_exclusions)) {
+    fprintf(stderr, "--validate cannot be combined with smoke or list modes\n");
+    return 2;
+  }
   load_benchmark_manifest(manifest_path);
-  run_execution_plan(filters, smoke, list, list_exclusions);
-
-  return 0;
+  RunMode mode = validate ? RunMode::Validate : smoke ? RunMode::Smoke : RunMode::Standard;
+  return run_execution_plan(filters, mode, list, list_exclusions);
 }

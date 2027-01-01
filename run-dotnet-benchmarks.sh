@@ -5,6 +5,7 @@
 # Build and run .NET non-backtracking regex benchmarks.
 #
 # Usage:
+#   ./run-dotnet-benchmarks.sh --validate     # validate ordinary trials without timing
 #   ./run-dotnet-benchmarks.sh                    # run all benchmarks
 #   ./run-dotnet-benchmarks.sh --smoke            # exercise each supported workload once
 #   ./run-dotnet-benchmarks.sh --list-exclusions  # explain unsupported workloads

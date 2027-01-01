@@ -316,6 +316,25 @@ openjdk-regex-output.txt
 openjdk-regex-results.json
 ```
 
+### Validate benchmark trials
+
+Run `./validate-benchmarks.sh` to check all ordinary trials locally. To check one runner,
+pass `--validate` to its script, for example `./run-java-benchmarks.sh --validate` or
+`./run-cpp-benchmarks.sh --engine re2 --validate`. Java runs the default and Vector
+providers in separate JVMs. Use `--provider default` or `--provider vector` to select one.
+
+The PR benchmark jobs validate every runnable `averageTime` and `compileOnly` entry in the
+materialized plan, including scaling and no-fork trials. Each runner prepares the trial
+and executes the operation once. It skips warmup, timing loops and score publication.
+The summary counts each successful trial once. `checked` means the result matched the
+declared expectation. `executed` means the operation completed without an expected value.
+Failures identify the workload and engine. The command exits with a nonzero status if a
+trial fails or a selected runner has no ordinary trials.
+
+Cold starts require fresh processes. Memory trials require separate measurement tools.
+Validation skips both modes and all planned exclusions. CI keeps small smoke tests for the
+measurement paths and score output.
+
 ### Targeted Benchmark Runs
 
 Always use the wrapper scripts — they run `mvn install` first to ensure

@@ -39,6 +39,7 @@ internal static class ResolvedPlanProgram
 
     private sealed record Options(
         bool Smoke,
+        bool ValidateOnly,
         bool List,
         bool ListExclusions,
         string? ColdChild,
@@ -66,6 +67,7 @@ internal static class ResolvedPlanProgram
         LoadManifest();
         List<Exclusion> exclusions = [];
         List<Prepared> prepared = [];
+        int checkedCount = 0, executed = 0, failed = 0;
 
         foreach (JsonNode? raw in entries)
         {
@@ -93,7 +95,40 @@ internal static class ResolvedPlanProgram
             {
                 throw new InvalidDataException($"Unknown execution status for {id}: {status}");
             }
-            prepared.Add(Prepare(entry, options.ColdChild == id));
+            if (!options.ValidateOnly)
+            {
+                prepared.Add(Prepare(entry, options.ColdChild == id));
+                continue;
+            }
+            if (String(entry, "measurement.mode") is not ("averageTime" or "compileOnly"))
+            {
+                continue;
+            }
+            try
+            {
+                Prepared trial = Prepare(entry, false);
+                if (entry["expected"] is null)
+                {
+                    trial.Action();
+                    executed++;
+                }
+                else
+                {
+                    Validate(trial);
+                    checkedCount++;
+                }
+            }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine($"{id}@{EngineName} failed: {error.Message}");
+                failed++;
+            }
+        }
+
+        if (options.ValidateOnly)
+        {
+            Console.WriteLine($"{EngineName} checked={checkedCount} executed={executed} failed={failed}");
+            return failed == 0 && checkedCount + executed > 0 ? 0 : 1;
         }
 
         if (options.ColdChild is not null)
@@ -152,6 +187,7 @@ internal static class ResolvedPlanProgram
     private static Options ParseOptions(string[] args)
     {
         bool smoke = false;
+        bool validateOnly = false;
         bool list = false;
         bool listExclusions = false;
         string? coldChild = null;
@@ -163,6 +199,9 @@ internal static class ResolvedPlanProgram
             {
                 case "--manifest" when i + 1 < args.Length:
                     manifestPath = args[++i];
+                    break;
+                case "--validate":
+                    validateOnly = true;
                     break;
                 case "--smoke":
                     smoke = true;
@@ -181,7 +220,11 @@ internal static class ResolvedPlanProgram
                     break;
             }
         }
-        return new(smoke, list, listExclusions, coldChild, filters);
+        if (validateOnly && (smoke || list || listExclusions || coldChild is not null))
+        {
+            throw new ArgumentException("--validate cannot be combined with other modes");
+        }
+        return new(smoke, validateOnly, list, listExclusions, coldChild, filters);
     }
 
     private static void LoadManifest()

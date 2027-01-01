@@ -5,6 +5,7 @@
 # Build and run Go regexp benchmarks.
 #
 # Usage:
+#   ./run-go-benchmarks.sh --validate     # validate ordinary trials without timing
 #   ./run-go-benchmarks.sh                    # run all benchmarks
 #   ./run-go-benchmarks.sh RegexBenchmark     # run matching benchmarks
 #
@@ -23,7 +24,9 @@ echo "=== Materializing shared benchmark inputs ==="
 
 echo "=== Building Go regexp benchmarks ==="
 (cd "$GO_DIR" && go build -o regexp_benchmark .)
-"$GO_DIR/regexp_benchmark" --cold-self-test
+if [[ " $* " != *" --validate "* ]]; then
+  "$GO_DIR/regexp_benchmark" --cold-self-test
+fi
 
 echo "=== Running Go regexp benchmarks ==="
 "$GO_DIR/regexp_benchmark" --manifest "$MANIFEST_FILE" "$@"

@@ -16,6 +16,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <new>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -71,16 +73,19 @@ class RE2 {
     }
     int jit_result = pcre2_jit_compile(code_, PCRE2_JIT_COMPLETE);
     if (jit_result != 0) {
+      pcre2_code_free(code_);
       fail_compile("JIT compilation", jit_result, 0);
     }
     PCRE2_SIZE jit_size = 0;
     if (pcre2_pattern_info(code_, PCRE2_INFO_JITSIZE, &jit_size) != 0 ||
         jit_size == 0) {
+      pcre2_code_free(code_);
       fail_compile("JIT code generation", PCRE2_ERROR_JIT_UNSUPPORTED, 0);
     }
     jit_size_ = jit_size;
     match_data_ = pcre2_match_data_create_from_pattern(code_, nullptr);
     if (match_data_ == nullptr) {
+      pcre2_code_free(code_);
       fail_compile("match-data allocation", PCRE2_ERROR_NOMEMORY, 0);
     }
   }
@@ -212,7 +217,7 @@ class RE2 {
           stderr, "ERROR: PCRE2 %s failed at offset %zu: %d\n",
           stage, static_cast<size_t>(error_offset), error_code);
     }
-    exit(1);
+    throw std::runtime_error(stage);
   }
 
   // Matches on a thread never overlap. Reuse the stack across patterns,
@@ -226,7 +231,9 @@ class RE2 {
       Scratch() {
         if (context == nullptr || stack == nullptr) {
           fprintf(stderr, "ERROR: PCRE2 JIT scratch allocation failed\n");
-          exit(1);
+          pcre2_match_context_free(context);
+          pcre2_jit_stack_free(stack);
+          throw std::bad_alloc();
         }
         pcre2_jit_stack_assign(context, nullptr, stack);
       }
@@ -296,7 +303,7 @@ class RE2 {
     } else {
       fprintf(stderr, "ERROR: PCRE2 JIT matching failed: %d\n", result);
     }
-    exit(1);
+    throw std::runtime_error("PCRE2 JIT matching failed");
   }
 
   static void fill_matches(

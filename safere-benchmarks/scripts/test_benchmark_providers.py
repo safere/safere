@@ -84,8 +84,20 @@ class BenchmarkProviderRunnerTest(unittest.TestCase):
                                     env=env, capture_output=True, text=True, check=False)
             calls = ([json.loads(line) for line in calls_file.read_text().splitlines()]
                      if calls_file.exists() else [])
-            measurements = [call for call in calls if "-jvmArgs" in call["args"]]
+            measurements = [call for call in calls if "-jvmArgs" in call["args"]
+                            or "org.safere.benchmark.BenchmarkValidation" in call["args"]]
             return result, measurements
+
+    def test_validation_runs_both_providers_without_jmh(self):
+        result, calls = self.run_wrapper("run-java-benchmarks.sh", arguments=["--validate"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(calls), 2)
+        for provider, call in zip(("default", "vector"), calls):
+            args = call["args"]
+            self.assertIn("-Dsafere.benchmark.scanProvider=" + provider, args)
+            self.assertEqual(args[-1], "org.safere.benchmark.BenchmarkValidation")
+            self.assertNotIn("-jvmArgs", args)
+            self.assertEqual("--add-modules=jdk.incubator.vector" in args, provider == "vector")
 
     def test_investigation_selection_is_explicit_and_uses_separate_inputs(self):
         result, measurements = self.run_wrapper("run-java-benchmarks.sh", arguments=[
