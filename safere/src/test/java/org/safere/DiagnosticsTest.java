@@ -262,6 +262,14 @@ class DiagnosticsTest {
     assertThat(foldedUtf8Find.matcher(Utf8Input.validated("xxFOO".getBytes(UTF_8))).find())
         .isTrue();
     assertThat(operationsFor(foldedUtf8Find).getLast().boundaryStrategy())
+        .isEqualTo(MatchStrategy.LITERAL);
+
+    // Unicode folding lets "s" match the long s (U+017F), which the ASCII-folding search misses.
+    Pattern unicodeFoldedUtf8Find = Pattern.compile("(?iu)errors");
+    assertThat(
+            unicodeFoldedUtf8Find.matcher(Utf8Input.validated("xxERRORS".getBytes(UTF_8))).find())
+        .isTrue();
+    assertThat(operationsFor(unicodeFoldedUtf8Find).getLast().boundaryStrategy())
         .isEqualTo(MatchStrategy.DFA);
   }
 
