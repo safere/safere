@@ -501,8 +501,8 @@ class MultiLiteralAccelerationTest {
   }
 
   /**
-   * No String scanner takes six ASCII literals this short. Their initials drive the search only
-   * where they are rare and the pattern goes on after the literals.
+   * No String scanner takes these sets. Their initials drive the search only where they are rare
+   * and either the pattern goes on after the literals or the set is not an exact ASCII one.
    */
   @ParameterizedTest
   @CsvSource({
@@ -514,6 +514,10 @@ class MultiLiteralAccelerationTest {
     "[0-9]*(?:ALFA|BETA|CITY|DOVE|ECHO|FISH), false",
     "(?:alfa|beta|city|dove|echo|fish)[a-z]*, false",
     "\\b(?:ALFA|BETA|CITY|DOVE|ECHO|FISH)[a-z]*, false",
+    "(?i)(?:1st|2nd|3rd|4th), true",
+    "(?iu)(?:1й|2й|3й|4й), true",
+    "1й|2й|3й|4й|5й|6й|7й|8й|9й, true",
+    "(?i)[0-9]*(?:1st|2nd|3rd|4th), true",
   })
   void largeSetOfShortLiteralsScansForInitialsInARareRange(String regex, boolean accelerated) {
     Pattern pattern = Pattern.compile(regex);
@@ -528,7 +532,10 @@ class MultiLiteralAccelerationTest {
     } else {
       assertThat(accelerator).isNull();
     }
-    for (String text : new String[] {"x".repeat(300) + "12FISH", "FISHER".repeat(60), "FIS"}) {
+    String[] texts = {
+      "x".repeat(300) + "12FISH", "FISHER".repeat(60), "FIS", "x".repeat(300) + "14TH 3й"
+    };
+    for (String text : texts) {
       assertThat(pattern.matcher(text).results().map(MatchResult::start).toList())
           .as("%s in %s", regex, text)
           .isEqualTo(
