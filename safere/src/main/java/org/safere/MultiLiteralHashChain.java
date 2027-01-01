@@ -67,6 +67,13 @@ final class MultiLiteralHashChain {
    */
   private static final int WINDOWED_PROLOGUE_LEN = 64;
 
+  /**
+   * Characters of literals compared without a match after which {@link StringWindowed} stops
+   * reading one character at a time. Long literals that share a prefix with the text cost more
+   * there than a search for each literal's anchor.
+   */
+  private static final int WINDOWED_PROLOGUE_WORK = 512;
+
   private static final int WINDOWED_MIN_ANCHORED_SPAN = 256;
 
   /**
@@ -204,8 +211,7 @@ final class MultiLiteralHashChain {
               prologueWork += lit.length();
             }
           }
-          if (WorkLimit.outgrowsProgress(prologueWork, pos - start)) {
-            // Long near misses this dense cost more than a search for each literal's anchor.
+          if (prologueWork >= WINDOWED_PROLOGUE_WORK) {
             pos++;
             break;
           }
@@ -241,11 +247,11 @@ final class MultiLiteralHashChain {
             continue;
           }
           StringLiteralSearch.Plan plan = plans[i];
-          int idx;
+          long result = BUDGET_EXHAUSTED;
           if (plan.anchorOffset() != StringLiteralSearch.NO_ANCHOR
               && (searchEnd - pos >= WINDOWED_MIN_ANCHORED_SPAN
                   || litLen > MAX_SHORT_DIRECT_LITERAL_LEN)) {
-            long result =
+            result =
                 indexOfAnchoredBounded(
                     text,
                     lit,
@@ -255,11 +261,19 @@ final class MultiLiteralHashChain {
                     searchEnd,
                     verificationWork,
                     workLimit);
-            if (result == BUDGET_EXHAUSTED) {
-              return pos;
+            if (result == BUDGET_EXHAUSTED && plan.anchorOffset() != 0) {
+              // The anchor is common in this text. The first character may not be.
+              result =
+                  indexOfAnchoredBounded(
+                      text, lit, 0, lit.charAt(0), pos, searchEnd, verificationWork, workLimit);
             }
+          }
+          int idx;
+          if (result != BUDGET_EXHAUSTED) {
             idx = (int) result;
             verificationWork = result >>> 32;
+          } else if (litLen > MAX_SHORT_DIRECT_LITERAL_LEN) {
+            return pos;
           } else {
             idx = text.indexOf(lit, pos, searchEnd);
             if (WorkCounterConfig.ENABLED) {
@@ -285,8 +299,8 @@ final class MultiLiteralHashChain {
     /**
      * Anchored search for a {@code literal} that lies within {@code [from, end)}. {@code
      * anchorOffset} is the index of {@code anchor} in it. Returns {@link #BUDGET_EXHAUSTED} on
-     * work-limit exhaustion, or packs {@code (updatedWork << 32) | (idx & 0xFFFF_FFFFL)} where
-     * {@code idx} is either a match index or {@code -1}.
+     * work-limit exhaustion or where the anchor is common, or packs {@code (updatedWork << 32) |
+     * (idx & 0xFFFF_FFFFL)} where {@code idx} is either a match index or {@code -1}.
      */
     private static long indexOfAnchoredBounded(
         String text,
@@ -305,7 +319,6 @@ final class MultiLiteralHashChain {
       int pos = from;
       int strikes = 0;
       int lastCandidate = pos;
-      boolean longLiteral = litLen > MAX_SHORT_DIRECT_LITERAL_LEN;
 
       while (pos <= lastStart) {
         int searchFrom = pos + anchorOffset;
@@ -324,25 +337,16 @@ final class MultiLiteralHashChain {
             && text.startsWith(literal, candidate)) {
           return (verificationWork << 32) | (candidate & 0xFFFF_FFFFL);
         }
-        if (longLiteral) {
-          verificationWork += litLen;
-          if (WorkLimit.isExhausted(verificationWork, workLimit)) {
-            return BUDGET_EXHAUSTED;
-          }
+        verificationWork += litLen;
+        if (WorkLimit.isExhausted(verificationWork, workLimit)) {
+          return BUDGET_EXHAUSTED;
         }
         int stride = candidate - lastCandidate;
         lastCandidate = candidate;
         pos = candidate + 1;
         if (stride < WINDOWED_MIN_DENSITY_STRIDE) {
           if ((strikes += WINDOWED_STRIKE_CHARGE) >= WINDOWED_STRIKE_BUDGET) {
-            if (longLiteral) {
-              return BUDGET_EXHAUSTED;
-            }
-            int direct = text.indexOf(literal, pos, end);
-            if (WorkCounterConfig.ENABLED) {
-              WorkCounter.record(direct >= 0 ? direct - pos + litLen : end - pos);
-            }
-            return (verificationWork << 32) | (direct & 0xFFFF_FFFFL);
+            return BUDGET_EXHAUSTED;
           }
         } else if (strikes > 0) {
           strikes--;

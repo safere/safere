@@ -217,6 +217,38 @@ class MultiLiteralAccelerationWorkTest {
     assertThat(work).isLessThanOrEqualTo(text.length() * 20L);
   }
 
+  /** Short near misses cost less than one search of a window for each literal. */
+  @ParameterizedTest
+  @ValueSource(strings = {"Казань", "tiger"})
+  void shortNearMissesDoNotStartTheWindowSearch(String hit) {
+    Pattern pattern = Pattern.compile("Zaaa1|Zaaa2|Zaaa3|Zaaa4|" + hit);
+    String text = ("Zaaa".repeat(12) + hit).repeat(400);
+
+    long work =
+        WorkCounter.countWithForwardDfaStepsForTesting(
+            () -> assertThat(pattern.matcher(text).results()).hasSize(400));
+
+    assertThat(work).isLessThanOrEqualTo(text.length() * 8L);
+  }
+
+  /** The digit anchors the literals as their rarest character, but only it occurs in the text. */
+  @Test
+  void commonAnchorsFallBackToTheFirstCharacter() {
+    String prefix = "ж" + "о".repeat(30);
+    Pattern pattern =
+        Pattern.compile(
+            String.join("|", "Казань", prefix + "1", prefix + "2", prefix + "3"),
+            0,
+            ACCELERATOR_ONLY);
+    String text = "1yyyyy2yyyy3yyyyyyy".repeat(400);
+
+    WorkCounter.Breakdown work =
+        WorkCounter.countAllForTesting(() -> assertThat(pattern.matcher(text).find()).isFalse());
+
+    // A scan that gives up at the digits starts again about every 65 characters.
+    assertThat(work.startScanCalls()).as("start scans in %s", work).isLessThanOrEqualTo(1);
+  }
+
   /** The other case of the anchor never occurs, so each search for it covers a whole window. */
   @ParameterizedTest
   @CsvSource({"(?i)key, Kxx", "(?i)keyword_to_find, Kexx"})
