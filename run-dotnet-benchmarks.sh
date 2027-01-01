@@ -5,7 +5,7 @@
 # Build and run .NET non-backtracking regex benchmarks.
 #
 # Usage:
-#   ./run-dotnet-benchmarks.sh --validate     # validate ordinary trials without timing
+#   ./run-dotnet-benchmarks.sh --validate     # validate workloads without timing
 #   ./run-dotnet-benchmarks.sh                    # run all benchmarks
 #   ./run-dotnet-benchmarks.sh --smoke            # exercise each supported workload once
 #   ./run-dotnet-benchmarks.sh --list-exclusions  # explain unsupported workloads
@@ -23,6 +23,9 @@ MANIFEST_FILE="$SCRIPT_DIR/safere-benchmarks/target/benchmark-corpus/manifest.js
 
 echo "=== Materializing shared benchmark inputs ==="
 "$SCRIPT_DIR/materialize-benchmark-inputs.sh"
+if [[ " $* " == *" --validate "* ]]; then
+  MANIFEST_FILE="${MANIFEST_FILE%/*}/validation.json"
+fi
 
 echo "=== Building .NET non-backtracking regex benchmarks ==="
 echo ".NET SDK: $(dotnet --version)"

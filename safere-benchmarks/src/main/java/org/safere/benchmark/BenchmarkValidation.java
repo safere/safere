@@ -8,14 +8,22 @@ package org.safere.benchmark;
 import java.util.List;
 import org.openjdk.jmh.infra.Blackhole;
 
-/** Runs ordinary Java trials once without starting JMH or publishing scores. */
+/** Checks Java verification trials without starting JMH or publishing scores. */
 public final class BenchmarkValidation {
   private BenchmarkValidation() {}
 
   /** Validates the materialized plan for the current JVM's scan provider. */
   public static void main(String[] args) {
     String provider = System.getProperty("safere.benchmark.scanProvider", "default");
-    validate(MaterializedExecutionPlan.load().entriesForRunner("java"), provider);
+    var entries = MaterializedExecutionPlan.load().entriesForRunner("java");
+    for (var entry : entries) {
+      if (entry.runnable()
+          && entry.workload().expected() == null
+          && entry.operation() != DeclarativeBenchmarkPlan.Operation.UTF8_CAPTURE_BOUNDS) {
+        throw new IllegalArgumentException("Missing verification for " + entry.id());
+      }
+    }
+    validate(entries, provider);
   }
 
   static void validate(List<MaterializedExecutionPlan.Entry> entries, String provider) {

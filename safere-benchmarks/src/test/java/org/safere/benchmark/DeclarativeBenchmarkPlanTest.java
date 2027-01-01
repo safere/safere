@@ -16,6 +16,22 @@ import org.junit.jupiter.api.Test;
 class DeclarativeBenchmarkPlanTest {
 
   @Test
+  void integerResultsAndPatternIdsMustFitJavaInt() {
+    var integer = DeclarativeBenchmarkPlan.ResultType.INTEGER;
+    var ids = DeclarativeBenchmarkPlan.ResultType.MATCHING_IDS;
+    for (String value : List.of("-2147483648", "2147483647")) {
+      integer.validate(JsonParser.parseString(value));
+      ids.validate(JsonParser.parseString("[0," + value + "]"));
+    }
+    for (String value : List.of("-2147483649", "2147483648", "4294967298")) {
+      assertThatThrownBy(() -> integer.validate(JsonParser.parseString(value)))
+          .isInstanceOf(IllegalArgumentException.class);
+      assertThatThrownBy(() -> ids.validate(JsonParser.parseString("[0," + value + "]")))
+          .isInstanceOf(IllegalArgumentException.class);
+    }
+  }
+
+  @Test
   void booleanPatternSetChecksWhetherAnyPatternMatchesBeforeTiming() {
     var workload =
         parse(

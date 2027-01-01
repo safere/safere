@@ -238,7 +238,9 @@ A workload describes behavior without naming engines:
   also rejected. Empty lists and lists containing every known representation
   are rejected.
 - `resultConsumption` controls how the result enters the blackhole.
-- `expected` is a typed optional correctness value.
+- `expected` is a typed inline correctness value. Every runnable reporting workload
+  needs an inline expectation, explicit UTF-8 capture bounds, or a checked-in
+  [verification entry](README.md#validate-benchmark-trials) keyed by expanded ID.
 
 Supported operations are grouped below. Names are exact JSON values.
 
@@ -398,7 +400,12 @@ benchmark classes and data adapters have been removed.
 `findSampledGroup` performs one search per invocation. Its `mode` is `boolean`
 or `capture`; capture mode reads `start(group)` once every `count` invocations,
 including the first. The returned boolean includes participation when a group
-is read. A second input, when supplied in capture mode, primes the compiled
+is read. Validation runs a complete cycle with the declared matcher lifecycle.
+For `count > 1`, the expected string has one bit per invocation in order.
+For example, `0111` means the first invocation returned false and
+the next three returned true.
+
+A second input, when supplied in capture mode, primes the compiled
 Pattern through a successful full match and group access outside timed work.
 Group zero therefore primes no inner-capture history. Retained matchers reset
 between invocations; fresh matchers share only their compiled Pattern. This

@@ -33,6 +33,22 @@ def check(engine, command):
             dict(trial, workloadId="Unchecked"),
             dict(trial, workloadId="Excluded", status="excluded", exclusion={"reason": "test"}),
         ]
+        failures = ["Wrong", "InvalidPattern"]
+        checked = 1
+        if engine != "hyperscan":
+            group = dict(trial, operation="findGroup", arguments={"group": 1},
+                         resultConsumption="string")
+            absent = {"type": "absent", "value": False}
+            empty = {"type": "string", "value": ""}
+            entries.extend([
+                dict(group, workloadId="Absent", patterns=["(x)?a"], expected=absent),
+                dict(group, workloadId="NoMatch", patterns=["(x)"], expected=absent),
+                dict(group, workloadId="Empty", patterns=["(x*)a"], expected=empty),
+                dict(group, workloadId="ExpectedEmpty", patterns=["(x)?a"], expected=empty),
+                dict(group, workloadId="ExpectedAbsent", patterns=["(x*)a"], expected=absent),
+            ])
+            checked += 3
+            failures.extend(["ExpectedEmpty", "ExpectedAbsent"])
         for mode in ("singleShotColdStart", "retainedMemory", "subprocessMemory"):
             entries.append(dict(trial, workloadId=mode, measurement={"mode": mode}))
         manifest = root / "manifest.json"
@@ -40,9 +56,9 @@ def check(engine, command):
                                         "executionPlan": {"version": 1, "entries": entries}}))
         result = subprocess.run([*command, "--manifest", str(manifest), "--validate"],
                                 capture_output=True, text=True, check=False)
-        if (result.returncode == 0 or f"Wrong@{engine}" not in result.stderr
-                or f"InvalidPattern@{engine}" not in result.stderr
-                or result.stdout.strip() != f"{engine} checked=1 executed=2 failed=2"):
+        summary = f"{engine} checked={checked} executed=2 failed={len(failures)}"
+        if (result.returncode == 0 or result.stdout.strip() != summary
+                or any(f"{name}@{engine}" not in result.stderr for name in failures)):
             raise SystemExit(f"Unexpected validation result for {engine}\n"
                              f"{result.stdout}{result.stderr}")
 

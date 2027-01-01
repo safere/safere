@@ -83,7 +83,7 @@ Usage:
 Modes:
   default          Standard benchmark run.
   --long           Longer confirmation run for close or important comparisons.
-  --validate       Run all ordinary trials once without JMH or scores.
+  --validate       Check all workloads without JMH or scores.
   --smoke          Minimal compile-and-run smoke test.
   --first-compile  Fresh-fork single-shot cold compile signal.
   --declared       Discover generic runners and trials from the benchmark plan.
@@ -224,7 +224,7 @@ fi
 safere_reserve_machine
 
 if [ "$VALIDATE" = true ]; then
-  echo "=== Validating ordinary Java benchmark trials ==="
+  echo "=== Validating Java benchmark trials ==="
 elif [ "$MODE" = "first-compile" ]; then
   JMH_OPTS="$FIRST_COMPILE_OPTS"
   NO_FORK_JMH_OPTS="$FIRST_COMPILE_OPTS"
@@ -285,6 +285,8 @@ select_scan_provider() {
   java $JVM_ARGS -cp "$BENCHMARK_JAR" org.safere.benchmark.BenchmarkProviderCheck
 }
 if [ "$VALIDATE" = true ]; then
+  python3 "$SCRIPT_DIR/safere-benchmarks/scripts/verification.py" "$BENCHMARK_CORPUS"
+  BASE_JVM_ARGS="$BASE_JVM_ARGS -Dsafere.benchmark.manifest=validation.json"
   status=0
   for provider in default vector; do
     if [ "$PROVIDER_SELECTED" = true ] && [ "$provider" != "$SCAN_PROVIDER" ]; then

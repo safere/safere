@@ -868,6 +868,60 @@ class CrossEngineBenchmarkPlanTest {
     assertThat(resets[0]).isEqualTo(reuse.equals("retained") ? 5 : 0);
   }
 
+  @ParameterizedTest
+  @CsvSource({
+    "retained,capture,0110",
+    "newPerInvocation,capture,0110",
+    "retained,boolean,1110",
+    "newPerInvocation,boolean,1110"
+  })
+  void validatesEachSampledSearchInOrder(String reuse, String mode, String expected) {
+    int[] searches = {0};
+    int[] creations = {0};
+    int[] resets = {0};
+    RegexEngineVariant.CompiledRegex pattern =
+        new RegexEngineVariant.CompiledRegex() {
+          @Override
+          public RegexEngineVariant.MatchCursor matcher(RegexEngineVariant.RegexInput input) {
+            creations[0]++;
+            return new RegexEngineVariant.MatchCursor() {
+              @Override
+              public boolean find() {
+                return ++searches[0] != 4;
+              }
+
+              @Override
+              public int start(int group) {
+                return -1;
+              }
+
+              @Override
+              public void reset() {
+                resets[0]++;
+              }
+            };
+          }
+        };
+    Object actual =
+        BenchmarkOperation.FIND_SAMPLED_GROUP.execute(
+            RegexEngineVariant.SAFERE_STRING,
+            List.of("(a)?b"),
+            List.of(pattern),
+            List.of(new RegexEngineVariant.StringRegexInput("b")),
+            new int[] {1},
+            null,
+            0,
+            new DeclarativeBenchmarkPlan.MatcherLifecycle(
+                DeclarativeBenchmarkPlan.MatcherReuse.fromJson(reuse), List.of()),
+            null,
+            0,
+            4,
+            mode);
+    assertThat(actual).isEqualTo(expected);
+    assertThat(creations[0]).isEqualTo(reuse.equals("retained") ? 1 : 4);
+    assertThat(resets[0]).isEqualTo(reuse.equals("retained") ? 4 : 0);
+  }
+
   @Test
   void matcherLifecycleControlsCursorConstruction() {
     Blackhole blackhole =

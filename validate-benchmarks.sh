@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Eddie Aftandilian. Licensed under the MIT License.
 # See LICENSE file in the project root for details.
 
-# Validate all ordinary benchmark trials using each runner's normal build and setup.
+# Validate all benchmark workloads using each runner's normal build and setup.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 source "$SCRIPT_DIR/tools/machine-lock.sh"

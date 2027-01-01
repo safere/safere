@@ -326,7 +326,7 @@ func prepare(entry planEntry) func() any {
 			match := re.FindStringSubmatchIndex(text)
 			offset := group * 2
 			if offset+1 >= len(match) || match[offset] < 0 {
-				return ""
+				return nil
 			}
 			return text[match[offset]:match[offset+1]]
 		}
@@ -339,11 +339,17 @@ func validate(entry planEntry, actual any) {
 	if entry.Expected == nil {
 		return
 	}
+	if entry.Expected.Type == "sha256" {
+		actual = fmt.Sprintf("%x", sha256.Sum256([]byte(actual.(string))))
+	}
 	expected := entry.Expected.Value
+	if entry.Expected.Type == "absent" {
+		expected = nil
+	}
 	if number, ok := expected.(float64); ok {
 		expected = int(number)
 	}
-	if fmt.Sprint(actual) != fmt.Sprint(expected) {
+	if actual != expected {
 		panic(fmt.Sprintf("%s result mismatch: expected %v, got %v",
 			entry.WorkloadID, expected, actual))
 	}
