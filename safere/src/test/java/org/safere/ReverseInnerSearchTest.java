@@ -110,6 +110,9 @@ class ReverseInnerSearchTest {
             EMOJI,
             "WALK{1,inf}",
             "INNER_LITERAL_PLAN"),
+        // An alternation that only starts the pattern leaves a rarer literal after it available.
+        row("(?:GET|POST|PUT)\\s+\\d+=MARKER", "MultiLiteral", "=MARKER", "DFA", null),
+        row("(?i:info|warn|error)\\d*=MARKER", "MultiLiteral", "=MARKER", "DFA", null),
         // End assertions may follow the literal, but no pivot may follow one.
         row("(?m)\\w+\\s*=\\s*\\w*$", "CharClass", "=", "DFA", null),
         row("\\w+\\s*:(?:\\d+|$)", "CharClass", ":", "DFA", null),
@@ -136,7 +139,7 @@ class ReverseInnerSearchTest {
 
   @Test
   void pinsTheLiteralAndModeOfEveryRow() {
-    assertThat(modePinRows().count()).isEqualTo(44);
+    assertThat(modePinRows().count()).isEqualTo(46);
   }
 
   @ParameterizedTest(name = "{0}")
