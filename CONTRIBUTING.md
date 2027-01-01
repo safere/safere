@@ -8,8 +8,9 @@ reproducer and the SafeRE and JDK versions for a bug report.
 ## Development setup
 
 Building requires **JDK 26 and Maven 3.9 or newer**. The library targets Java 21;
-CI checks the built artifacts on JDK 21 through 26. Run commands from the
-repository root:
+CI checks the built artifacts on
+[selected JDKs from 21 on](docs/DEVELOPMENT.md#building-and-testing). Run commands
+from the repository root:
 
 ```bash
 mvn -pl safere -am install -DskipTests

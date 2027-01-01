@@ -8,8 +8,13 @@ Read [CONTRIBUTING.md](../CONTRIBUTING.md) for contribution requirements and
 ## Building and testing
 
 Source builds require JDK 26 and Maven 3.9 or newer. The production JDK is
-recorded in [.sdkmanrc](../.sdkmanrc). The library's baseline is Java 21;
-CI tests compiled artifacts on JDK 21 through 26.
+recorded in [.sdkmanrc](../.sdkmanrc). The library's baseline is Java 21.
+
+The `build` job in [ci.yml](../.github/workflows/ci.yml) runs the tests on the
+production JDK with the default scanner, plus selected Vector tests. The `build-vector`
+job tests the compiled artifacts with the Vector scanner enabled on the supported LTS
+releases from JDK 21 on, the current GA release, and the early-access build of the next
+release. A non-LTS release leaves that matrix when the next release becomes GA.
 
 On a shared development machine, prefix Maven commands with
 `./tools/machine-run --` as below, including Maven commands in later examples.
