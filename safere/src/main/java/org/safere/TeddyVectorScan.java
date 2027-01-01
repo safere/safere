@@ -167,6 +167,10 @@ final class TeddyVectorScan {
     ByteVector lutHi2 = is3Byte ? ByteVector.fromArray(SPECIES, model.lutHi2(), 0) : disabledLut;
 
     int mode = model.mode();
+    int[] literalBuckets = model.literalBuckets();
+    // With a bucket per literal, a loop over the literals is cheaper than one over the buckets.
+    boolean exactWithOwnBuckets =
+        mode == TeddyModel.MODE_EXACT && literalBuckets.length <= TeddyModel.MAX_BUCKETS;
     int[][] bucketLiterals = model.bucketLiterals();
     byte[][] utf8Literals = model.utf8Literals();
     int[][][] foldCodePoints = model.foldCodePoints();
@@ -203,10 +207,37 @@ final class TeddyVectorScan {
             int bit = Long.numberOfTrailingZeros(activeLanes);
             int candidatePos = pos + bit;
             byte bucketMask = match0.lane(bit);
-            boolean dense = candidatePos - lastCandidate < MIN_DENSITY_STRIDE;
 
-            // Valid UTF-8 literals never start on a continuation byte (10xxxxxx).
-            if ((bytes[offset + candidatePos] & 0xC0) != 0x80) {
+            if (exactWithOwnBuckets) {
+              // A literal never matches at a continuation byte (10xxxxxx), so test for one only
+              // after a mismatch. Testing first slows false positives down on AArch64.
+              for (int litIdx = 0; litIdx < literalBuckets.length; litIdx++) {
+                if ((bucketMask & (1 << literalBuckets[litIdx])) != 0) {
+                  byte[] lit = utf8Literals[litIdx];
+                  if (WorkLimit.candidateInBounds(candidatePos, 0, length, lit.length)) {
+                    if (WorkCounterConfig.ENABLED) {
+                      WorkCounter.record(lit.length);
+                    }
+                    if (ByteSwarScan.matchesAt(bytes, offset, lit, candidatePos)) {
+                      return candidatePos;
+                    }
+                    if ((bytes[offset + candidatePos] & 0xC0) == 0x80) {
+                      break;
+                    }
+                    verificationWork += lit.length;
+                    if (outgrowsProgress(
+                        verificationWork,
+                        initialStart,
+                        candidatePos,
+                        candidatePos - lastCandidate < MIN_DENSITY_STRIDE ? denseAllowance : 0)) {
+                      // Other literals at candidatePos may not have been checked yet.
+                      return VectorScanProvider.encodeFallback(candidatePos);
+                    }
+                  }
+                }
+              }
+            } else if ((bytes[offset + candidatePos] & 0xC0) != 0x80) {
+              // Valid UTF-8 literals never start on a continuation byte (10xxxxxx).
               int mask = bucketMask & 0xFF;
               while (mask != 0) {
                 int b = Integer.numberOfTrailingZeros(mask);
@@ -228,7 +259,10 @@ final class TeddyVectorScan {
                   if (work > 0) {
                     verificationWork += work;
                     if (outgrowsProgress(
-                        verificationWork, initialStart, candidatePos, dense ? denseAllowance : 0)) {
+                        verificationWork,
+                        initialStart,
+                        candidatePos,
+                        candidatePos - lastCandidate < MIN_DENSITY_STRIDE ? denseAllowance : 0)) {
                       // Other literals at candidatePos may not have been checked yet.
                       return VectorScanProvider.encodeFallback(candidatePos);
                     }
@@ -237,6 +271,7 @@ final class TeddyVectorScan {
               }
             }
 
+            boolean dense = candidatePos - lastCandidate < MIN_DENSITY_STRIDE;
             lastCandidate = candidatePos;
             if (dense) {
               if ((strikes += STRIKE_CHARGE) >= STRIKE_BUDGET) {

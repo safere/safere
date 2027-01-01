@@ -42,7 +42,7 @@ final class TeddyModel implements Serializable {
   static final int MODE_ASCII_IGNORE_CASE = 1;
   static final int MODE_UNICODE_IGNORE_CASE = 2;
 
-  private static final int MAX_BUCKETS = 8;
+  static final int MAX_BUCKETS = 8;
   private static final int NIBBLE_TABLE_SIZE = 16;
   private static final int MAX_OFFSET_SCAN = 12;
   private static final int MAX_UNICODE_PREFIXES_PER_LITERAL = 32;
