@@ -1518,17 +1518,21 @@ class MatcherTest {
       assertThat(m.find()).isFalse();
     }
 
-    @Test
+    @ParameterizedTest
+    @CsvSource({
+      "[a-z]+, 123abc456def, 123X456def, 456def",
+      "a|b, abzc, Xbzc, bzc",
+      "^a, abzc, Xbzc, bzc",
+      "[a-z]*, ab1c, X1c, 1c",
+      "'[a-z]{2,4}', 1abc2de, 1X2de, 2de"
+    })
     @DisplayName("replaceFirst() leaves appendTail positioned after the replaced match")
-    void replaceFirstLeavesAppendTailPositionAfterReplacedMatch() {
-      Pattern p = Pattern.compile("[a-z]+");
-      Matcher m = p.matcher("123abc456def");
-      StringBuilder sb = new StringBuilder();
+    void replaceFirstLeavesAppendTailPositionAfterReplacedMatch(
+        String regex, String input, String expectedResult, String expectedTail) {
+      Matcher m = Pattern.compile(regex).matcher(input);
 
-      assertThat(m.replaceFirst("X")).isEqualTo("123X456def");
-      m.appendTail(sb);
-
-      assertThat(sb).hasToString("456def");
+      assertThat(m.replaceFirst("X")).isEqualTo(expectedResult);
+      assertThat(m.appendTail(new StringBuilder())).hasToString(expectedTail);
     }
 
     @Test
