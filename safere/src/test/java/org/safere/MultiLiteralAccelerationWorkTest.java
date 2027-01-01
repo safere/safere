@@ -8,8 +8,18 @@ package org.safere;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.function.BooleanSupplier;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
+import org.assertj.core.api.SoftAssertions;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @DisabledForCrosscheck("SafeRE work-counter scaling checks for multi-literal accelerators")
 @Tag("work-counter")
@@ -17,6 +27,12 @@ class MultiLiteralAccelerationWorkTest {
 
   private static final EnginePathOptions ACCELERATOR_ONLY =
       EnginePathOptions.builder().literalFastPaths(false).build();
+
+  /** The alternatives share no common prefix, which would be factored out of the alternation. */
+  private static final String LONG_NEAR_MISS_ALTERNATION =
+      IntStream.range(10, 41)
+          .mapToObj(suffix -> "a".repeat(200) + suffix)
+          .collect(Collectors.joining("|", "(?i)", "|" + "b".repeat(202)));
 
   @Test
   void stringWindowedMultiLiteralNearMissScalesLinearly() {
@@ -78,6 +94,85 @@ class MultiLiteralAccelerationWorkTest {
           .as("UTF-8 work scaling for %s", regex)
           .isLessThanOrEqualTo(Math.max(smallUtf8Work * 5, largeUtf8.length() * 12L));
     }
+  }
+
+  /**
+   * On these inputs the 2-gram shifts are one position and no candidate reaches verification, so
+   * only the skipped distance tells the scan apart from a profitable one. Where no input character
+   * starts a match, the DFA stays in its start state and may call the scan again.
+   */
+  @ParameterizedTest
+  @CsvSource({
+    "(?i)aaaaab|cccccd, a",
+    "(?i)xaaaab|yccccd, a",
+    "(?iu)ааааая|ввввво, а",
+    "(?iu)жааааб|звввво, а",
+  })
+  void stringHashChainBacksOffWhenShiftsStaySmall(String regex, String unit) {
+    Pattern pattern = Pattern.compile(regex);
+    String text = unit.repeat(8_192);
+    assertBacksOff(text.length(), () -> assertThat(pattern.matcher(text).find()).isFalse());
+
+    Matcher region = pattern.matcher("z" + text + "z").region(1, text.length() + 1);
+    assertBacksOff(text.length(), () -> assertThat(region.find()).isFalse());
+  }
+
+  /** The UTF-8 counterpart; a run of a two-byte character shifts by two bytes per probe. */
+  @ParameterizedTest
+  @ValueSource(strings = {"(?i)aaaaab|cccccd", "(?i)xaaaab|yccccd"})
+  void utf8HashChainBacksOffWhenShiftsStaySmall(String regex) {
+    Pattern pattern = Pattern.compile(regex);
+    Utf8Input input = Utf8Input.validated("a".repeat(8_192).getBytes(UTF_8));
+
+    assertBacksOff(input.length(), () -> assertThat(pattern.matcher(input).find()).isFalse());
+  }
+
+  /** Checks that the scan stops early and that the DFA does not repeat what it covered. */
+  private static void assertBacksOff(int length, Runnable search) {
+    WorkCounter.Breakdown work = WorkCounter.countAllForTesting(search);
+
+    assertThat(work.units()).as("scan work in %s", work).isLessThanOrEqualTo(length / 4);
+    assertThat(work.units() + work.forwardDfaSteps())
+        .as("scan and DFA work in %s", work)
+        .isLessThanOrEqualTo(length + length / 4);
+  }
+
+  /**
+   * A separator returns the DFA to its start state, where it calls the scan again. Each call may
+   * therefore do only as much verification as the input it covers justifies.
+   */
+  @ParameterizedTest
+  @MethodSource
+  void separatedLongNearMissesScaleLinearly(String unit) {
+    Pattern pattern = Pattern.compile(LONG_NEAR_MISS_ALTERNATION);
+    String small = unit.repeat(10_000 / unit.length());
+    String large = unit.repeat(80_000 / unit.length());
+
+    SoftAssertions.assertSoftly(softly -> {
+      softly
+          .assertThat(workOfMiss(() -> pattern.matcher(large).find()))
+          .as("String work")
+          .isLessThanOrEqualTo(12 * workOfMiss(() -> pattern.matcher(small).find()))
+          .isLessThanOrEqualTo(large.length() * 12L);
+      Utf8Input smallUtf8 = Utf8Input.validated(small.getBytes(UTF_8));
+      Utf8Input largeUtf8 = Utf8Input.validated(large.getBytes(UTF_8));
+      softly
+          .assertThat(workOfMiss(() -> pattern.find(largeUtf8)))
+          .as("UTF-8 work")
+          .isLessThanOrEqualTo(12 * workOfMiss(() -> pattern.find(smallUtf8)))
+          .isLessThanOrEqualTo(large.length() * 12L);
+    });
+  }
+
+  static Stream<Named<String>> separatedLongNearMissesScaleLinearly() {
+    return Stream.of(
+        Named.of("adjacent near misses", "a".repeat(200) + "!"),
+        Named.of("one short near miss per 64 units", "aaa!" + "x".repeat(60)));
+  }
+
+  private static long workOfMiss(BooleanSupplier search) {
+    return WorkCounter.countWithForwardDfaStepsForTesting(
+        () -> assertThat(search.getAsBoolean()).isFalse());
   }
 
   @Test

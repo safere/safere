@@ -23,13 +23,14 @@ import java.util.List;
  *       String.indexOf(char)} intrinsic for both ASCII and non-ASCII literals.
  *   <li>{@link CharHashChain}: Wu-Manber 2-gram shift table over UTF-16 code units for
  *       case-insensitive ({@code (?i)} and {@code (?iu)}) and larger exact literal sets (up to 32
- *       literals, minimum length &ge; 3).
+ *       literals, minimum length &ge; 5).
  *   <li>{@link ByteHashChain}: Wu-Manber 2-gram shift table over UTF-8 bytes for non-Vector UTF-8
  *       multi-literal searches (exact ASCII, exact non-ASCII such as Cyrillic/Greek/CJK, {@code
  *       (?i)}, and {@code (?iu)}).
  * </ul>
  *
- * <p>All verification work is bounded by {@link WorkLimit}; upon budget exhaustion, each scanner
+ * <p>All verification work is bounded by {@link WorkLimit}, and the hash chains also stop when
+ * their shifts skip too little input to pay for the table probes. A scanner that stops early
  * returns a proven lower-bound position (on a code-point boundary for UTF-8) so the calling DFA
  * resumes without rescanning already-refuted input.
  */
@@ -43,11 +44,36 @@ final class MultiLiteralHashChain {
   private static final int WINDOWED_INITIAL_WINDOW = 512;
   private static final int WINDOWED_PROLOGUE_LEN = 8;
   private static final int WINDOWED_MIN_ANCHORED_SPAN = 256;
-  private static final int MIN_ASCII_HASH_CHAIN_LEN = 5;
+
+  /**
+   * Shortest literal, in input units, that a hash chain accepts. A probe skips less than this
+   * length and costs more than two DFA steps, so a shorter literal does not repay it. {@link
+   * ByteHashChain} also accepts a shorter non-ASCII literal, for which the UTF-8 DFA takes a step
+   * per byte.
+   */
+  private static final int MIN_HASH_CHAIN_LEN = 5;
+
   private static final int WINDOWED_STRIKE_BUDGET = 16;
   private static final int WINDOWED_STRIKE_CHARGE = 4;
   private static final int WINDOWED_MIN_DENSITY_STRIDE = 64;
   private static final int BUDGET_EXHAUSTED = -2;
+
+  /**
+   * Shift-table probes after which a hash chain checks how far it has come.
+   *
+   * <p>Verification work does not bound the cost of a scan whose shifts are all small: {@code
+   * (?i)aaaaab|cccccd} on a run of {@code a} moves one position per probe and verifies nothing. A
+   * window this short keeps the skip that such a call reports below {@link
+   * AcceleratorPolicy#minProfitableSkip}, so the caller's {@link AdaptiveBackoff} charges it.
+   */
+  private static final int PROBE_WINDOW = 8;
+
+  /**
+   * Positions that {@link #PROBE_WINDOW} probes must advance for the scan to go on. A probe costs
+   * more than two DFA steps.
+   */
+  private static final int MIN_PROBE_WINDOW_ADVANCE = 20;
+
   private static final int MAX_PREFIX_LEN = 32;
   private static final int MAX_UNICODE_PREFIXES_PER_LITERAL = 64;
 
@@ -325,18 +351,11 @@ final class MultiLiteralHashChain {
       }
       int n = literals.length;
       int minLen = Integer.MAX_VALUE;
-      boolean allAscii = true;
       for (String lit : literals) {
-        if (lit == null || lit.length() < 3) {
+        if (lit == null || lit.length() < MIN_HASH_CHAIN_LEN) {
           return null;
         }
-        if (allAscii && !Ascii.isAscii(lit)) {
-          allAscii = false;
-        }
         minLen = Math.min(minLen, lit.length());
-      }
-      if (allAscii && minLen < MIN_ASCII_HASH_CHAIN_LEN) {
-        return null;
       }
 
       int mode = !foldCase ? MODE_EXACT : (unicodeFold ? MODE_UNICODE_FOLD : MODE_ASCII_FOLD);
@@ -450,52 +469,61 @@ final class MultiLiteralHashChain {
       int last = minLength - 1;
       int pos = start + last;
       long verificationWork = 0;
-      long workLimit = WorkLimit.forRemaining(end - start);
 
       while (pos < end) {
-        if (WorkCounterConfig.ENABLED) {
-          WorkCounter.record();
-        }
-        int h = hashChars(text.charAt(pos - 1), text.charAt(pos));
-        int shift = shifts[h] & 0xFF;
-        if (shift > 0) {
-          if (shift >= end - pos) {
-            return -1;
+        int windowStart = pos;
+        for (int probe = 0; probe < PROBE_WINDOW && pos < end; probe++) {
+          if (WorkCounterConfig.ENABLED) {
+            WorkCounter.record();
           }
-          pos += shift;
-          continue;
-        }
-        int candidate = pos - last;
-        if (candidate > start
-            && Character.isLowSurrogate(text.charAt(candidate))
-            && Character.isHighSurrogate(text.charAt(candidate - 1))) {
+          int h = hashChars(text.charAt(pos - 1), text.charAt(pos));
+          int shift = shifts[h] & 0xFF;
+          if (shift > 0) {
+            if (shift >= end - pos) {
+              return -1;
+            }
+            pos += shift;
+            continue;
+          }
+          int candidate = pos - last;
           pos++;
-          continue;
-        }
-        int mask = bucketMasks[h] & 0xFF;
-        while (mask != 0) {
-          int b = Integer.numberOfTrailingZeros(mask);
-          mask &= mask - 1;
-          for (int litIdx : bucketLiterals[b]) {
-            String lit = literals[litIdx];
-            int litLen = lit.length();
-            if (WorkLimit.candidateInBounds(candidate, start, end, litLen)) {
-              if (WorkCounterConfig.ENABLED) {
-                WorkCounter.record(litLen);
-              }
-              if (matchesAt(text, candidate, litIdx)) {
-                return candidate;
-              }
-              verificationWork += litLen;
-              if (WorkLimit.isExhausted(verificationWork, workLimit)) {
-                return candidate;
+          if (candidate > start && splitsSurrogatePair(text, candidate)) {
+            continue;
+          }
+          int mask = bucketMasks[h] & 0xFF;
+          while (mask != 0) {
+            int b = Integer.numberOfTrailingZeros(mask);
+            mask &= mask - 1;
+            for (int litIdx : bucketLiterals[b]) {
+              String lit = literals[litIdx];
+              int litLen = lit.length();
+              if (WorkLimit.candidateInBounds(candidate, start, end, litLen)) {
+                if (WorkCounterConfig.ENABLED) {
+                  WorkCounter.record(litLen);
+                }
+                if (matchesAt(text, candidate, litIdx)) {
+                  return candidate;
+                }
+                verificationWork += litLen;
+                if (WorkLimit.outgrowsProgress(verificationWork, candidate - start)) {
+                  return candidate;
+                }
               }
             }
           }
         }
-        pos++;
+        if (pos < end && pos - windowStart < MIN_PROBE_WINDOW_ADVANCE) {
+          // Every earlier start is refuted, so the caller resumes here without rescanning.
+          int resume = pos - last;
+          return splitsSurrogatePair(text, resume) ? resume + 1 : resume;
+        }
       }
       return -1;
+    }
+
+    private static boolean splitsSurrogatePair(String text, int position) {
+      return Character.isLowSurrogate(text.charAt(position))
+          && Character.isHighSurrogate(text.charAt(position - 1));
     }
 
     private boolean matchesAt(String text, int candidate, int litIdx) {
@@ -587,7 +615,7 @@ final class MultiLiteralHashChain {
         minLen = Math.min(minLen, bytes.length);
       }
       if (allAscii) {
-        if (minLen < MIN_ASCII_HASH_CHAIN_LEN) {
+        if (minLen < MIN_HASH_CHAIN_LEN) {
           return null;
         }
       } else if (minLen < 4) {
@@ -634,7 +662,7 @@ final class MultiLiteralHashChain {
       int minLen = Integer.MAX_VALUE;
       for (int i = 0; i < n; i++) {
         String lit = literals[i];
-        if (lit == null || lit.length() < MIN_ASCII_HASH_CHAIN_LEN) {
+        if (lit == null || lit.length() < MIN_HASH_CHAIN_LEN) {
           return null;
         }
         byte[] bytes = new byte[lit.length()];
@@ -734,7 +762,7 @@ final class MultiLiteralHashChain {
       }
 
       if (allAscii) {
-        if (minByteLen < MIN_ASCII_HASH_CHAIN_LEN) {
+        if (minByteLen < MIN_HASH_CHAIN_LEN) {
           return null;
         }
       } else if (minByteLen < 4) {
@@ -919,23 +947,27 @@ final class MultiLiteralHashChain {
       int last = minByteLength - 1;
       int pos = start + last;
       long verificationWork = 0;
-      long workLimit = WorkLimit.forRemaining(length - start);
 
       while (pos < length) {
-        if (WorkCounterConfig.ENABLED) {
-          WorkCounter.record();
-        }
-        int h = hashBytes(bytes[offset + pos - 1], bytes[offset + pos]);
-        int shift = shifts[h] & 0xFF;
-        if (shift > 0) {
-          if (shift >= length - pos) {
-            return -1;
+        int windowStart = pos;
+        for (int probe = 0; probe < PROBE_WINDOW && pos < length; probe++) {
+          if (WorkCounterConfig.ENABLED) {
+            WorkCounter.record();
           }
-          pos += shift;
-          continue;
-        }
-        int candidate = pos - last;
-        if ((bytes[offset + candidate] & 0xC0) != 0x80) {
+          int h = hashBytes(bytes[offset + pos - 1], bytes[offset + pos]);
+          int shift = shifts[h] & 0xFF;
+          if (shift > 0) {
+            if (shift >= length - pos) {
+              return -1;
+            }
+            pos += shift;
+            continue;
+          }
+          int candidate = pos - last;
+          pos++;
+          if ((bytes[offset + candidate] & 0xC0) == 0x80) {
+            continue;
+          }
           int mask = bucketMasks[h] & 0xFF;
           while (mask != 0) {
             int b = Integer.numberOfTrailingZeros(mask);
@@ -947,14 +979,22 @@ final class MultiLiteralHashChain {
               }
               if (work > 0) {
                 verificationWork += work;
-                if (WorkLimit.isExhausted(verificationWork, workLimit)) {
+                if (WorkLimit.outgrowsProgress(verificationWork, candidate - start)) {
                   return candidate;
                 }
               }
             }
           }
         }
-        pos++;
+        if (pos < length && pos - windowStart < MIN_PROBE_WINDOW_ADVANCE) {
+          // Every earlier start is refuted, so the caller resumes here without rescanning. No
+          // literal starts on a continuation byte.
+          int resume = pos - last;
+          while (resume < length && (bytes[offset + resume] & 0xC0) == 0x80) {
+            resume++;
+          }
+          return resume > length - minByteLength ? -1 : resume;
+        }
       }
       return -1;
     }

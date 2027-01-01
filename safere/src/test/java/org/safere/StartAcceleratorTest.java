@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Random;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.safere.Pattern.FixedOffsetLiteral;
 
@@ -40,6 +41,23 @@ class StartAcceleratorTest {
     assertThat(plan).isInstanceOf(MultiAnchorDescriptor.StartPlan.MultiLiteral.class);
     assertThat(StringStartAccelerator.create(plan, false))
         .isInstanceOf(StringStartAccelerator.MultiLiteral.class);
+  }
+
+  /** A String hash chain skips less than the length of the shortest literal per probe. */
+  @ParameterizedTest
+  @CsvSource({
+    "(?iu)москва|тверь, true",
+    "(?iu)москва|омск, false",
+    "(?iu)дом|вода, false",
+    "(?i)alpha|bravo, true",
+    "(?i)alpha|echo, false",
+  })
+  void foldedAlternationUsesStringHashChainFromFiveCharacters(String regex, boolean expected) {
+    StringStartAccelerator accelerator = Pattern.compile(regex).stringStartAccelerator();
+
+    assertThat(accelerator instanceof StringStartAccelerator.MultiLiteral)
+        .as("hash chain in %s", accelerator)
+        .isEqualTo(expected);
   }
 
   @Test

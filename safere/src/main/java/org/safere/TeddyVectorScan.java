@@ -197,6 +197,8 @@ final class TeddyVectorScan {
             int bit = Long.numberOfTrailingZeros(activeLanes);
             int candidatePos = pos + bit;
             byte bucketMask = match0.lane(bit);
+            // The strike budget below already limits dense candidates.
+            boolean dense = candidatePos - lastCandidate < MIN_DENSITY_STRIDE;
 
             // Valid UTF-8 literals never start on a continuation byte (10xxxxxx).
             if ((bytes[offset + candidatePos] & 0xC0) != 0x80) {
@@ -220,7 +222,10 @@ final class TeddyVectorScan {
                   }
                   if (work > 0) {
                     verificationWork += work;
-                    if (WorkLimit.isExhausted(verificationWork, workLimit)) {
+                    if (dense
+                        ? WorkLimit.isExhausted(verificationWork, workLimit)
+                        : WorkLimit.outgrowsProgress(
+                            verificationWork, candidatePos - initialStart)) {
                       // Other literals at candidatePos may not have been checked yet.
                       return VectorScanProvider.encodeFallback(candidatePos);
                     }
@@ -229,9 +234,8 @@ final class TeddyVectorScan {
               }
             }
 
-            int stride = candidatePos - lastCandidate;
             lastCandidate = candidatePos;
-            if (stride < MIN_DENSITY_STRIDE) {
+            if (dense) {
               if ((strikes += STRIKE_CHARGE) >= STRIKE_BUDGET) {
                 return encodeBoundaryFallback(bytes, offset, length, scalarLimit, candidatePos + 1);
               }
