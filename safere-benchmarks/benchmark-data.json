@@ -1135,6 +1135,21 @@
       "shared": true
     },
     {
+      "id": "searchScaling.literalPrefix.{size}",
+      "axes": {
+        "size": [1024, 10240, 102400, 1048576]
+      },
+      "recipe": {
+        "kind": "prefixedRepeatToLength",
+        "prefix": "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+        "value": "abcdefghijklmnopqrstuvwxyz0123456789",
+        "length": "{size}",
+        "delimiterAlphabet": " ",
+        "seed": 42
+      },
+      "shared": true
+    },
+    {
       "id": "searchScaling.absentLiteral.{size}",
       "axes": {
         "size": [
@@ -3127,7 +3142,7 @@
       "shared": true
     },
     {
-      "id": "realWorldRegex.turnTitleWhitespaceCjk.noMatch.{size}",
+      "id": "realWorldRegex.turnTitleWhitespaceCjk.noMatchContiguous.{size}",
       "axes": {
         "size": [
           1000,
@@ -3136,10 +3151,8 @@
         ]
       },
       "recipe": {
-        "kind": "delimitedRepeatToLength",
-        "value": "\u3044\u304f\u3064\u3082\u306e\u4e2d\u56fd\u8a9e\u3068\u65e5\u672c\u8a9e\u306e\u6587\u5b57\u304c\u3053\u3053\u306b\u3042\u308a\u307e\u3059\u305d\u3057\u3066\u3044\u304f\u3064\u304b\u306e\u30b9\u30da\u30fc\u30b9\u304c\u3042\u308a\u307e\u3059",
-        "delimiterAlphabet": " ",
-        "seed": 42,
+        "kind": "repeatToLength",
+        "unit": "\u3044\u304f\u3064\u3082\u306e\u4e2d\u56fd\u8a9e\u3068\u65e5\u672c\u8a9e\u306e\u6587\u5b57\u304c\u3053\u3053\u306b\u3042\u308a\u307e\u3059\u305d\u3057\u3066\u3044\u304f\u3064\u304b\u306e\u30b9\u30da\u30fc\u30b9\u304c\u3042\u308a\u307e\u3059",
         "length": "{size}"
       },
       "shared": true
@@ -4313,24 +4326,29 @@
       "shared": true
     },
     {
-      "id": "literalAlternation.repeated.{gap}.{size}",
-      "axes": {
-        "gap": [
-          1,
-          2048
-        ],
-        "size": [
-          4096,
-          65536
-        ]
-      },
+      "id": "literalAlternation.repeated.1.{size}",
+      "axes": {"size": [4096, 65536]},
       "recipe": {
         "kind": "sparseMatchToLength",
         "match": "cherry",
         "nonMatch": "x",
         "length": "{size}",
         "seed": 42,
-        "nonMatchRepeats": "{gap}",
+        "nonMatchRepeats": 1,
+        "delimiterAlphabet": " "
+      },
+      "shared": true
+    },
+    {
+      "id": "literalAlternation.repeated.2048.{size}",
+      "axes": {"size": [8192, 65536]},
+      "recipe": {
+        "kind": "sparseMatchToLength",
+        "match": "cherry",
+        "nonMatch": "x",
+        "length": "{size}",
+        "seed": 42,
+        "nonMatchRepeats": 2048,
         "delimiterAlphabet": " "
       },
       "shared": true
@@ -8312,7 +8330,7 @@
       "axes": {
         "matchLabel": [
           "match",
-          "noMatch"
+          "noMatchContiguous"
         ],
         "size": [
           1000,
@@ -9426,13 +9444,13 @@
       }
     },
     {
-      "id": "SearchScalingBenchmark.startAnchoredLiteralSuccess.1024",
+      "id": "SearchScalingBenchmark.startAnchoredLiteralHit.1024",
       "operation": "find",
       "patterns": [
         "^ABCDEFGHIJKLMNOPQRSTUVWXYZ"
       ],
       "inputs": [
-        "searchScaling.success.1024"
+        "searchScaling.literalPrefix.1024"
       ],
       "resultConsumption": "boolean",
       "measurement": {
@@ -9462,13 +9480,13 @@
       }
     },
     {
-      "id": "SearchScalingBenchmark.startAnchoredFindAll.1024",
+      "id": "SearchScalingBenchmark.startAnchoredFindAllHit.1024",
       "operation": "findAllCount",
       "patterns": [
         "^ABCDEFGHIJKLMNOPQRSTUVWXYZ"
       ],
       "inputs": [
-        "searchScaling.success.1024"
+        "searchScaling.literalPrefix.1024"
       ],
       "resultConsumption": "integer",
       "measurement": {
@@ -9624,13 +9642,13 @@
       }
     },
     {
-      "id": "SearchScalingBenchmark.startAnchoredLiteralSuccess.10240",
+      "id": "SearchScalingBenchmark.startAnchoredLiteralHit.10240",
       "operation": "find",
       "patterns": [
         "^ABCDEFGHIJKLMNOPQRSTUVWXYZ"
       ],
       "inputs": [
-        "searchScaling.success.10240"
+        "searchScaling.literalPrefix.10240"
       ],
       "resultConsumption": "boolean",
       "measurement": {
@@ -9660,13 +9678,13 @@
       }
     },
     {
-      "id": "SearchScalingBenchmark.startAnchoredFindAll.10240",
+      "id": "SearchScalingBenchmark.startAnchoredFindAllHit.10240",
       "operation": "findAllCount",
       "patterns": [
         "^ABCDEFGHIJKLMNOPQRSTUVWXYZ"
       ],
       "inputs": [
-        "searchScaling.success.10240"
+        "searchScaling.literalPrefix.10240"
       ],
       "resultConsumption": "integer",
       "measurement": {
@@ -9822,13 +9840,13 @@
       }
     },
     {
-      "id": "SearchScalingBenchmark.startAnchoredLiteralSuccess.102400",
+      "id": "SearchScalingBenchmark.startAnchoredLiteralHit.102400",
       "operation": "find",
       "patterns": [
         "^ABCDEFGHIJKLMNOPQRSTUVWXYZ"
       ],
       "inputs": [
-        "searchScaling.success.102400"
+        "searchScaling.literalPrefix.102400"
       ],
       "resultConsumption": "boolean",
       "measurement": {
@@ -9858,13 +9876,13 @@
       }
     },
     {
-      "id": "SearchScalingBenchmark.startAnchoredFindAll.102400",
+      "id": "SearchScalingBenchmark.startAnchoredFindAllHit.102400",
       "operation": "findAllCount",
       "patterns": [
         "^ABCDEFGHIJKLMNOPQRSTUVWXYZ"
       ],
       "inputs": [
-        "searchScaling.success.102400"
+        "searchScaling.literalPrefix.102400"
       ],
       "resultConsumption": "integer",
       "measurement": {
@@ -10020,13 +10038,13 @@
       }
     },
     {
-      "id": "SearchScalingBenchmark.startAnchoredLiteralSuccess.1048576",
+      "id": "SearchScalingBenchmark.startAnchoredLiteralHit.1048576",
       "operation": "find",
       "patterns": [
         "^ABCDEFGHIJKLMNOPQRSTUVWXYZ"
       ],
       "inputs": [
-        "searchScaling.success.1048576"
+        "searchScaling.literalPrefix.1048576"
       ],
       "resultConsumption": "boolean",
       "measurement": {
@@ -10056,13 +10074,13 @@
       }
     },
     {
-      "id": "SearchScalingBenchmark.startAnchoredFindAll.1048576",
+      "id": "SearchScalingBenchmark.startAnchoredFindAllHit.1048576",
       "operation": "findAllCount",
       "patterns": [
         "^ABCDEFGHIJKLMNOPQRSTUVWXYZ"
       ],
       "inputs": [
-        "searchScaling.success.1048576"
+        "searchScaling.literalPrefix.1048576"
       ],
       "resultConsumption": "integer",
       "measurement": {
@@ -18933,23 +18951,16 @@
       }
     },
     {
-      "id": "LiteralAlternationBenchmark.findAllCount.{gap}.{size}",
+      "id": "LiteralAlternationBenchmark.findAllCount.{gapAndSize}",
       "axes": {
-        "gap": [
-          1,
-          2048
-        ],
-        "size": [
-          4096,
-          65536
-        ]
+        "gapAndSize": ["1.4096", "1.65536", "2048.8192", "2048.65536"]
       },
       "operation": "findAllCount",
       "patterns": [
         "apple|banana|cherry"
       ],
       "inputs": [
-        "literalAlternation.repeated.{gap}.{size}"
+        "literalAlternation.repeated.{gapAndSize}"
       ],
       "resultConsumption": "integer",
       "measurement": {
@@ -18961,23 +18972,16 @@
       }
     },
     {
-      "id": "LiteralAlternationBenchmark.replaceAll.{gap}.{size}",
+      "id": "LiteralAlternationBenchmark.replaceAll.{gapAndSize}",
       "axes": {
-        "gap": [
-          1,
-          2048
-        ],
-        "size": [
-          4096,
-          65536
-        ]
+        "gapAndSize": ["1.4096", "1.65536", "2048.8192", "2048.65536"]
       },
       "operation": "replaceAll",
       "patterns": [
         "apple|banana|cherry"
       ],
       "inputs": [
-        "literalAlternation.repeated.{gap}.{size}"
+        "literalAlternation.repeated.{gapAndSize}"
       ],
       "resultConsumption": "string",
       "measurement": {
@@ -25886,8 +25890,8 @@
     "LiteralAlternationBenchmark.delayed6.512": {"type": "boolean", "value": true},
     "LiteralAlternationBenchmark.findAllCount.1.4096": {"type": "integer", "value": 409},
     "LiteralAlternationBenchmark.findAllCount.1.65536": {"type": "integer", "value": 6553},
-    "LiteralAlternationBenchmark.findAllCount.2048.4096": {"type": "integer", "value": 0},
     "LiteralAlternationBenchmark.findAllCount.2048.65536": {"type": "integer", "value": 15},
+    "LiteralAlternationBenchmark.findAllCount.2048.8192": {"type": "integer", "value": 1},
     "LiteralAlternationBenchmark.nearMiss.12": {"type": "boolean", "value": false},
     "LiteralAlternationBenchmark.nearMiss.13": {"type": "boolean", "value": false},
     "LiteralAlternationBenchmark.nearMiss.16": {"type": "boolean", "value": false},
@@ -25899,8 +25903,8 @@
     "LiteralAlternationBenchmark.nearMissBeforeSuccess.4097": {"type": "boolean", "value": true},
     "LiteralAlternationBenchmark.replaceAll.1.4096": {"type": "sha256", "value": "a2411326b3a9eed65eac4fcd66ef8255eb9c768a840bd02ee5cfe7cc1dae798a"},
     "LiteralAlternationBenchmark.replaceAll.1.65536": {"type": "sha256", "value": "fe49c03aba4fca2a179892811528f2671bc52c609c2e8ef8c17490b2127f65c2"},
-    "LiteralAlternationBenchmark.replaceAll.2048.4096": {"type": "sha256", "value": "2fbf61e707fee1812a044c199e2ca2bfdd4fbbe3b88093236eecc0ee96c95326"},
     "LiteralAlternationBenchmark.replaceAll.2048.65536": {"type": "sha256", "value": "4e6efdca75ce2a9f401e4c1cb50c9bdb29b24976de406e16b05752f1c3b9aed0"},
+    "LiteralAlternationBenchmark.replaceAll.2048.8192": {"type": "sha256", "value": "a73a805466c470bd8c82033b6f9fda45eb7fff3880c49fd60c1913a64f7f5277"},
     "LiteralAlternationBenchmark.sharedPrefixFail": {"type": "boolean", "value": false},
     "LiteralAlternationBenchmark.sharedPrefixSuccess": {"type": "boolean", "value": true},
     "LiteralAlternationBenchmark.unicodeEarly": {"type": "boolean", "value": true},
@@ -26355,9 +26359,9 @@
     "RealWorldRegexBenchmark.runBenchmark.turnTitleWhitespaceCjk.match.1000": {"type": "sha256", "value": "fb00d6102cc7c81dfdfcca8ca501841d0bbf27381cdb484e6ea35476270ab748"},
     "RealWorldRegexBenchmark.runBenchmark.turnTitleWhitespaceCjk.match.10000": {"type": "sha256", "value": "db463a0b316b7e89d3ecc841eb481e935f2d2e57790197de063f34a81ef20d65"},
     "RealWorldRegexBenchmark.runBenchmark.turnTitleWhitespaceCjk.match.100000": {"type": "sha256", "value": "1bc82b18ba46b7421299be2992cc20173385ceeefbcffa4aca35f99e491f32ca"},
-    "RealWorldRegexBenchmark.runBenchmark.turnTitleWhitespaceCjk.noMatch.1000": {"type": "sha256", "value": "e462ea12af870f1573aa8f4923a053ac1438d1205aa77a9e8703433164e092e1"},
-    "RealWorldRegexBenchmark.runBenchmark.turnTitleWhitespaceCjk.noMatch.10000": {"type": "sha256", "value": "dda551f5a9b2eb7b5f3c86701dfc558d79b23d6bdbeed2229ee5821914c1fa34"},
-    "RealWorldRegexBenchmark.runBenchmark.turnTitleWhitespaceCjk.noMatch.100000": {"type": "sha256", "value": "2678ad3198f898eb283ea45adaa697095d700e3c361bdc32b933dceec8a3609b"},
+    "RealWorldRegexBenchmark.runBenchmark.turnTitleWhitespaceCjk.noMatchContiguous.1000": {"type": "sha256", "value": "01875b31bab44bd1344313b865ebe9336d3bd4683980c4c31aa3a0ab553384b3"},
+    "RealWorldRegexBenchmark.runBenchmark.turnTitleWhitespaceCjk.noMatchContiguous.10000": {"type": "sha256", "value": "457b561532078a52b42d8b34b4dc97697e3e307d9f51bf7be5b5ec3d7fcf7638"},
+    "RealWorldRegexBenchmark.runBenchmark.turnTitleWhitespaceCjk.noMatchContiguous.100000": {"type": "sha256", "value": "935556e542be955fa4e5f425651b84379fc1e9785d9f85db370d19c797407af1"},
     "RealWorldRegexBenchmark.runBenchmark.unanchoredLogCaptures.match.1000": {"type": "string", "value": "CRITICAL"},
     "RealWorldRegexBenchmark.runBenchmark.unanchoredLogCaptures.match.10000": {"type": "string", "value": "CRITICAL"},
     "RealWorldRegexBenchmark.runBenchmark.unanchoredLogCaptures.match.100000": {"type": "string", "value": "CRITICAL"},
@@ -26604,18 +26608,18 @@
     "SearchScalingBenchmark.startAnchoredCharClassFail.10240": {"type": "boolean", "value": false},
     "SearchScalingBenchmark.startAnchoredCharClassFail.102400": {"type": "boolean", "value": false},
     "SearchScalingBenchmark.startAnchoredCharClassFail.1048576": {"type": "boolean", "value": false},
-    "SearchScalingBenchmark.startAnchoredFindAll.1024": {"type": "integer", "value": 0},
-    "SearchScalingBenchmark.startAnchoredFindAll.10240": {"type": "integer", "value": 0},
-    "SearchScalingBenchmark.startAnchoredFindAll.102400": {"type": "integer", "value": 0},
-    "SearchScalingBenchmark.startAnchoredFindAll.1048576": {"type": "integer", "value": 0},
+    "SearchScalingBenchmark.startAnchoredFindAllHit.1024": {"type": "integer", "value": 1},
+    "SearchScalingBenchmark.startAnchoredFindAllHit.10240": {"type": "integer", "value": 1},
+    "SearchScalingBenchmark.startAnchoredFindAllHit.102400": {"type": "integer", "value": 1},
+    "SearchScalingBenchmark.startAnchoredFindAllHit.1048576": {"type": "integer", "value": 1},
     "SearchScalingBenchmark.startAnchoredLiteralFail.1024": {"type": "boolean", "value": false},
     "SearchScalingBenchmark.startAnchoredLiteralFail.10240": {"type": "boolean", "value": false},
     "SearchScalingBenchmark.startAnchoredLiteralFail.102400": {"type": "boolean", "value": false},
     "SearchScalingBenchmark.startAnchoredLiteralFail.1048576": {"type": "boolean", "value": false},
-    "SearchScalingBenchmark.startAnchoredLiteralSuccess.1024": {"type": "boolean", "value": false},
-    "SearchScalingBenchmark.startAnchoredLiteralSuccess.10240": {"type": "boolean", "value": false},
-    "SearchScalingBenchmark.startAnchoredLiteralSuccess.102400": {"type": "boolean", "value": false},
-    "SearchScalingBenchmark.startAnchoredLiteralSuccess.1048576": {"type": "boolean", "value": false},
+    "SearchScalingBenchmark.startAnchoredLiteralHit.1024": {"type": "boolean", "value": true},
+    "SearchScalingBenchmark.startAnchoredLiteralHit.10240": {"type": "boolean", "value": true},
+    "SearchScalingBenchmark.startAnchoredLiteralHit.102400": {"type": "boolean", "value": true},
+    "SearchScalingBenchmark.startAnchoredLiteralHit.1048576": {"type": "boolean", "value": true},
     "ShiftDfaBenchmark.compileAndMatches.overBudget.match": {"type": "boolean", "value": true},
     "ShiftDfaBenchmark.compileAndMatches.overBudget.noMatch": {"type": "boolean", "value": false},
     "ShiftDfaBenchmark.compileAndMatches.trueFalse.match": {"type": "boolean", "value": true},

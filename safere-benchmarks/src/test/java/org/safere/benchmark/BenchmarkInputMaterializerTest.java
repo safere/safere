@@ -24,6 +24,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.regex.MatchResult;
+import java.util.regex.Pattern;
+import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -79,6 +82,39 @@ class BenchmarkInputMaterializerTest {
         .hasSize(1050)
         .endsWith("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
     assertThat(text(first, "fanout.unicode.1024")).hasSize(1024);
+  }
+
+  @Test
+  void workloadsExerciseTheirIntendedMatchCases() throws Exception {
+    BenchmarkInputMaterializer.main(new String[] {".", tempDirectory.toString()});
+    BenchmarkData data = BenchmarkData.load(tempDirectory);
+    JsonObject plan = data.executionPlan();
+    SoftAssertions checks = new SoftAssertions();
+    for (int size : List.of(1024, 10240, 102400, 1048576)) {
+      for (String operation : List.of("startAnchoredLiteralHit", "startAnchoredFindAllHit")) {
+        String id = "SearchScalingBenchmark." + operation + "." + size;
+        checks.assertThat(matchStarts(data, plan, id)).as(id).containsExactly(0);
+      }
+    }
+    for (String operation : List.of("findAllCount", "replaceAll")) {
+      for (int size : List.of(8192, 65536)) {
+        String id = "LiteralAlternationBenchmark." + operation + ".2048." + size;
+        checks.assertThat(matchStarts(data, plan, id)).as(id).isNotEmpty();
+      }
+    }
+    for (int size : List.of(1000, 10000, 100000)) {
+      String id =
+          "RealWorldRegexBenchmark.runBenchmark.turnTitleWhitespaceCjk.noMatchContiguous." + size;
+      checks.assertThat(matchStarts(data, plan, id)).as(id).isEmpty();
+    }
+    checks.assertAll();
+  }
+
+  private static List<Integer> matchStarts(BenchmarkData data, JsonObject plan, String id) {
+    JsonObject entry = executionEntry(plan, id + "@safere-string");
+    String regex = entry.getAsJsonArray("patterns").get(0).getAsString();
+    String input = data.getInputString(entry.getAsJsonArray("inputs").get(0).getAsString());
+    return Pattern.compile(regex).matcher(input).results().map(MatchResult::start).toList();
   }
 
   @Test
