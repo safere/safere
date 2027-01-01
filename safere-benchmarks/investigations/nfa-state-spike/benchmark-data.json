@@ -420,19 +420,7 @@
       "id": "RealWorldRegexBenchmark.runBenchmark.templateTagMatch.{matchLabel}.{size}",
       "operation": "replaceAll",
       "patterns": [
-        {
-          "java": "(?s)(<template\\s+name\\s*>.*?<\\s*/\\s*template[ \\t]*)([^>]|$)",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "(?s)(<template(?-u:\\s)+name(?-u:\\s)*>.*?<(?-u:\\s)*/(?-u:\\s)*template[ \\t]*)([^>]|$)",
-              "reason": "Rust regex gives \\s Unicode semantics"
-            },
-            "dotnet": {
-              "pattern": "(?s)(<template[ \\t\\n\\x0B\\f\\r]+name[ \\t\\n\\x0B\\f\\r]*>.*?<[ \\t\\n\\x0B\\f\\r]*/[ \\t\\n\\x0B\\f\\r]*template[ \\t]*)([^>]|$)",
-              "reason": ".NET gives \\s Unicode semantics while Java defaults to ASCII"
-            }
-          }
-        }
+        "(?s)(<template\\s+name\\s*>.*?<\\s*/\\s*template[ \\t]*)([^>]|$)"
       ],
       "inputs": [
         "realWorldRegex.templateTagMatch.{matchLabel}.{size}"
@@ -468,10 +456,6 @@
         {
           "java": "(?is).*\\b(apples?.*for banana|cherry.*dates?|elderberry lists?|fig lists?|grape lists?)\\b.*",
           "alternates": {
-            "rust-regex": {
-              "pattern": "(?is).*(?-u:\\b)(apples?.*for banana|cherry.*dates?|elderberry lists?|fig lists?|grape lists?)(?-u:\\b).*",
-              "reason": "Rust regex gives word boundaries Unicode semantics"
-            },
             "dotnet": {
               "unsupported": true,
               "reason": ".NET non-backtracking mode cannot express Java's ASCII-only case-insensitive semantics"
@@ -502,15 +486,7 @@
         ]
       },
       "arguments": {
-        "replacement": {
-          "java": "$1",
-          "alternates": {
-            "re2-cpp": {
-              "replacement": "\\1",
-              "reason": "C++ RE2 uses backslash-number capture references"
-            }
-          }
-        }
+        "replacement": "$1"
       },
       "requirements": [
         "numberedReplacement"
@@ -520,19 +496,7 @@
       "id": "RealWorldRegexBenchmark.runBenchmark.fruitMarkupTag.{matchLabel}.{size}",
       "operation": "replaceAll",
       "patterns": [
-        {
-          "java": "^\\s*<(\\QApple\\E|\\QBanana\\E|\\QCherry\\E)>\\s*$",
-          "alternates": {
-            "rust-regex": {
-              "pattern": "^[[:space:]]*<(Apple|Banana|Cherry)>[[:space:]]*$",
-              "reason": "Rust regex lacks Java quoted literals and gives \\s Unicode semantics"
-            },
-            "dotnet": {
-              "pattern": "^[ \\t\\n\\x0B\\f\\r]*<(Apple|Banana|Cherry)>[ \\t\\n\\x0B\\f\\r]*$",
-              "reason": ".NET lacks Java quoted literals and gives \\s Unicode semantics"
-            }
-          }
-        }
+        "^\\s*<(\\QApple\\E|\\QBanana\\E|\\QCherry\\E)>\\s*$"
       ],
       "inputs": [
         "realWorldRegex.fruitMarkupTag.{matchLabel}.{size}"

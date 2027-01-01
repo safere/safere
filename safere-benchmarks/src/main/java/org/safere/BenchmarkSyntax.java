@@ -79,7 +79,10 @@ public final class BenchmarkSyntax {
           }
         }
         case LITERAL, PREDEFINED, PROPERTY, BOUNDARY -> {
-          if (source.charAt(start) == '\\') {
+          if (source.charAt(start) == '\\'
+              || (inClass
+                  && token.kind == RegexLexer.Kind.LITERAL
+                  && Character.isSupplementaryCodePoint(token.rune))) {
             spans.add(
                 new Span(
                     start, end, inClass, token.kind == RegexLexer.Kind.LITERAL ? token.rune : -1));

@@ -19,6 +19,23 @@ import org.junit.jupiter.api.Test;
 
 class PatternProfilesTest {
   @Test
+  void investigationDataUsesSupportedDialectSyntax() throws Exception {
+    Path root =
+        Files.isDirectory(Path.of("investigations"))
+            ? Path.of("investigations")
+            : Path.of("safere-benchmarks", "investigations");
+    try (var directories = Files.list(root)) {
+      for (Path directory : directories.toList()) {
+        Path data = directory.resolve("benchmark-data.json");
+        if (Files.isRegularFile(data)) {
+          PatternProfiles.normalizeInline(
+              JsonParser.parseString(Files.readString(data)).getAsJsonObject());
+        }
+      }
+    }
+  }
+
+  @Test
   void selectsExplicitAlternateAndFallsBackToJava() {
     PatternProfiles profiles =
         PatternProfiles.parse(
@@ -122,7 +139,7 @@ class PatternProfilesTest {
                             "pattern": {
                               "java": "x",
                               "alternates": {
-                                "re2": {"pattern": "y", "reason": "first"}
+                                "re2": {"unsupported": true, "reason": "first"}
                               }
                             }
                           },
@@ -130,7 +147,7 @@ class PatternProfilesTest {
                             "pattern": {
                               "java": "x",
                               "alternates": {
-                                "re2": {"pattern": "z", "reason": "second"}
+                                "re2": {"unsupported": true, "reason": "second"}
                               }
                             }
                           }
@@ -142,78 +159,43 @@ class PatternProfilesTest {
   }
 
   @Test
-  void rejectsAlternateWhoseKindDoesNotMatchContainingField() {
-    assertThatThrownBy(() ->
-            PatternProfiles.normalizeInline(
-                JsonParser.parseString(
-                        """
-                        {
-                          "pattern": {
-                            "java": "x",
-                            "alternates": {
-                              "rust-regex": {
-                                "replacement": "y",
-                                "reason": "wrong kind"
-                              }
-                            }
-                          }
-                        }
-                        """)
-                    .getAsJsonObject()))
-        .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage("Inline benchmark pattern definition contains replacement alternate");
-
-    assertThatThrownBy(() ->
-            PatternProfiles.normalizeInline(
-                JsonParser.parseString(
-                        """
-                        {
-                          "replacement": {
-                            "java": "x",
-                            "alternates": {
-                              "rust-regex": {
-                                "pattern": "y",
-                                "reason": "wrong kind"
-                              }
-                            }
-                          }
-                        }
-                        """)
-                    .getAsJsonObject()))
-        .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage("Inline benchmark replacement definition contains pattern alternate");
+  void rejectsInlineCopiesAndInvalidActions() {
+    for (String action :
+        List.of(
+            "\"pattern\": \"other\"",
+            "\"replacement\": \"other\"",
+            "\"translate\": false",
+            "\"translate\": true, \"unsupported\": true",
+            "\"translate\": true")) {
+      JsonObject data =
+          JsonParser.parseString(
+                  """
+                  {"pattern":{"java":"unchanged","alternates":{"re2":{%s,"reason":"test"}}}}
+                  """
+                      .formatted(action))
+              .getAsJsonObject();
+      assertThatThrownBy(() -> PatternProfiles.normalizeInline(data))
+          .isInstanceOf(IllegalArgumentException.class);
+    }
   }
 
   @Test
-  void separatesPatternAndReplacementAlternatesWithTheSameJavaValue() {
+  void separatesPatternAndReplacementRulesForTheSameJavaValue() {
     JsonObject normalized =
         PatternProfiles.normalizeInline(
             JsonParser.parseString(
                     """
                     {
-                      "pattern": {
-                        "java": "same",
-                        "alternates": {
-                          "rust-regex": {"pattern": "pattern", "reason": "pattern syntax"}
-                        }
-                      },
-                      "replacement": {
-                        "java": "same",
-                        "alternates": {
-                          "rust-regex": {
-                            "replacement": "replacement",
-                            "reason": "replacement syntax"
-                          }
-                        }
-                      }
+                      "pattern":{"java":"$1","alternates":{"re2-cpp":{"unsupported":true,"reason":"pattern"}}},
+                      "replacement":"$1"
                     }
                     """)
                 .getAsJsonObject());
-
     PatternProfiles patterns = PatternProfiles.parse(normalized.get("patternProfiles"));
-    PatternProfiles replacements = PatternProfiles.parse(normalized.get("replacementProfiles"));
-    assertThat(patterns.select("rust-regex", "same")).isEqualTo("pattern");
-    assertThat(replacements.select("rust-regex", "same")).isEqualTo("replacement");
+    PatternProfiles replacements =
+        PatternProfiles.parseReplacements(normalized.get("replacementProfiles"));
+    assertThat(patterns.resolve("re2-cpp", "$1").unsupportedReason()).isEqualTo("pattern");
+    assertThat(replacements.select("re2-cpp", "$1")).isEqualTo("\\1");
   }
 
   @Test
@@ -237,7 +219,7 @@ class PatternProfilesTest {
   }
 
   @Test
-  void checkedInProfilesContainReviewedDialectAlternates() throws Exception {
+  void checkedInProfilesPreserveExclusionsAndTranslateCanonicalValues() throws Exception {
     Path benchmarkData =
         Files.exists(Path.of("benchmark-data.json"))
             ? Path.of("benchmark-data.json")
@@ -245,29 +227,33 @@ class PatternProfilesTest {
     JsonObject root = JsonParser.parseString(Files.readString(benchmarkData)).getAsJsonObject();
     JsonObject normalized = PatternProfiles.normalizeInline(root);
     PatternProfiles patterns = PatternProfiles.parse(normalized.get("patternProfiles"));
-    PatternProfiles replacements = PatternProfiles.parse(normalized.get("replacementProfiles"));
+    PatternProfiles replacements =
+        PatternProfiles.parseReplacements(normalized.get("replacementProfiles"));
 
     assertThat(patterns.select("re2", "\\p{script=Latin}+")).isEqualTo("\\p{Latin}+");
-    assertThat(patterns.select("re2", "[\\p{L}&&[^\\p{Lu}]]+"))
-        .isEqualTo("[\\p{Ll}\\p{Lt}\\p{Lm}\\p{Lo}]+");
-    assertThat(patterns.select("pcre2", "\\p{block=BasicLatin}+")).isEqualTo("[\\x{0}-\\x{7F}]+");
-    assertThat(patterns.select("pcre2", "[\\p{L}&&[^\\p{Lu}]]+"))
-        .isEqualTo("[\\p{Ll}\\p{Lt}\\p{Lm}\\p{Lo}]+");
+    for (String profile : List.of("re2", "pcre2", "dotnet")) {
+      assertThat(patterns.resolve(profile, "[\\p{L}&&[^\\p{Lu}]]+").unsupportedReason())
+          .contains("intersection");
+    }
+    for (String profile : List.of("re2", "pcre2", "rust-regex")) {
+      assertThat(patterns.resolve(profile, "\\p{block=BasicLatin}+").unsupportedReason())
+          .contains("block");
+    }
     assertThat(patterns.select("pcre2", "\\p{javaLetter}")).isEqualTo("\\p{L}");
     assertThat(patterns.select("pcre2", "\\p{script=Latin}+")).isEqualTo("\\p{sc=Latin}+");
     assertThat(patterns.resolve("re2", "\\p{IsAlphabetic}+", "0").unsupportedReason())
         .contains("IsAlphabetic");
     assertThat(patterns.resolve("re2", "\\p{IsIdeographic}+", "0").unsupportedReason())
         .contains("IsIdeographic");
-    assertThat(patterns.select("re2", "\\s+", "0")).isEqualTo("[ \\t\\n\\x0B\\f\\r]+");
+    assertThat(patterns.select("re2", "\\s+", "0")).isEqualTo("\\s+");
     assertThat(patterns.select("rust-regex", "^\\s*<(\\QApple\\E|\\QBanana\\E|\\QCherry\\E)>\\s*$"))
-        .isEqualTo("^[[:space:]]*<(Apple|Banana|Cherry)>[[:space:]]*$");
+        .isEqualTo("^\\s*<(Apple|Banana|Cherry)>\\s*$");
     assertThat(patterns.select("rust-regex", "(\\d{4})-(\\d{2})-(\\d{2})"))
-        .isEqualTo("([0-9]{4})-([0-9]{2})-([0-9]{2})");
-    assertThat(patterns.select("rust-regex", "\\b\\w+ing\\b"))
-        .isEqualTo("(?-u:\\b)[A-Za-z0-9_]+ing(?-u:\\b)");
+        .isEqualTo("(\\d{4})-(\\d{2})-(\\d{2})");
+    assertThat(patterns.select("rust-regex", "\\b\\w+ing\\b")).isEqualTo("\\b\\w+ing\\b");
     assertThat(replacements.select("re2-cpp", "$1=[$2]")).isEqualTo("\\1=[\\2]");
-    assertThat(replacements.select("re2-cpp", "${key}=[${value}]")).isEqualTo("\\1=[\\2]");
+    assertThat(replacements.resolve("re2-cpp", "${key}=[${value}]").unsupportedReason())
+        .contains("named");
     assertThat(replacements.select("re2-cpp", "$1<tag type=\"custom\""))
         .isEqualTo("\\1<tag type=\"custom\"");
     assertThat(replacements.select("re2-cpp", "$2$1ay")).isEqualTo("\\2\\1ay");
@@ -280,14 +266,10 @@ class PatternProfilesTest {
     assertThat(replacements.select("pcre2", "$1")).isEqualTo("$1");
     assertThat(replacements.select("rust-regex", "$2$1ay")).isEqualTo("${2}${1}ay");
     assertThat(patterns.select("dotnet", "^\\s*<(\\QApple\\E|\\QBanana\\E|\\QCherry\\E)>\\s*$"))
-        .isEqualTo("^[ \\t\\n\\x0B\\f\\r]*<(Apple|Banana|Cherry)>[ \\t\\n\\x0B\\f\\r]*$");
-    assertThat(patterns.select("dotnet", "[😀-😇]")).isEqualTo("\\uD83D[\\uDE00-\\uDE07]");
+        .isEqualTo("^\\s*<(Apple|Banana|Cherry)>\\s*$");
+    assertThat(patterns.resolve("dotnet", "[😀-😇]").unsupportedReason()).contains("surrogate");
     assertThat(patterns.select("dotnet", "\\p{javaLetter}")).isEqualTo("\\p{L}");
-    assertThat(patterns.select("dotnet", "\\p{block=BasicLatin}+")).isEqualTo("[\\u0000-\\u007F]+");
-    assertThat(patterns.select("dotnet", "\\p{block=CJK_Unified_Ideographs}+"))
-        .isEqualTo("[\\u4E00-\\u9FFF]+");
-    assertThat(patterns.select("dotnet", "[\\p{L}&&[^\\p{Lu}]]+")).isEqualTo("[\\p{L}-[\\p{Lu}]]+");
-    assertThat(patterns.select("dotnet", "\\w+", "0")).isEqualTo("[A-Za-z0-9_]+");
+    assertThat(patterns.select("dotnet", "\\w+", "0")).isEqualTo("\\w+");
     assertThat(patterns.select("dotnet", "\\w+", "UNICODE_CHARACTER_CLASS")).isEqualTo("\\w+");
     assertThat(patterns.select("dotnet", "\\w+", "CASE_INSENSITIVE_UNICODE_CHARACTER_CLASS"))
         .isEqualTo("\\w+");
@@ -301,12 +283,22 @@ class PatternProfilesTest {
         }
       }
     }
-    for (JsonElement entry : normalized.getAsJsonObject("patternProfiles").getAsJsonArray("re2")) {
-      JsonElement alt = entry.getAsJsonObject().get("alternate");
-      if (alt != null && !alt.isJsonNull()) {
-        assertThat(com.google.re2j.Pattern.compile(alt.getAsString())).isNotNull();
-      }
+  }
+
+  @Test
+  void translatesUnannotatedPatternsAndReplacementsByProfile() {
+    PatternProfiles patterns = PatternProfiles.parse(null);
+    PatternProfiles replacements = PatternProfiles.parseReplacements(null);
+    String source = "(?<n>\\d+)\\s+";
+    assertThat(patterns.select("java", source)).isEqualTo(source);
+    for (String profile : List.of("go-regexp", "re2-cpp", "re2")) {
+      assertThat(patterns.select(profile, source)).isEqualTo("(?P<n>\\d+)\\s+");
     }
+    assertThat(patterns.select("hyperscan", "\\p{script=Latin}\\p{IsEmoji}"))
+        .isEqualTo("\\p{Latin}\\p{Emoji}");
+    assertThat(patterns.select("rust-regex", "\\w+", "UNICODE_CHARACTER_CLASS")).isEqualTo("\\w+");
+    assertThat(replacements.select("re2-cpp", "prefix$1 suffix")).isEqualTo("prefix\\1 suffix");
+    assertThat(replacements.select("go-regexp", "$1!")).isEqualTo("$1!");
   }
 
   private static boolean containsString(JsonElement element, String expected) {

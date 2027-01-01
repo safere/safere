@@ -267,11 +267,7 @@ final class ResolvedBenchmarkPlan {
                 true),
             dotnetOperations,
             PORTABLE_MODES,
-            Set.of(
-                "0",
-                "CASE_INSENSITIVE_UNICODE_CASE",
-                "UNICODE_CHARACTER_CLASS",
-                "CASE_INSENSITIVE_UNICODE_CHARACTER_CLASS")));
+            allFlagSets()));
     return List.copyOf(result);
   }
 

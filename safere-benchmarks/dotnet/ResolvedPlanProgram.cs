@@ -621,6 +621,21 @@ internal static class ResolvedPlanProgram
             throw new InvalidOperationException(
                 "Java Random compatibility self-test produced the wrong UTF-16 sequence");
         }
+        Regex basicLatin = new(@"\p{IsBasicLatin}", BaseOptions);
+        if (!basicLatin.IsMatch("\u007F") || basicLatin.IsMatch("\u0080")
+            || basicLatin.IsMatch("\u212A"))
+        {
+            throw new InvalidOperationException(".NET Basic Latin block self-test failed");
+        }
+        foreach (RegexOptions options in new[] { BaseOptions, BaseOptions | RegexOptions.IgnoreCase })
+        {
+            Regex cjk = new(@"\p{IsCJKUnifiedIdeographs}", options);
+            if (cjk.IsMatch("\u4DFF") || !cjk.IsMatch("\u4E00")
+                || !cjk.IsMatch("\u9FFF") || cjk.IsMatch("\uA000"))
+            {
+                throw new InvalidOperationException(".NET CJK block self-test failed");
+            }
+        }
         Regex letterWithoutUppercase =
             new(@"[\p{L}-[\p{Lu}]]+", BaseOptions);
         if (!letterWithoutUppercase.IsMatch("a") || letterWithoutUppercase.IsMatch("A"))
