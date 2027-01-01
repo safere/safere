@@ -461,7 +461,8 @@ final class StartRegisterSearch {
         accelerator instanceof Utf8StartAccelerator.LeadingExpansion le && le.inner() != null
             ? le.inner()
             : accelerator;
-    return scan.policy().equals(AcceleratorPolicy.MULTI_LITERAL);
+    return scan.policy().equals(AcceleratorPolicy.MULTI_LITERAL)
+        || scan.policy().equals(AcceleratorPolicy.VECTOR_MULTI_LITERAL_PREFIX);
   }
 
   /** Returns the position at which a {@link #HANDOFF} result continues. */
