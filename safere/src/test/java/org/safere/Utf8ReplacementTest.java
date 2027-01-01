@@ -123,7 +123,43 @@ class Utf8ReplacementTest {
     }
     CollectingSink tail = new CollectingSink();
     matcher.appendTail(tail);
-    assertThat(tail.toString()).isEmpty();
+    assertThat(tail.toString()).isEqualTo(all ? "" : "😀é");
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void replacementCanContinueAfterWritingTheTail(boolean incremental) {
+    for (String gap : List.of("", "é😀")) {
+      Utf8Matcher matcher = matcher("a|b", "a" + gap + "bzc");
+      CollectingSink first = new CollectingSink();
+      if (incremental) {
+        assertThat(matcher.find()).isTrue();
+        matcher.appendReplacement(first, input("!"));
+        matcher.appendTail(first);
+      } else {
+        matcher.replaceFirst(first, input("!"));
+      }
+      assertThat(first.toString()).isEqualTo("!" + gap + "bzc");
+
+      assertThat(matcher.find()).isTrue();
+      CollectingSink next = new CollectingSink();
+      matcher.appendReplacement(next, input("!"));
+      assertThat(next.toString()).isEqualTo(gap + "!");
+      matcher.appendTail(next);
+      matcher.appendTail(next);
+      assertThat(next.toString()).isEqualTo(gap + "!zczc");
+    }
+  }
+
+  @Test
+  void replaceAllPreservesAppendPositionAfterZeroWidthMatchAtStart() {
+    Utf8Matcher matcher = matcher("^", "abc");
+    matcher.replaceAll(new CollectingSink(), input("!"));
+
+    assertThat(matcher.find()).isTrue();
+    CollectingSink next = new CollectingSink();
+    matcher.appendReplacement(next, input("!"));
+    assertThat(next.toString()).isEqualTo("!");
   }
 
   @ParameterizedTest

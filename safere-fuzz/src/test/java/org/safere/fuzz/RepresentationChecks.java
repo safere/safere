@@ -37,6 +37,7 @@ final class RepresentationChecks {
                 "",
                 "(?<word>[aé😀]+)([0-9]+)?",
                 "(a)?(é|😀)",
+                "^",
                 "^é",
                 "é$",
                 "(?m)^é",
@@ -126,6 +127,15 @@ final class RepresentationChecks {
         }
         if (!found) {
           break;
+        }
+        if (actualFailure == null && !all) {
+          actualOutput.reset();
+          expectedOutput.reset();
+          actual.appendReplacement(actualOutput::write, templateLiteral());
+          expected.appendReplacement(expectedOutput::write, templateLiteral());
+          if (!Arrays.equals(actualOutput.toByteArray(), expectedOutput.toByteArray())) {
+            throw new AssertionError("UTF-8 replacement continuation differs: " + context);
+          }
         }
       }
     }
