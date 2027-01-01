@@ -12,8 +12,7 @@ import java.util.stream.Stream;
  * The String matcher operations that the crosscheck facade compares against SafeRE's default
  * execution.
  *
- * <p>{@link Oracle#JDK} wraps a {@link java.util.regex.Matcher}; {@link Oracle#SAFERE_NFA} wraps an
- * {@link org.safere.Matcher} for a separately compiled, NFA-only SafeRE pattern.
+ * <p>The UTF-8 facade also uses this interface for its default SafeRE String matcher.
  */
 sealed interface OracleMatcher extends MatchResult {
 
@@ -248,7 +247,7 @@ sealed interface OracleMatcher extends MatchResult {
     }
   }
 
-  /** An {@link org.safere.Matcher} oracle for an NFA-only SafeRE pattern. */
+  /** An {@link org.safere.Matcher} for the String or NFA oracle. */
   record SafeRe(org.safere.Matcher m) implements OracleMatcher {
     @Override
     public boolean matches() {
@@ -417,7 +416,7 @@ sealed interface OracleMatcher extends MatchResult {
 
     @Override
     public void usePattern(OraclePattern pattern) {
-      m.usePattern(((OraclePattern.SafeReNfa) pattern).pattern());
+      m.usePattern(((OraclePattern.SafeRe) pattern).pattern());
     }
 
     @Override

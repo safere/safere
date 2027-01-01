@@ -50,7 +50,7 @@ enum Oracle {
 
   /** Compiles the NFA oracle side of a SafeRE pattern. */
   static OraclePattern compileNfa(String regex, int flags) {
-    return new OraclePattern.SafeReNfa(NfaOnlyCompiler.compile(regex, flags));
+    return new OraclePattern.SafeRe(NfaOnlyCompiler.compile(regex, flags));
   }
 
   /** Runs {@code Pattern.matches(regex, input)} on this oracle. */

@@ -9,7 +9,6 @@ import static java.util.Objects.requireNonNull;
 import java.io.ByteArrayOutputStream;
 import java.util.Arrays;
 import java.util.Objects;
-import java.util.regex.MatchResult;
 
 /** Crosscheck matcher over UTF-8 input with relative byte coordinates. */
 public final class Utf8Matcher {
@@ -27,16 +26,7 @@ public final class Utf8Matcher {
     this.input = requireNonNull(input, "input");
     delegate = pattern.saferePattern().matcher(input.delegate());
     if (input.validated()) {
-      String decoded = input.decoded();
-      Utf8Coordinates coordinates = Utf8Coordinates.create(decoded);
-      if (coordinates == null) {
-        throw new IllegalStateException("validated UTF-8 decoded to malformed UTF-16");
-      }
-      oracles =
-          new Oracles(
-              pattern.saferePattern().matcher(decoded),
-              pattern.oraclePattern().matcher(decoded),
-              coordinates);
+      oracles = Oracles.create(pattern, input.decoded());
     }
   }
 
@@ -80,8 +70,8 @@ public final class Utf8Matcher {
     if (oracles == null) {
       return actual;
     }
-    boolean stringResult = findNextScalarAligned(oracles.safereString(), oracles.coordinates());
-    boolean jdkResult = findNextScalarAligned(oracles.jdk(), oracles.coordinates());
+    boolean stringResult = oracles.safereString().find();
+    boolean jdkResult = oracles.jdk().find();
     compare("find", "", "SafeRE UTF-8", actual, "SafeRE String", stringResult);
     compare("find", "", "SafeRE String", stringResult, ORACLE, jdkResult);
     if (actual) {
@@ -209,27 +199,16 @@ public final class Utf8Matcher {
     trace.recordMatch(method, quote(decodedReplacement), actual);
   }
 
-  private String replaceScalarAligned(MatchResult matcher, String replacement, boolean all) {
-    if (matcher instanceof org.safere.Matcher safereMatcher) {
-      safereMatcher.reset();
-    } else {
-      ((OracleMatcher) matcher).reset();
-    }
+  private static String replaceScalarAligned(
+      ScalarMatcher matcher, String replacement, boolean all) {
+    matcher.reset();
     StringBuilder output = new StringBuilder();
-    if (findNextScalarAligned(matcher, oracles.coordinates())) {
+    if (matcher.find()) {
       do {
-        if (matcher instanceof org.safere.Matcher safereMatcher) {
-          safereMatcher.appendReplacement(output, replacement);
-        } else {
-          ((OracleMatcher) matcher).appendReplacement(output, replacement);
-        }
-      } while (all && findNextScalarAligned(matcher, oracles.coordinates()));
+        matcher.appendReplacement(output, replacement);
+      } while (all && matcher.find());
     }
-    if (matcher instanceof org.safere.Matcher safereMatcher) {
-      safereMatcher.appendTail(output);
-    } else {
-      ((OracleMatcher) matcher).appendTail(output);
-    }
+    matcher.appendTail(output);
     return output.toString();
   }
 
@@ -306,15 +285,10 @@ public final class Utf8Matcher {
     if (!input.validated()) {
       return;
     }
-    String decoded = input.decoded();
-    Utf8Coordinates coordinates = Utf8Coordinates.create(decoded);
-    if (coordinates == null) {
-      throw new IllegalStateException("validated UTF-8 decoded to malformed UTF-16");
-    }
-    boolean stringResult =
-        findNextScalarAligned(pattern.saferePattern().matcher(decoded), coordinates);
-    boolean jdkResult =
-        findNextScalarAligned(pattern.oraclePattern().matcher(decoded), coordinates);
+    Oracles oracles = Oracles.create(pattern, input.decoded());
+    Utf8Coordinates coordinates = oracles.coordinates();
+    boolean stringResult = oracles.safereString().find();
+    boolean jdkResult = oracles.jdk().find();
     if (actual != stringResult) {
       throw directDivergence(
           pattern,
@@ -524,21 +498,135 @@ public final class Utf8Matcher {
             + coordinates.describe());
   }
 
-  private static boolean findNextScalarAligned(MatchResult matcher, Utf8Coordinates coordinates) {
-    while (find(matcher)) {
-      if (coordinates.isUtf16Boundary(matcher.start())
-          && coordinates.isUtf16Boundary(matcher.end())) {
-        return true;
+  /** Keeps the search and append positions of one String oracle in full-input coordinates. */
+  private static final class ScalarMatcher {
+    private final OraclePattern pattern;
+    private final OracleMatcher matcher;
+    private final String input;
+    private final Utf8Coordinates coordinates;
+    private int base;
+    private int limit;
+    private int appendPosition;
+    private boolean appendReset;
+
+    ScalarMatcher(OraclePattern pattern, String input, Utf8Coordinates coordinates) {
+      this.pattern = pattern;
+      this.matcher = pattern.matcher(input);
+      this.input = input;
+      this.coordinates = coordinates;
+      limit = input.length();
+    }
+
+    boolean matches() {
+      return matcher.matches();
+    }
+
+    boolean lookingAt() {
+      return matcher.lookingAt();
+    }
+
+    int groupCount() {
+      return matcher.groupCount();
+    }
+
+    boolean find() {
+      int previousEnd = matcher.hasMatch() ? end(0) : -1;
+      boolean skipped = false;
+      while (matcher.find()) {
+        if (coordinates.isUtf16Boundary(start(0)) && coordinates.isUtf16Boundary(end(0))) {
+          return true;
+        }
+        skipped = true;
+      }
+      // A skipped match must not become the continuation after a failed search.
+      if (skipped && previousEnd >= 0) {
+        restoreFailedSearch(previousEnd);
+      }
+      return false;
+    }
+
+    private void restoreFailedSearch(int previousEnd) {
+      // find(int) resets the region and append cursor. Make the opaque, anchoring region
+      // the entire input once, retaining its origin for capture and replacement offsets.
+      if (matcher.regionStart() != 0 || matcher.regionEnd() != limit - base) {
+        limit = regionEnd();
+        base = regionStart();
+        matcher.reset(input.substring(base, limit));
+      }
+      appendReset = true;
+
+      // Seed the last visible end (also used by \G) without replaying any earlier searches.
+      // The empty pattern always matches there, then fails matches() because a region
+      // containing a skipped surrogate position is necessarily nonempty.
+      matcher.usePattern(pattern instanceof OraclePattern.Jdk ? Empty.JDK : Empty.SAFERE);
+      matcher.find(previousEnd - base);
+      matcher.matches();
+      matcher.usePattern(pattern);
+    }
+
+    private static final class Empty {
+      static final OraclePattern JDK = new OraclePattern.Jdk(java.util.regex.Pattern.compile(""));
+      static final OraclePattern SAFERE = new OraclePattern.SafeRe(org.safere.Pattern.compile(""));
+    }
+
+    void reset() {
+      matcher.reset(input);
+      base = 0;
+      limit = input.length();
+      appendPosition = 0;
+      appendReset = false;
+    }
+
+    void region(int start, int end) {
+      reset();
+      matcher.region(start, end);
+    }
+
+    int regionStart() {
+      return base + matcher.regionStart();
+    }
+
+    int regionEnd() {
+      return base + matcher.regionEnd();
+    }
+
+    int start(int group) {
+      int offset = matcher.start(group);
+      return offset < 0 ? offset : base + offset;
+    }
+
+    int end(int group) {
+      int offset = matcher.end(group);
+      return offset < 0 ? offset : base + offset;
+    }
+
+    void appendReplacement(StringBuilder output, String replacement) {
+      int start = output.length();
+      matcher.appendReplacement(output, replacement);
+      restoreAppendPosition(output, start);
+      appendPosition = end(0);
+      appendReset = false;
+    }
+
+    void appendTail(StringBuilder output) {
+      int start = output.length();
+      matcher.appendTail(output);
+      restoreAppendPosition(output, start);
+      output.append(input, limit, input.length());
+    }
+
+    private void restoreAppendPosition(StringBuilder output, int start) {
+      if (!appendReset) {
+        return;
+      }
+
+      // find(int) made the oracle emit the unmatched prefix from base instead of appendPosition.
+      if (appendPosition < base) {
+        output.insert(start, input, appendPosition, base);
+      } else {
+        output.delete(start, start + appendPosition - base);
       }
     }
-    return false;
-  }
-
-  private static boolean find(MatchResult matcher) {
-    if (matcher instanceof org.safere.Matcher safereMatcher) {
-      return safereMatcher.find();
-    }
-    return ((OracleMatcher) matcher).find();
   }
 
   private static Observation observe(IntOperation operation) {
@@ -554,7 +642,19 @@ public final class Utf8Matcher {
   }
 
   private record Oracles(
-      org.safere.Matcher safereString, OracleMatcher jdk, Utf8Coordinates coordinates) {}
+      ScalarMatcher safereString, ScalarMatcher jdk, Utf8Coordinates coordinates) {
+    static Oracles create(Pattern pattern, String decoded) {
+      Utf8Coordinates coordinates = Utf8Coordinates.create(decoded);
+      if (coordinates == null) {
+        throw new IllegalStateException("validated UTF-8 decoded to malformed UTF-16");
+      }
+      return new Oracles(
+          new ScalarMatcher(
+              new OraclePattern.SafeRe(pattern.saferePattern()), decoded, coordinates),
+          new ScalarMatcher(pattern.oraclePattern(), decoded, coordinates),
+          coordinates);
+    }
+  }
 
   private record Observation(int value, RuntimeException failure) {}
 

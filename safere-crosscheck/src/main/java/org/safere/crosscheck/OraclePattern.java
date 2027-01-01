@@ -47,8 +47,8 @@ sealed interface OraclePattern {
     }
   }
 
-  /** A separately compiled SafeRE pattern with every engine shortcut disabled. */
-  record SafeReNfa(org.safere.Pattern pattern) implements OraclePattern {
+  /** A SafeRE pattern for the String or NFA oracle. */
+  record SafeRe(org.safere.Pattern pattern) implements OraclePattern {
     @Override
     public OracleMatcher matcher(CharSequence input) {
       return new OracleMatcher.SafeRe(pattern.matcher(input));
