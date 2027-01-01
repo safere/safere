@@ -9,6 +9,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.ByteArrayOutputStream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class Utf8CrosscheckTest {
   @Test
@@ -42,6 +44,90 @@ class Utf8CrosscheckTest {
     assertThat(matcher.find()).isTrue();
     assertThat(matcher.start()).isEqualTo(4);
     assertThat(matcher.find()).isFalse();
+  }
+
+  @Test
+  void failedFindResumesAtLastScalarAlignedEmptyMatch() {
+    Utf8Matcher matcher = Pattern.compile("(\\B)").matcher(input("😀b"));
+
+    for (int i = 0; i < 3; i++) {
+      assertThat(matcher.find()).isTrue();
+      assertThat(matcher.start(1)).isZero();
+      assertThat(matcher.end(1)).isZero();
+      assertThat(matcher.find()).isFalse();
+      assertThatThrownBy(matcher::start).isInstanceOf(IllegalStateException.class);
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({"😀b, -😀b, 0", "!😀b, -!-😀b, 1", "aé😀b, aé-😀b, 3"})
+  void findAfterReplaceAllResumesAtLastScalarAlignedEmptyMatch(
+      String text, String expected, int lastMatch) {
+    Utf8Matcher matcher = Pattern.compile("\\B").matcher(input(text));
+    ByteArrayOutputStream output = new ByteArrayOutputStream();
+
+    matcher.replaceAll(output::write, input("-"));
+    assertThat(output.toString(UTF_8)).isEqualTo(expected);
+    assertThat(matcher.find()).isTrue();
+    assertThat(matcher.start()).isEqualTo(lastMatch);
+    assertThat(matcher.find()).isFalse();
+  }
+
+  @Test
+  void repeatedFindPreservesRegionAndAppendPositionAfterSkippingSurrogate() {
+    Utf8Matcher matcher = Pattern.compile("\\B").matcher(input("x!😀by")).region(1, 7);
+    ByteArrayOutputStream output = new ByteArrayOutputStream();
+
+    assertThat(matcher.find()).isTrue();
+    matcher.appendReplacement(output::write, input("-"));
+    assertThat(matcher.find()).isTrue();
+    assertThat(matcher.start()).isEqualTo(2);
+    assertThat(matcher.find()).isFalse();
+    assertThat(matcher.find()).isTrue();
+    assertThat(matcher.start()).isEqualTo(2);
+    assertThat(matcher.regionStart()).isEqualTo(1);
+    assertThat(matcher.regionEnd()).isEqualTo(7);
+    matcher.appendReplacement(output::write, input("+"));
+    matcher.appendTail(output::write);
+    assertThat(output.toString(UTF_8)).isEqualTo("x-!+😀by");
+  }
+
+  @Test
+  void retryUsesPreviousMatchEndForAnchorsAndCaptures() {
+    Utf8Matcher matcher = Pattern.compile("(\\G)|\\B").matcher(input("😀b"));
+    assertThat(matcher.find()).isTrue();
+    assertThat(matcher.find()).isFalse();
+    assertThat(matcher.lookingAt()).isTrue();
+    assertThat(matcher.start(1)).isZero();
+    assertThat(matcher.find()).isFalse();
+    assertThat(matcher.matches()).isFalse();
+    assertThat(matcher.find()).isTrue();
+    assertThat(matcher.start(1)).isZero();
+  }
+
+  @Test
+  void retryRestoresAppendPositionInsideInputAndResetsWithRegion() {
+    Utf8Matcher matcher = Pattern.compile("\\B").matcher(input("!😀b"));
+    ByteArrayOutputStream output = new ByteArrayOutputStream();
+    assertThat(matcher.find()).isTrue();
+    assertThat(matcher.find()).isTrue();
+    matcher.appendReplacement(output::write, input("-"));
+    assertThat(matcher.find()).isFalse();
+    assertThat(matcher.find()).isTrue();
+    matcher.appendTail(output::write);
+    assertThat(output.toString(UTF_8)).isEqualTo("!-😀b");
+
+    matcher.region(1, 6);
+    assertThat(matcher.find()).isTrue();
+    assertThat(matcher.find()).isFalse();
+    assertThat(matcher.find()).isTrue();
+    assertThat(matcher.start()).isEqualTo(1);
+    assertThat(matcher.find()).isFalse();
+    output.reset();
+    matcher.appendTail(output::write);
+    assertThat(output.toString(UTF_8)).isEqualTo("!😀b");
+    assertThat(matcher.reset().find()).isTrue();
+    assertThat(matcher.start()).isZero();
   }
 
   @Test
