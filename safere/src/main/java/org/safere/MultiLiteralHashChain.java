@@ -19,8 +19,8 @@ import java.util.List;
  *
  * <ul>
  *   <li>{@link StringWindowed}: growing-window per-literal anchored search over {@link String} for
- *       small exact literal sets (2..8 literals), leveraging HotSpot's vectorized {@code
- *       String.indexOf(char)} intrinsic for both ASCII and non-ASCII literals.
+ *       small exact literal sets (2..8 literals, or 2..5 if all are ASCII), leveraging HotSpot's
+ *       vectorized {@code String.indexOf(char)} intrinsic for both ASCII and non-ASCII literals.
  *   <li>{@link CharHashChain}: Wu-Manber 2-gram shift table over UTF-16 code units for
  *       case-insensitive ({@code (?i)} and {@code (?iu)}) and larger exact literal sets (up to 32
  *       literals, minimum length &ge; 5).
@@ -43,16 +43,30 @@ final class MultiLiteralHashChain {
   private static final int MAX_BUCKETS = 8;
   private static final int MAX_LITERALS = 32;
   private static final int MAX_WINDOWED_EXACT_LITERALS = 8;
+
+  /**
+   * Most literals in an all-ASCII set that {@link StringWindowed} accepts. It passes over the input
+   * once per literal. Measured on AArch64 over Latin-1 prose, seven passes cost about twice as much
+   * as the DFA, and five cost about the same.
+   */
+  private static final int MAX_WINDOWED_ASCII_LITERALS = 5;
+
   private static final int MAX_SHORT_DIRECT_LITERAL_LEN = 12;
 
   /**
-   * Input units that {@link StringWindowed} first searches for each literal. One nearby match costs
-   * a pass over the window for every literal before it, so the window starts small.
+   * Input units that {@link StringWindowed} first searches for each literal. One match costs a pass
+   * over the window for every literal before it, so the window starts small.
    */
-  private static final int WINDOWED_INITIAL_WINDOW = 64;
+  private static final int WINDOWED_INITIAL_WINDOW = 256;
 
   private static final int WINDOWED_GROWTH_FACTOR = 4;
-  private static final int WINDOWED_PROLOGUE_LEN = 8;
+
+  /**
+   * Input units that {@link StringWindowed} reads one at a time before it searches for each literal
+   * in turn. A match this close does not repay one substring search per literal.
+   */
+  private static final int WINDOWED_PROLOGUE_LEN = 64;
+
   private static final int WINDOWED_MIN_ANCHORED_SPAN = 256;
 
   /**
@@ -102,8 +116,8 @@ final class MultiLiteralHashChain {
   }
 
   /**
-   * Growing-window per-literal anchored search for small exact literal sets (2..8 literals) on
-   * {@link String} and {@link StringRegionInputScanner}.
+   * Growing-window per-literal anchored search for small exact literal sets (2..8 literals, or 2..5
+   * if all are ASCII) on {@link String} and {@link StringRegionInputScanner}.
    */
   static final class StringWindowed {
     private final String[] literals;
@@ -129,6 +143,7 @@ final class MultiLiteralHashChain {
       StringLiteralSearch.Plan[] plans = new StringLiteralSearch.Plan[copy.length];
       int minLen = Integer.MAX_VALUE;
       long bloom = 0L;
+      boolean ascii = true;
       for (int i = 0; i < copy.length; i++) {
         String lit = copy[i];
         if (lit == null || lit.isEmpty()) {
@@ -141,8 +156,12 @@ final class MultiLiteralHashChain {
           return null;
         }
         plans[i] = plan;
+        ascii &= Ascii.isAscii(lit);
         minLen = Math.min(minLen, lit.length());
         bloom |= 1L << (lit.charAt(0) & 63);
+      }
+      if (ascii && copy.length > MAX_WINDOWED_ASCII_LITERALS) {
+        return null;
       }
       return new StringWindowed(copy, plans, minLen, bloom);
     }
@@ -163,7 +182,7 @@ final class MultiLiteralHashChain {
       if (end - start < minLength) {
         return -1;
       }
-      // Short scalar prologue catches dense/adjacent matches in a few cycles without window setup.
+      // Nearby matches are found here, without a substring search per literal.
       int lastPossible = end - minLength;
       int prologueEnd = start + Math.min(lastPossible - start + 1, WINDOWED_PROLOGUE_LEN);
       for (int p = start; p < prologueEnd; p++) {

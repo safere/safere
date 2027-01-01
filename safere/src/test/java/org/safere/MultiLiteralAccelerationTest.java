@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.TreeMap;
+import java.util.regex.MatchResult;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -482,7 +483,45 @@ class MultiLiteralAccelerationTest {
         .isEqualTo(2);
   }
 
-  /** {@code StringWindowed} takes at most eight literals. */
+  @ParameterizedTest
+  @CsvSource({
+    "one|two|three|four|five, true",
+    "one|two|three|four|five|six, false",
+    "one|two|three|four|five|шесть, true",
+    "раз|два|три|четыре|пять|шесть|семь|восемь, true",
+    "раз|два|три|четыре|пять|шесть|семь|восемь|девять, false",
+  })
+  void stringWindowedLimitsTheNumberOfLiterals(String literals, boolean compiles) {
+    assertThat(MultiLiteralHashChain.StringWindowed.compile(literals.split("\\|")) != null)
+        .isEqualTo(compiles);
+  }
+
+  /** The gaps cross the ends of the stages and the first windows of each String scan. */
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "delta|bravo|charlie",
+        "Тверь|Казань|Самара",
+        "(?i)keyword",
+        "(?i)99",
+      })
+  void stringScansFindMatchesAtEveryDistance(String regex) {
+    Pattern pattern = Pattern.compile(regex);
+    java.util.regex.Pattern jdk = java.util.regex.Pattern.compile(regex);
+    for (String filler : new String[] {"x", "K", "k", "delt", "Твер", "kKx"}) {
+      for (int gap = 0; gap <= 700; gap++) {
+        String text = filler.repeat(gap / filler.length() + 1).substring(0, gap);
+        for (String hit : new String[] {"charlie", "Самара", "kEYWORD", "99"}) {
+          String input = text + hit + text + hit;
+          assertThat(pattern.matcher(input).results().map(MatchResult::start).toList())
+              .as("%s on %d of %s before %s", regex, gap, filler, hit)
+              .isEqualTo(jdk.matcher(input).results().map(MatchResult::start).toList());
+        }
+      }
+    }
+  }
+
+  /** {@code StringWindowed} does not take a set this large. */
   @Test
   void charHashChainFindsExactLiteralsOfALargeSet() {
     String[] literals = {

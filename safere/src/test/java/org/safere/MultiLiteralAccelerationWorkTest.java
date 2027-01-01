@@ -183,8 +183,8 @@ class MultiLiteralAccelerationWorkTest {
   @ParameterizedTest
   @ValueSource(ints = {25, 60, 300})
   void nearbyMatchesOfTheLastAlternativeCostABoundedWindow(int gap) {
-    Pattern pattern = Pattern.compile("alpha|bravo|charlie|delta|echo|foxtrot|golf|hotel");
-    String text = ("x".repeat(gap) + "hotel").repeat(400);
+    Pattern pattern = Pattern.compile("Москва|Казань|Самара|Тверь|Пермь|Вологда|Рязань|Тула");
+    String text = ("x".repeat(gap) + "Тула").repeat(400);
 
     long work =
         WorkCounter.countWithForwardDfaStepsForTesting(

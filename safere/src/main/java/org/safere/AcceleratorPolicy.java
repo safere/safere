@@ -149,12 +149,6 @@ record AcceleratorPolicy(
    */
   static final AcceleratorPolicy MULTI_LITERAL = of(24, false, MatchStrategy.LITERAL);
 
-  /**
-   * Policy for the String search that looks for each literal in turn. A call costs one substring
-   * search per literal, so it needs a longer skip than {@link #MULTI_LITERAL}.
-   */
-  static final AcceleratorPolicy WINDOWED_MULTI_LITERAL = of(64, false, MatchStrategy.LITERAL);
-
   /** Policy for character class bitmap and range table scanning. */
   static final AcceleratorPolicy CHAR_CLASS = of(24, false, MatchStrategy.CHARACTER_CLASS);
 
