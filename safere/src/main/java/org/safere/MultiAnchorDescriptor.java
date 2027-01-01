@@ -256,18 +256,20 @@ final class MultiAnchorDescriptor {
       /**
        * Returns whether a scan for the first character of a literal can stand in for the literal
        * search where no scanner for the literals is available. A word-boundary program needs the
-       * literals' own positions.
+       * literals' own positions. A scan for an ASCII range such as {@code [A-F]} is slower than the
+       * DFA on runs of its characters, so a pattern that consists of the literals does without it.
        */
       boolean fallbackClassUsable(boolean hasWordBoundary) {
         return !hasWordBoundary
             && fallbackClass != null
-            && (fallbackClass.isSelective() || fallbackClass.isSelectiveAsciiRange());
+            && (fallbackClass.isSelective()
+                || (prefixOnly && fallbackClass.isSelectiveAsciiRange()));
       }
 
       /**
        * Returns whether the first characters alone are selective enough to be worth preferring to a
-       * scanner for the literals. Unlike {@link #fallbackClassUsable}, excludes ASCII ranges such
-       * as {@code [A-F]}, whose scan is slow on runs of their characters.
+       * scanner for the literals. Unlike {@link #fallbackClassUsable}, never accepts an ASCII
+       * range.
        */
       boolean fallbackClassSelective(boolean hasWordBoundary) {
         return !hasWordBoundary && fallbackClass != null && fallbackClass.isSelective();

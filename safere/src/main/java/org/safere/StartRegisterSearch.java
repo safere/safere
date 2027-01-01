@@ -441,8 +441,9 @@ final class StartRegisterSearch {
    * start accelerator and with two kinds whose own backoff leaves such a search slow. Uninterrupted
    * runs of a selective ASCII range's characters keep the engine out of the start state, so scan
    * backoff never observes them. A multi-literal scan for a set whose first characters are too
-   * common to scan for backs off on near misses, which then run unaccelerated. Depends on the
-   * accelerator, not on whether {@code startBackoff} currently allows skipping.
+   * common to scan for backs off on near misses, which then run unaccelerated. A range behind a
+   * leading expansion is not charged, a multi-literal scan there is. Depends on the accelerator,
+   * not on whether {@code startBackoff} currently allows skipping.
    */
   private boolean chargesEvents(InputScanner text) {
     return text instanceof Utf8InputScanner ? chargesUtf8Events : chargesStringEvents;

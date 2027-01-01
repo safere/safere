@@ -14,6 +14,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 @DisabledForCrosscheck("implementation test invokes the experimental Teddy vector kernel directly")
 class TeddyVectorScanTest {
@@ -248,32 +250,39 @@ class TeddyVectorScanTest {
     assertThat(found).isEqualTo(prefix.length());
   }
 
-  @Test
-  void periodicLongNearMissTriggersWorkLimitWithoutSkippingBucketSibling() {
+  /** Up to eight literals have a bucket each and are verified by a loop of their own. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void periodicLongNearMissTriggersWorkLimitWithoutSkippingSibling(boolean sharedBucket) {
     assumeTrue(VectorScanProviders.vectorProviderAvailable(), "Vector provider is not enabled");
     assumeTrue(TeddyVectorScan.isSupported(), "Teddy vector width is not supported");
     // The 3-byte prefix of the long literal (length 1089) recurs every 68 bytes, which is above
     // the 64-byte density stride, so the strike counter does not trip. The candidate at 0 misses
-    // both the long literal and its bucket sibling (length 73) and charges 1162 units. At 68, the
+    // both the long literal and its sibling (length 73) and charges 1162 units. At 68, the
     // long literal alone brings the work far beyond what the 68 bytes covered allow, so the scan
     // stops before it checks the sibling, which matches there. A fallback to the next position
     // would lose that match.
     String unit = "abc" + "x".repeat(65);
     String longLit = unit.repeat(16) + "z";
-    String[] literals = {
-      longLit,
-      "banana",
-      "cherry",
-      "durian",
-      "elderberry",
-      "fig",
-      "grape",
-      "honeydew",
-      "abc" + "x".repeat(65) + "MATCH"
-    };
+    String sibling = unit + "MATCH";
+    String[] literals =
+        sharedBucket
+            ? new String[] {
+              longLit,
+              "banana",
+              "cherry",
+              "durian",
+              "elderberry",
+              "fig",
+              "grape",
+              "honeydew",
+              sibling
+            }
+            : new String[] {longLit, "banana", "cherry", "durian", sibling};
     TeddyModel model = TeddyModel.compile(literals, 64);
     assertThat(model).isNotNull();
-    assertThat(model.literalBuckets()[0]).isEqualTo(model.literalBuckets()[8]);
+    int[] buckets = model.literalBuckets();
+    assertThat(buckets[0] == buckets[buckets.length - 1]).isEqualTo(sharedBucket);
 
     String prefix = unit.repeat(2) + "MATCH";
     String hay = prefix + "y".repeat(3000 - prefix.length());
@@ -288,7 +297,7 @@ class TeddyVectorScanTest {
     Utf8Matcher matcher = pattern.matcher(Utf8Input.validated(bytes));
     assertThat(matcher.find()).isTrue();
     assertThat(matcher.start()).isEqualTo(expectedMatch);
-    assertThat(matcher.end()).isEqualTo(expectedMatch + literals[8].length());
+    assertThat(matcher.end()).isEqualTo(expectedMatch + sibling.length());
   }
 
   @Test

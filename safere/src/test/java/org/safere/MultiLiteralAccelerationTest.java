@@ -496,13 +496,20 @@ class MultiLiteralAccelerationTest {
         .isEqualTo(compiles);
   }
 
-  /** No String scanner takes six ASCII literals this short, so only their initials remain. */
+  /**
+   * No String scanner takes six ASCII literals this short. Their initials drive the search only
+   * where they are rare and the pattern goes on after the literals.
+   */
   @ParameterizedTest
   @CsvSource({
-    "ALFA|BETA|CITY|DOVE|ECHO|FISH, true",
-    "[0-9]+(?:ALFA|BETA|CITY|DOVE|ECHO|FISH), true",
-    "alfa|beta|city|dove|echo|fish, false",
-    "\\b(?:ALFA|BETA|CITY|DOVE|ECHO|FISH), false",
+    "(?:ALFA|BETA|CITY|DOVE|ECHO|FISH)[a-z]*, true",
+    "[0-9]+(?:ALFA|BETA|CITY|DOVE|ECHO|FISH)[a-z]*, true",
+    "[0-9]*(?:ALFA|BETA|CITY|DOVE|ECHO|FISH)[a-z]*, true",
+    "(?:ALFA|BETA|CITY|DOVE|ECHO|FISH), false",
+    "[0-9]+(?:ALFA|BETA|CITY|DOVE|ECHO|FISH), false",
+    "[0-9]*(?:ALFA|BETA|CITY|DOVE|ECHO|FISH), false",
+    "(?:alfa|beta|city|dove|echo|fish)[a-z]*, false",
+    "\\b(?:ALFA|BETA|CITY|DOVE|ECHO|FISH)[a-z]*, false",
   })
   void largeSetOfShortLiteralsScansForInitialsInARareRange(String regex, boolean accelerated) {
     Pattern pattern = Pattern.compile(regex);
