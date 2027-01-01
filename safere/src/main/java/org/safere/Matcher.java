@@ -6780,7 +6780,9 @@ public final class Matcher implements MatchResult {
     private final int matchLengthBytes;
     private final boolean isStartAnchored;
     private final PreparedMatchRunner fallback;
+    private final Utf8StartAccelerator.CaseInsensitiveLiteral utf8IgnoreCase;
 
+    @ColdPath("Compile time.")
     LiteralPreparedRunner(
         String literal,
         boolean foldCase,
@@ -6792,7 +6794,8 @@ public final class Matcher implements MatchResult {
         int rareByteOffset,
         boolean isStartAnchored,
         PreparedMatchRunner fallback,
-        ClassHashChain classHashChain) {
+        ClassHashChain classHashChain,
+        Utf8StartAccelerator.CaseInsensitiveLiteral utf8IgnoreCase) {
       this.literal = literal;
       this.foldCase = foldCase;
       this.unicodeFold = unicodeFold;
@@ -6841,6 +6844,7 @@ public final class Matcher implements MatchResult {
       this.matchLengthBytes = literalUtf8 != null ? literalUtf8.length : 0;
       this.isStartAnchored = isStartAnchored;
       this.fallback = fallback;
+      this.utf8IgnoreCase = utf8IgnoreCase;
     }
 
     int anchorOffset() {
@@ -6932,6 +6936,9 @@ public final class Matcher implements MatchResult {
       if (foldCase
           && matcher.text == null
           && !(matcher.textScanner instanceof StringRegionInputScanner)) {
+        if (utf8IgnoreCase != null && matcher.activeScanner() instanceof Utf8InputScanner utf8) {
+          return findUtf8IgnoreCase(matcher, utf8);
+        }
         return fallback.find(matcher, regionActive);
       }
       if (WorkCounterConfig.ENABLED) {
@@ -6973,6 +6980,15 @@ public final class Matcher implements MatchResult {
                 classHashChain,
                 matcher.searchFrom);
       }
+      return finishFind(matcher, idx, matchLengthChars);
+    }
+
+    private boolean findUtf8IgnoreCase(Matcher matcher, Utf8InputScanner utf8Scanner) {
+      if (WorkCounterConfig.ENABLED) {
+        RouteTrace.enter(RouteStage.LIT);
+      }
+      matcher.diagnosticBoundary(MatchStrategy.LITERAL);
+      int idx = utf8IgnoreCase.findCandidate(utf8Scanner, matcher.searchFrom);
       return finishFind(matcher, idx, matchLengthChars);
     }
 

@@ -138,17 +138,21 @@ final class StringLiteralSearch {
    * Chooses the offset within {@code literal} to anchor the scan on, or {@link #NO_ANCHOR} if this
    * literal is better served by {@link String#indexOf(String, int)} directly.
    *
-   * <p>Declines in four cases:
+   * <p>Declines in three cases:
    *
    * <ul>
    *   <li>Literals shorter than two characters, where the anchor would be the literal itself, so
    *       verification could never reject a candidate.
    *   <li>Literals longer than {@link #MAX_ANCHORED_LITERAL_LENGTH}, so repeated full verification
    *       cannot make the added anchored work grow with both input and literal length.
-   *   <li>Literals containing no ASCII character, where the rarity model has nothing to say.
-   *   <li>Literals whose rarest character is still common enough to be a poisonous anchor, where
-   *       verification would dominate the scan.
+   *   <li>ASCII-containing literals whose rarest ASCII character is still common enough to be a
+   *       poisonous anchor, where verification would dominate the scan.
    * </ul>
+   *
+   * <p>Pure non-ASCII literals anchor on a non-high-surrogate code unit (preferring an index other
+   * than the final character so the last-character pre-check filters independently), routing the
+   * scan through HotSpot's vectorized {@code StringUTF16.indexOf(char)} intrinsic with the same
+   * strike-budget defense against dense anchors.
    *
    * <p>This is a prior, not a prediction: the rarest character of a literal is frequently not the
    * rarest character of the haystack, and can even be the worst available choice. Runtime feedback
@@ -161,7 +165,15 @@ final class StringLiteralSearch {
     int offset = RarityOracle.rarestAsciiOffset(literal, literal.length());
     char anchor = literal.charAt(offset);
     if (anchor >= 128) {
-      return NO_ANCHOR;
+      // Pure non-ASCII literal: prefer a non-high-surrogate code unit before the final character
+      // so the last-character verification check in indexOf() stays independent.
+      int last = literal.length() - 1;
+      for (int i = 0; i < last; i++) {
+        if (!Character.isHighSurrogate(literal.charAt(i))) {
+          return i;
+        }
+      }
+      return last;
     }
     if (RarityOracle.byteRarity(anchor) <= RarityOracle.POISONOUS_ANCHOR_MAX_RARITY) {
       return NO_ANCHOR;

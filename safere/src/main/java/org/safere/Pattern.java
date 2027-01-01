@@ -2208,6 +2208,25 @@ public final class Pattern implements Serializable {
     return fallback;
   }
 
+  /**
+   * Returns the UTF-8 search for a whole-pattern ASCII case-insensitive literal, or null for other
+   * literals. It is the start accelerator where that searches for the same literal.
+   */
+  private Utf8StartAccelerator.CaseInsensitiveLiteral utf8IgnoreCaseSearch(String literal) {
+    if (!matchDescriptor.literalFoldCase()
+        || matchDescriptor.literalUnicodeFold()
+        || literal.isEmpty()
+        || !Ascii.isAscii(literal)) {
+      return null;
+    }
+    return utf8StartAccelerator instanceof Utf8StartAccelerator.CaseInsensitiveLiteral search
+            && search.prefix().length() == literal.length()
+            && Ascii.regionMatchesIgnoreCase(search.prefix(), 0, literal, literal.length())
+        ? search
+        : (Utf8StartAccelerator.CaseInsensitiveLiteral)
+            Utf8StartAccelerator.CaseInsensitiveLiteral.create(literal);
+  }
+
   private Matcher.PreparedMatchRunner createBasePreparedRunner(boolean regionActive) {
     String literal = matchDescriptor.literalMatch();
     if (canUseLiteralPreparedRunner(literal, capturesAdmitFastPaths, enginePathOptions)) {
@@ -2224,7 +2243,8 @@ public final class Pattern implements Serializable {
           matchDescriptor.literalFoldCase()
               ? createLiteralFallbackRunner(regionActive)
               : Matcher.FallbackPreparedRunner.INSTANCE,
-          matchDescriptor.classHashChain());
+          matchDescriptor.classHashChain(),
+          utf8IgnoreCaseSearch(literal));
     }
 
     return createLiteralFallbackRunner(regionActive);
