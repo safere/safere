@@ -81,7 +81,11 @@ class CompileInitializationTest {
         "(?i)foo|\\d+",
         "(?i)foo|(?-i)bar",
         "(?i)silva|\\d+",
-        "(?i)bar|(?-i)FOO"
+        "(?i)bar|(?-i)FOO",
+        "(?i)café|bar",
+        "(?i)Москва|bar",
+        "(?i)foo北|bar京",
+        "(?i)foo—bar|baz—qux"
       })
   void builtInClassesWithoutUnicodeCaseDoNotInitializeCaseFoldTable(String regex)
       throws IOException, InterruptedException, URISyntaxException {
@@ -176,10 +180,11 @@ class CompileInitializationTest {
     assertThat(runFreshProcess("[Θθϑϴ]", locale)).contains(INDEX_NAME);
   }
 
-  @Test
-  void caseSensitiveClassAlternationDoesNotBuildCaseClosureIndex()
+  @ParameterizedTest
+  @ValueSource(strings = {"[αβ]|[γδ]", "[北京]|[上海]"})
+  void caseSensitiveClassAlternationDoesNotBuildCaseClosureIndex(String regex)
       throws IOException, InterruptedException, URISyntaxException {
-    assertThat(runFreshProcess("[αβ]|[γδ]")).doesNotContain(INDEX_NAME);
+    assertThat(runFreshProcess(regex)).doesNotContain(INDEX_NAME);
   }
 
   @ParameterizedTest

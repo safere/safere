@@ -2704,10 +2704,27 @@ final class MultiAnchorCompiler {
         unicodeFold[i] = lit;
       }
       if (allUnicodeFold) {
-        return new LiteralAlternationSpec(unicodeFold, true, true);
+        return new LiteralAlternationSpec(unicodeFold, true, needsUnicodeFold(unicodeFold));
       }
     }
     return null;
+  }
+
+  /**
+   * Returns whether literals from {@link #extractUnicodeFoldedLiteral} have a non-ASCII case
+   * variant. That method takes {@code i}, {@code k} and {@code s} only from a class that holds one,
+   * such as {@code [Kk\u212A]}.
+   */
+  private static boolean needsUnicodeFold(String[] literals) {
+    for (String literal : literals) {
+      for (int i = 0; i < literal.length(); i++) {
+        char c = literal.charAt(i);
+        if (c >= 128 || c == 'i' || c == 'k' || c == 's') {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /**
@@ -2785,7 +2802,9 @@ final class MultiAnchorCompiler {
       char lower = Ascii.toLowerCase((char) rune);
       return (flags & ParseFlags.FOLD_CASE) != 0 && lower != 'i' && lower != 'k' && lower != 's';
     }
-    return true;
+    // Without (?u) a non-ASCII letter does not fold, and telling it from an uncased character such
+    // as 北 would load the folding tables.
+    return rune < 128 || (flags & ParseFlags.UNICODE_CASE) != 0;
   }
 
   private static String extractExactUnicodeLiteral(Regexp re) {
@@ -2963,8 +2982,9 @@ final class MultiAnchorCompiler {
         return -1;
       }
     }
-    // Reject an ordinary class such as [αβ] before the closure index is built.
-    if (!cc.contains(UnicodeCaseFolding.cycleFoldRune(rep))) {
+    // Reject an ordinary class such as [αβ] or [北京] before the closure index is built.
+    if (!cc.contains(UnicodeCaseFolding.cycleFoldRune(rep))
+        || (cc.numRunes() > 1 && !UnicodeCaseFolding.hasUnicodeCaseVariant(rep))) {
       return -1;
     }
     CharClass expected = literalCharClass(rep, ParseFlags.FOLD_CASE | ParseFlags.UNICODE_CASE);
