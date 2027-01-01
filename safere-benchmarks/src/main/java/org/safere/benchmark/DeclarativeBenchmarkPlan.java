@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -565,7 +566,8 @@ final class DeclarativeBenchmarkPlan {
             workloadId + " operation " + operation.jsonName() + " has unknown argument: " + field);
       }
     }
-    Map<String, RecipeValue> arguments = new LinkedHashMap<>();
+    // Map.of does not guarantee iteration order. Keep manifest arguments in key order.
+    Map<String, RecipeValue> arguments = new TreeMap<>();
     for (Map.Entry<String, RecipeValueType> field : fieldTypes.entrySet()) {
       JsonElement value = object.get(field.getKey());
       if (value == null || value.isJsonNull()) {
