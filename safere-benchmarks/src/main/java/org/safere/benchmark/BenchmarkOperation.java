@@ -567,16 +567,22 @@ enum BenchmarkOperation {
       return "";
     }
     if (groups.length == 1) {
-      return matcher.group(groups[0]);
+      return groupOrEmpty(matcher, groups[0]);
     }
     if (groups.length == 3) {
-      return matcher.group(groups[0]) + matcher.group(groups[1]) + matcher.group(groups[2]);
+      return groupOrEmpty(matcher, groups[0])
+          + groupOrEmpty(matcher, groups[1])
+          + groupOrEmpty(matcher, groups[2]);
     }
     StringBuilder result = new StringBuilder();
     for (int group : groups) {
-      result.append(matcher.group(group));
+      result.append(groupOrEmpty(matcher, group));
     }
     return result.toString();
+  }
+
+  private static String groupOrEmpty(RegexEngineVariant.MatchCursor matcher, int group) {
+    return Objects.toString(matcher.group(group), "");
   }
 
   private static Function<MatchResult, String> capturedTextReplacement(int group) {
