@@ -1240,7 +1240,7 @@ sealed interface Utf8StartAccelerator {
           if (val == (anchorChars[k] & 0xFF)) {
             String lit = literals[k];
             int start = i - anchorOffsets[k];
-            if (start >= fromIndex && start + lit.length() <= len) {
+            if (WorkLimit.candidateInBounds(start, fromIndex, len, lit.length())) {
               if (WorkCounterConfig.ENABLED) {
                 WorkCounter.record(lit.length());
               }

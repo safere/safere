@@ -294,7 +294,7 @@ final class TeddyVectorScan {
       int litIdx) {
     if (mode == TeddyModel.MODE_EXACT) {
       byte[] lit = utf8Literals[litIdx];
-      if (candidatePos + lit.length > length) {
+      if (!WorkLimit.candidateInBounds(candidatePos, 0, length, lit.length)) {
         return 0;
       }
       if (WorkCounterConfig.ENABLED) {
@@ -308,7 +308,7 @@ final class TeddyVectorScan {
     }
     if (mode == TeddyModel.MODE_ASCII_IGNORE_CASE) {
       byte[] lit = utf8Literals[litIdx];
-      if (candidatePos + lit.length > length) {
+      if (!WorkLimit.candidateInBounds(candidatePos, 0, length, lit.length)) {
         return 0;
       }
       if (WorkCounterConfig.ENABLED) {
@@ -358,7 +358,7 @@ final class TeddyVectorScan {
         byte first = bytes[offset + pos];
         for (int i = 0; i < numLiterals; i++) {
           byte[] lit = utf8Literals[i];
-          if (first == lit[0] && pos + lit.length <= length) {
+          if (first == lit[0] && WorkLimit.candidateInBounds(pos, 0, length, lit.length)) {
             if (WorkCounterConfig.ENABLED) {
               WorkCounter.record(lit.length);
             }
@@ -381,7 +381,7 @@ final class TeddyVectorScan {
         byte firstLower = (first >= 'A' && first <= 'Z') ? (byte) (first | 0x20) : first;
         for (int i = 0; i < numLiterals; i++) {
           byte[] lit = utf8Literals[i];
-          if (firstLower == lit[0] && pos + lit.length <= length) {
+          if (firstLower == lit[0] && WorkLimit.candidateInBounds(pos, 0, length, lit.length)) {
             if (WorkCounterConfig.ENABLED) {
               WorkCounter.record(lit.length);
             }

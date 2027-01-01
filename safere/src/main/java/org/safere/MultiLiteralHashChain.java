@@ -129,7 +129,7 @@ final class MultiLiteralHashChain {
       }
       // Short scalar prologue catches dense/adjacent matches in a few cycles without window setup.
       int lastPossible = end - minLength;
-      int prologueEnd = Math.min(lastPossible + 1, start + WINDOWED_PROLOGUE_LEN);
+      int prologueEnd = start + Math.min(lastPossible - start + 1, WINDOWED_PROLOGUE_LEN);
       for (int p = start; p < prologueEnd; p++) {
         if (WorkCounterConfig.ENABLED) {
           WorkCounter.record();
@@ -137,7 +137,7 @@ final class MultiLiteralHashChain {
         char c = text.charAt(p);
         if ((firstCharBloom & (1L << (c & 63))) != 0) {
           for (String lit : literals) {
-            if (lit.charAt(0) == c && p + lit.length() <= end) {
+            if (lit.charAt(0) == c && WorkLimit.candidateInBounds(p, start, end, lit.length())) {
               if (WorkCounterConfig.ENABLED) {
                 WorkCounter.record(lit.length());
               }
@@ -459,6 +459,9 @@ final class MultiLiteralHashChain {
         int h = hashChars(text.charAt(pos - 1), text.charAt(pos));
         int shift = shifts[h] & 0xFF;
         if (shift > 0) {
+          if (shift >= end - pos) {
+            return -1;
+          }
           pos += shift;
           continue;
         }
@@ -476,7 +479,7 @@ final class MultiLiteralHashChain {
           for (int litIdx : bucketLiterals[b]) {
             String lit = literals[litIdx];
             int litLen = lit.length();
-            if (candidate + litLen <= end) {
+            if (WorkLimit.candidateInBounds(candidate, start, end, litLen)) {
               if (WorkCounterConfig.ENABLED) {
                 WorkCounter.record(litLen);
               }
@@ -925,6 +928,9 @@ final class MultiLiteralHashChain {
         int h = hashBytes(bytes[offset + pos - 1], bytes[offset + pos]);
         int shift = shifts[h] & 0xFF;
         if (shift > 0) {
+          if (shift >= length - pos) {
+            return -1;
+          }
           pos += shift;
           continue;
         }
@@ -956,7 +962,7 @@ final class MultiLiteralHashChain {
     private int verifyUtf8Literal(byte[] bytes, int offset, int length, int candidate, int litIdx) {
       if (mode == MODE_EXACT) {
         byte[] lit = utf8Literals[litIdx];
-        if (candidate + lit.length > length) {
+        if (!WorkLimit.candidateInBounds(candidate, 0, length, lit.length)) {
           return 0;
         }
         if (WorkCounterConfig.ENABLED) {
@@ -970,7 +976,7 @@ final class MultiLiteralHashChain {
       }
       if (mode == MODE_ASCII_FOLD) {
         byte[] lit = utf8Literals[litIdx];
-        if (candidate + lit.length > length) {
+        if (!WorkLimit.candidateInBounds(candidate, 0, length, lit.length)) {
           return 0;
         }
         if (WorkCounterConfig.ENABLED) {
