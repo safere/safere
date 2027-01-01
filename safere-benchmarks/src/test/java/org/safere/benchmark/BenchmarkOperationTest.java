@@ -44,6 +44,39 @@ class BenchmarkOperationTest {
     }
   }
 
+  static Stream<Arguments> captureSelections() {
+    return Stream.of(
+        Arguments.of(new int[] {2}, ""),
+        Arguments.of(new int[] {1, 2}, "a"),
+        Arguments.of(new int[] {3, 2, 1}, "ba"),
+        Arguments.of(new int[] {2, 1, 2}, "a"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("captureSelections")
+  void captureGroupsTreatsAbsentGroupsAsEmptyText(int[] groups, String expected) {
+    var variant = RegexEngineVariant.SAFERE_STRING;
+    String regex = "(a)(x)?(b)";
+    try (var compiled = variant.compile(regex)) {
+      Object actual =
+          BenchmarkOperation.CAPTURE_GROUPS.execute(
+              variant,
+              List.of(regex),
+              List.of(compiled),
+              List.of(new RegexEngineVariant.StringRegexInput("ab")),
+              groups,
+              null,
+              0,
+              new DeclarativeBenchmarkPlan.MatcherLifecycle(
+                  DeclarativeBenchmarkPlan.MatcherReuse.NONE, List.of()),
+              null,
+              0,
+              0,
+              null);
+      assertThat(actual).isEqualTo(expected);
+    }
+  }
+
   @ParameterizedTest
   @EnumSource(
       value = RegexEngineVariant.class,
