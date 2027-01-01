@@ -246,6 +246,14 @@ class BenchmarkInputMaterializerTest {
     assertThat(executionPlan.get("workloadCount").getAsInt()).isEqualTo(expectedWorkloadIds.size());
     assertThat(executionPlan.get("engineCount").getAsInt()).isEqualTo(engineIds.size());
     assertThat(executionPlan.getAsJsonArray("entries")).hasSize(expectedExecutionIds.size());
+    for (JsonElement element : executionPlan.getAsJsonArray("entries")) {
+      JsonObject execution = element.getAsJsonObject();
+      if (execution.has("arguments")) {
+        assertThat(List.copyOf(execution.getAsJsonObject("arguments").keySet()))
+            .as("argument order for %s", execution.get("id").getAsString())
+            .isSorted();
+      }
+    }
     assertThat(executionPlanIds(executionPlan, "id"))
         .containsExactlyInAnyOrderElementsOf(expectedExecutionIds);
     assertThat(
