@@ -3406,8 +3406,17 @@ public final class Matcher implements MatchResult {
     return hit;
   }
 
-  /** Positions that {@link #indexOfIgnoreCase} reads one at a time where anchors are close. */
+  /**
+   * Positions that {@link #indexOfIgnoreCase} reads one at a time at the start of a call and after
+   * an anchor closer than this. Doubles up to {@link #MAX_SCALAR_ANCHOR_WINDOW} while anchors stay
+   * that close.
+   */
   private static final int SCALAR_ANCHOR_WINDOW = 32;
+
+  private static final int MAX_SCALAR_ANCHOR_WINDOW = 1024;
+
+  /** Positions that {@link #indexOfIgnoreCase} first searches for each case of its anchor. */
+  private static final int FOLD_ANCHOR_WINDOW = 256;
 
   /**
    * ASCII case-insensitive indexOf for Java's default CASE_INSENSITIVE semantics, with precomputed
@@ -3446,68 +3455,104 @@ public final class Matcher implements MatchResult {
     long workLimit = -1;
     boolean twoCases = low != high;
     int anchorEnd = lastStart + anchorOffset + 1;
-    int startFrom = anchorOffset == 0 ? 1 : 0;
 
     // Read the first positions one at a time: a nearby match then needs no indexOf setup.
-    int scalarLimit = pos + Math.min(SCALAR_ANCHOR_WINDOW, lastStart - pos + 1);
-    while (true) {
-      for (; pos < scalarLimit; pos++) {
-        if (WorkCounterConfig.ENABLED) {
-          WorkCounter.record();
+    int scalarWindow = SCALAR_ANCHOR_WINDOW;
+    int scalarEnd = pos + Math.min(scalarWindow, lastStart - pos + 1);
+    // The next occurrence of each case at or after the search position, or windowEnd. Keeping both
+    // means that a run of one case does not search for the other again at every candidate.
+    int nextLow = -1;
+    int nextHigh = -1;
+    int windowEnd = -1;
+    int window = FOLD_ANCHOR_WINDOW;
+    while (pos <= lastStart) {
+      if (pos < scalarEnd) {
+        pos = nextFoldAnchor(text, low, twoCases, anchorOffset, classHashChain, pos, scalarEnd);
+        if (pos >= scalarEnd) {
+          continue;
         }
-        char c = text.charAt(pos + anchorOffset);
-        if (twoCases ? (c | 0x20) == low : c == low) {
-          int shift = classHashChain != null ? classHashChain.shiftAt(text, pos) : 0;
-          if (shift == 0) {
-            if (Ascii.regionMatchesIgnoreCase(text, pos, prefix, startFrom, prefixLen)) {
-              return pos;
-            }
-            verificationWork += prefixLen;
-            if (workLimit < 0) {
-              workLimit = WorkLimit.forRemaining(length - pos);
-            }
-            if (WorkLimit.isExhausted(verificationWork, workLimit)) {
-              return Ascii.indexOfLinearIgnoreCase(text, prefix, pos + 1);
-            }
-          } else {
-            pos += shift - 1;
+      } else {
+        int from = pos + anchorOffset;
+        if (from >= windowEnd) {
+          windowEnd = from + Math.min(window, anchorEnd - from);
+          window = (int) Math.min((long) window * 2, anchorEnd - from);
+          nextLow = anchorOrEnd(text, low, from, windowEnd);
+          nextHigh = twoCases ? anchorOrEnd(text, high, from, windowEnd) : windowEnd;
+        } else {
+          if (nextLow < from) {
+            nextLow = anchorOrEnd(text, low, from, windowEnd);
+          }
+          if (nextHigh < from) {
+            nextHigh = anchorOrEnd(text, high, from, windowEnd);
           }
         }
+        int nextAnchor = Math.min(nextLow, nextHigh);
+        if (nextAnchor >= windowEnd) {
+          pos = windowEnd - anchorOffset;
+          continue;
+        }
+        pos = nextAnchor - anchorOffset;
+        if (nextAnchor - from < SCALAR_ANCHOR_WINDOW) {
+          scalarEnd = pos + Math.min(scalarWindow, lastStart - pos + 1);
+          scalarWindow = Math.min(scalarWindow * 2, MAX_SCALAR_ANCHOR_WINDOW);
+        } else {
+          scalarWindow = SCALAR_ANCHOR_WINDOW;
+        }
+        int shift = classHashChain != null ? classHashChain.shiftAt(text, pos) : 0;
+        if (shift != 0) {
+          pos += shift;
+          continue;
+        }
       }
-
-      if (pos > lastStart) {
-        return -1;
+      if (Ascii.regionMatchesIgnoreCase(text, pos, prefix, prefixLen)) {
+        return pos;
       }
+      pos++;
+      verificationWork += prefixLen;
       if (workLimit < 0) {
         workLimit = WorkLimit.forRemaining(length - pos);
       }
-
-      int searchStart = pos;
-      int nextAnchor = indexOfFoldAnchor(text, low, high, pos + anchorOffset, anchorEnd);
-      if (nextAnchor < 0) {
-        return -1;
-      }
-      int candidatePos = nextAnchor - anchorOffset;
-      int shift = classHashChain != null ? classHashChain.shiftAt(text, candidatePos) : 0;
-      if (shift == 0) {
-        if (Ascii.regionMatchesIgnoreCase(text, candidatePos, prefix, prefixLen)) {
-          return candidatePos;
-        }
-        pos = candidatePos + 1;
-        verificationWork += prefixLen;
-        if (WorkLimit.isExhausted(verificationWork, workLimit)) {
-          return Ascii.indexOfLinearIgnoreCase(text, prefix, pos);
-        }
-      } else {
-        pos = candidatePos + shift;
-      }
-      // indexOfFoldAnchor searches a whole window for the case that does not occur, which nearby
-      // anchors of the other case do not repay.
-      scalarLimit = pos;
-      if (candidatePos - searchStart < SCALAR_ANCHOR_WINDOW && pos <= lastStart) {
-        scalarLimit += Math.min(SCALAR_ANCHOR_WINDOW, lastStart - pos + 1);
+      if (WorkLimit.isExhausted(verificationWork, workLimit)) {
+        return Ascii.indexOfLinearIgnoreCase(text, prefix, pos);
       }
     }
+    return -1;
+  }
+
+  /** Returns the first {@code anchor} in {@code [from, to)}, or {@code to} if there is none. */
+  private static int anchorOrEnd(String text, char anchor, int from, int to) {
+    int hit = indexOfAnchorInRange(text, anchor, from, to);
+    return hit < 0 ? to : hit;
+  }
+
+  /**
+   * Returns the first position in {@code [pos, end)} whose anchor matches and which {@code
+   * classHashChain} does not rule out, or a position at or after {@code end} if there is none.
+   */
+  private static int nextFoldAnchor(
+      String text,
+      char low,
+      boolean twoCases,
+      int anchorOffset,
+      ClassHashChain classHashChain,
+      int pos,
+      int end) {
+    while (pos < end) {
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record();
+      }
+      char c = text.charAt(pos + anchorOffset);
+      if (twoCases ? (c | 0x20) == low : c == low) {
+        int shift = classHashChain != null ? classHashChain.shiftAt(text, pos) : 0;
+        if (shift == 0) {
+          return pos;
+        }
+        pos += shift;
+      } else {
+        pos++;
+      }
+    }
+    return pos;
   }
 
   /**
