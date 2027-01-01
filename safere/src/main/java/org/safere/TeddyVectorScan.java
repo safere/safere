@@ -105,7 +105,7 @@ final class TeddyVectorScan {
             int b = buckets[litIdx];
             if ((bucketMask & (1 << b)) != 0) {
               String lit = literals[litIdx];
-              if (candidatePos + lit.length() <= length) {
+              if (WorkLimit.candidateInBounds(candidatePos, 0, length, lit.length())) {
                 if (WorkCounterConfig.ENABLED) {
                   WorkCounter.record(lit.length());
                 }
@@ -207,7 +207,7 @@ final class TeddyVectorScan {
               int b = buckets[litIdx];
               if ((bucketMask & (1 << b)) != 0) {
                 String lit = literals[litIdx];
-                if (candidatePos + lit.length() <= length) {
+                if (WorkLimit.candidateInBounds(candidatePos, 0, length, lit.length())) {
                   if (WorkCounterConfig.ENABLED) {
                     WorkCounter.record(lit.length());
                   }
@@ -254,7 +254,8 @@ final class TeddyVectorScan {
     for (; pos <= scalarLimit; pos++) {
       byte first = bytes[offset + pos];
       for (String lit : literals) {
-        if (first == (byte) lit.charAt(0) && pos + lit.length() <= length) {
+        if (first == (byte) lit.charAt(0)
+            && WorkLimit.candidateInBounds(pos, 0, length, lit.length())) {
           if (WorkCounterConfig.ENABLED) {
             WorkCounter.record(lit.length());
           }
