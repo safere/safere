@@ -460,8 +460,7 @@ final class ByteVectorScan {
           for (int i = 0; i < numLits; i++) {
             int candidatePos = matchIndex - anchorOffsets[i];
             String lit = literals[i];
-            if (candidatePos >= start
-                && candidatePos + lit.length() <= length
+            if (WorkLimit.candidateInBounds(candidatePos, start, length, lit.length())
                 && (bytes[offset + matchIndex] & 0xFF) == (anchorChars[i] & 0xFF)) {
               if (WorkCounterConfig.ENABLED) {
                 WorkCounter.record(lit.length());
@@ -485,7 +484,8 @@ final class ByteVectorScan {
       int value = bytes[offset + pos] & 0xFF;
       for (int i = 0; i < numLits; i++) {
         String lit = literals[i];
-        if (value == anchorChars[i] && pos + lit.length() <= length) {
+        if (value == anchorChars[i]
+            && WorkLimit.candidateInBounds(pos, start, length, lit.length())) {
           if (WorkCounterConfig.ENABLED) {
             WorkCounter.record(lit.length());
           }
