@@ -6841,23 +6841,7 @@ public final class Matcher implements MatchResult {
       this.matchLengthBytes = literalUtf8 != null ? literalUtf8.length : 0;
       this.isStartAnchored = isStartAnchored;
       this.fallback = fallback;
-      boolean eligibleUtf8IgnoreCase =
-          foldCase
-              && !unicodeFold
-              && literal != null
-              && !literal.isEmpty()
-              && Ascii.isAscii(literal);
-      this.utf8IgnoreCase =
-          eligibleUtf8IgnoreCase
-              ? (utf8IgnoreCase != null
-                      && utf8IgnoreCase.prefix() != null
-                      && utf8IgnoreCase.prefix().length() == literal.length()
-                      && Ascii.regionMatchesIgnoreCase(
-                          utf8IgnoreCase.prefix(), 0, literal, literal.length())
-                  ? utf8IgnoreCase
-                  : (Utf8StartAccelerator.CaseInsensitiveLiteral)
-                      Utf8StartAccelerator.CaseInsensitiveLiteral.create(literal))
-              : null;
+      this.utf8IgnoreCase = utf8IgnoreCase;
     }
 
     int anchorOffset() {

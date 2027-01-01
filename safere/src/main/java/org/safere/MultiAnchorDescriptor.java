@@ -235,16 +235,11 @@ final class MultiAnchorDescriptor {
         this(literals, fallbackClass, false, false, false);
       }
 
-      MultiLiteral(
-          String[] literals,
-          CharClassScanInfo fallbackClass,
-          boolean foldCase,
-          boolean unicodeFold) {
-        this(literals, fallbackClass, foldCase, unicodeFold, false);
-      }
-
       public MultiLiteral {
         Objects.requireNonNull(literals, "literals");
+        if (unicodeFold && !foldCase) {
+          throw new IllegalArgumentException("unicodeFold requires foldCase");
+        }
       }
 
       /**

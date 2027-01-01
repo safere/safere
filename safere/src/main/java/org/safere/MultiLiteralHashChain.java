@@ -29,10 +29,13 @@ import java.util.List;
  *       (?i)}, and {@code (?iu)}).
  * </ul>
  *
+ * <p>A {@code search} method returns the start of the leftmost literal at or after {@code
+ * fromIndex}, {@code -1} if there is none, or the position at which it stopped early: no literal
+ * starts before it, and the caller's DFA resumes there. The result does not tell a match from such
+ * a position. In UTF-8 it is always a code-point boundary.
+ *
  * <p>All verification work is bounded by {@link WorkLimit}, and the hash chains also stop when
- * their shifts skip too little input to pay for the table probes. A scanner that stops early
- * returns a proven lower-bound position (on a code-point boundary for UTF-8) so the calling DFA
- * resumes without rescanning already-refuted input.
+ * their shifts skip too little input to pay for the table probes.
  */
 final class MultiLiteralHashChain {
   private static final int TABLE_SIZE = 2048;
@@ -84,9 +87,9 @@ final class MultiLiteralHashChain {
   private static final int MAX_PREFIX_LEN = 32;
   private static final int MAX_UNICODE_PREFIXES_PER_LITERAL = 64;
 
-  private static final int MODE_EXACT = 0;
-  private static final int MODE_ASCII_FOLD = 1;
-  private static final int MODE_UNICODE_FOLD = 2;
+  private static final int MODE_EXACT = TeddyModel.MODE_EXACT;
+  private static final int MODE_ASCII_FOLD = TeddyModel.MODE_ASCII_IGNORE_CASE;
+  private static final int MODE_UNICODE_FOLD = TeddyModel.MODE_UNICODE_IGNORE_CASE;
 
   private MultiLiteralHashChain() {}
 
@@ -254,9 +257,10 @@ final class MultiLiteralHashChain {
     }
 
     /**
-     * Anchored search within {@code [from, end)}. Returns {@link #BUDGET_EXHAUSTED} on work-limit
-     * exhaustion, or packs {@code (updatedWork << 32) | (idx & 0xFFFF_FFFFL)} where {@code idx} is
-     * either a match index or {@code -1}.
+     * Anchored search for a {@code literal} that lies within {@code [from, end)}. {@code
+     * anchorOffset} is the index of {@code anchor} in it. Returns {@link #BUDGET_EXHAUSTED} on
+     * work-limit exhaustion, or packs {@code (updatedWork << 32) | (idx & 0xFFFF_FFFFL)} where
+     * {@code idx} is either a match index or {@code -1}.
      */
     private static long indexOfAnchoredBounded(
         String text,
@@ -323,8 +327,9 @@ final class MultiLiteralHashChain {
   }
 
   /**
-   * Wu-Manber 2-gram shift-table multi-literal scanner over UTF-16 {@link CharSequence} inputs.
-   * Handles exact, ASCII case-insensitive, and Unicode case-insensitive literal sets.
+   * Wu-Manber 2-gram shift-table multi-literal scanner over {@link String} and {@link
+   * StringRegionInputScanner} inputs. Handles exact, ASCII case-insensitive, and Unicode
+   * case-insensitive literal sets.
    */
   static final class CharHashChain {
     private final int mode;
@@ -352,6 +357,11 @@ final class MultiLiteralHashChain {
       this.minLength = minLength;
     }
 
+    /**
+     * Compiles a hash chain for {@code literals}, or returns null if it does not accept them: there
+     * are 2 to 32 literals of at least {@link #MIN_HASH_CHAIN_LEN} characters, an ASCII fold has
+     * only ASCII ones, and a Unicode fold has no character outside the BMP.
+     */
     static CharHashChain compile(String[] literals, boolean foldCase, boolean unicodeFold) {
       if (literals == null || literals.length < 2 || literals.length > MAX_LITERALS) {
         return null;
@@ -365,7 +375,7 @@ final class MultiLiteralHashChain {
         minLen = Math.min(minLen, lit.length());
       }
 
-      int mode = !foldCase ? MODE_EXACT : (unicodeFold ? MODE_UNICODE_FOLD : MODE_ASCII_FOLD);
+      int mode = unicodeFold ? MODE_UNICODE_FOLD : foldCase ? MODE_ASCII_FOLD : MODE_EXACT;
       String[] normalized = new String[n];
       char[][][] foldChars = mode == MODE_UNICODE_FOLD ? new char[n][][] : null;
 
@@ -388,7 +398,7 @@ final class MultiLiteralHashChain {
             if (Character.isSurrogate(c)) {
               return null;
             }
-            int[] variants = TeddyModel.unicodeFoldVariants(c);
+            int[] variants = UnicodeCaseFolding.boundedFoldClosure(c);
             if (variants == null) {
               return null;
             }
@@ -596,7 +606,9 @@ final class MultiLiteralHashChain {
     }
 
     /**
-     * Compiles a hash chain for {@code literals}, or returns null if they are ineligible.
+     * Compiles a hash chain for {@code literals}, or returns null if it does not accept them: there
+     * are 2 to 32 literals of at least {@link #MIN_HASH_CHAIN_LEN} bytes, or four where one is not
+     * ASCII, none has an unpaired surrogate, and an ASCII fold has only ASCII ones.
      *
      * @param foldCodePoints the case variants of each literal's code points, as in {@link
      *     TeddyModel#foldCodePoints}, or null to compute the variants that a Unicode fold needs
@@ -606,13 +618,10 @@ final class MultiLiteralHashChain {
       if (literals == null || literals.length < 2 || literals.length > MAX_LITERALS) {
         return null;
       }
-      if (!foldCase && !unicodeFold) {
-        return compileExact(literals);
+      if (unicodeFold) {
+        return compileUnicodeFold(literals, foldCodePoints);
       }
-      if (foldCase && !unicodeFold) {
-        return compileAsciiFold(literals);
-      }
-      return compileUnicodeFold(literals, foldCodePoints);
+      return foldCase ? compileAsciiFold(literals) : compileExact(literals);
     }
 
     private static ByteHashChain compileExact(String[] literals) {
@@ -622,7 +631,7 @@ final class MultiLiteralHashChain {
       boolean allAscii = true;
       for (int i = 0; i < n; i++) {
         String lit = literals[i];
-        if (lit == null || lit.isEmpty() || TeddyModel.hasUnpairedSurrogate(lit)) {
+        if (lit == null || lit.isEmpty() || Utils.hasUnpairedSurrogate(lit)) {
           return null;
         }
         if (allAscii && !Ascii.isAscii(lit)) {
@@ -748,7 +757,7 @@ final class MultiLiteralHashChain {
 
       for (int i = 0; i < n; i++) {
         String lit = literals[i];
-        if (lit == null || lit.isEmpty() || TeddyModel.hasUnpairedSurrogate(lit)) {
+        if (lit == null || lit.isEmpty() || Utils.hasUnpairedSurrogate(lit)) {
           return null;
         }
         if (allAscii && !Ascii.isAscii(lit)) {
@@ -760,7 +769,7 @@ final class MultiLiteralHashChain {
         int litMinBytes = 0;
         for (int j = 0; j < cps.length; j++) {
           int[] variants =
-              knownFolds != null ? knownFolds[i][j] : TeddyModel.unicodeFoldVariants(cps[j]);
+              knownFolds != null ? knownFolds[i][j] : UnicodeCaseFolding.boundedFoldClosure(cps[j]);
           if (variants == null) {
             return null;
           }
@@ -868,8 +877,16 @@ final class MultiLiteralHashChain {
       }
 
       List<byte[][]> templates = new ArrayList<>();
-      if (!collectByteSetTemplates(
-          encodedLiteral, 0, new byte[minByteLen][], 0, minByteLen, templates)) {
+      if (!TeddyModel.collectByteSetTemplates(
+          encodedLiteral,
+          null,
+          0,
+          new byte[minByteLen][],
+          0,
+          minByteLen,
+          true,
+          MAX_UNICODE_PREFIXES_PER_LITERAL,
+          templates)) {
         return false;
       }
       for (byte[][] tmpl : templates) {
@@ -894,65 +911,6 @@ final class MultiLiteralHashChain {
           }
         }
       }
-    }
-
-    /**
-     * Groups fold variants of each code point by their UTF-8 byte width (1, 2, 3, or 4 bytes),
-     * collapsing equal-width variants (such as 'a'/'A' or 'İ'/'ı') into per-offset byte sets. This
-     * keeps template counts tiny (typically 1..4) even for long ASCII words with multiple letters.
-     */
-    private static boolean collectByteSetTemplates(
-        byte[][][] encodedLiteral,
-        int cpIdx,
-        byte[][] current,
-        int filled,
-        int targetLen,
-        List<byte[][]> out) {
-      if (filled >= targetLen) {
-        out.add(Arrays.copyOf(current, targetLen));
-        return out.size() <= MAX_UNICODE_PREFIXES_PER_LITERAL;
-      }
-      if (cpIdx >= encodedLiteral.length) {
-        return false;
-      }
-      byte[][] variants = encodedLiteral[cpIdx];
-      for (int width = 1; width <= 4; width++) {
-        int count = 0;
-        for (byte[] v : variants) {
-          if (v.length == width) {
-            count++;
-          }
-        }
-        if (count == 0) {
-          continue;
-        }
-        int step = Math.min(width, targetLen - filled);
-        for (int b = 0; b < step; b++) {
-          byte[] set = new byte[count];
-          int setLen = 0;
-          for (byte[] v : variants) {
-            if (v.length == width) {
-              byte val = v[b];
-              boolean seen = false;
-              for (int k = 0; k < setLen; k++) {
-                if (set[k] == val) {
-                  seen = true;
-                  break;
-                }
-              }
-              if (!seen) {
-                set[setLen++] = val;
-              }
-            }
-          }
-          current[filled + b] = Arrays.copyOf(set, setLen);
-        }
-        if (!collectByteSetTemplates(
-            encodedLiteral, cpIdx + 1, current, filled + step, targetLen, out)) {
-          return false;
-        }
-      }
-      return true;
     }
 
     int search(Utf8InputScanner scanner, int fromIndex) {
@@ -992,7 +950,9 @@ final class MultiLiteralHashChain {
             int b = Integer.numberOfTrailingZeros(mask);
             mask &= mask - 1;
             for (int litIdx : bucketLiterals[b]) {
-              int work = verifyUtf8Literal(bytes, offset, length, candidate, litIdx);
+              int work =
+                  TeddyModel.verifyLiteral(
+                      bytes, offset, length, candidate, mode, utf8Literals, foldCodePoints, litIdx);
               if (work < 0) {
                 return candidate;
               }
@@ -1016,44 +976,6 @@ final class MultiLiteralHashChain {
         }
       }
       return -1;
-    }
-
-    private int verifyUtf8Literal(byte[] bytes, int offset, int length, int candidate, int litIdx) {
-      if (mode == MODE_EXACT) {
-        byte[] lit = utf8Literals[litIdx];
-        if (!WorkLimit.candidateInBounds(candidate, 0, length, lit.length)) {
-          return 0;
-        }
-        if (WorkCounterConfig.ENABLED) {
-          WorkCounter.record(lit.length);
-        }
-        if (bytes[offset + candidate] == lit[0]
-            && ByteSwarScan.matchesAt(bytes, offset, lit, candidate)) {
-          return -1;
-        }
-        return lit.length;
-      }
-      if (mode == MODE_ASCII_FOLD) {
-        byte[] lit = utf8Literals[litIdx];
-        if (!WorkLimit.candidateInBounds(candidate, 0, length, lit.length)) {
-          return 0;
-        }
-        if (WorkCounterConfig.ENABLED) {
-          WorkCounter.record(lit.length);
-        }
-        if (TeddyModel.matchesAsciiIgnoreCaseAt(bytes, offset + candidate, lit)) {
-          return -1;
-        }
-        return lit.length;
-      }
-      int[][] litFolds = foldCodePoints[litIdx];
-      if (WorkCounterConfig.ENABLED) {
-        WorkCounter.record(litFolds.length);
-      }
-      if (TeddyModel.matchesUnicodeIgnoreCaseUtf8(bytes, offset, length, candidate, litFolds)) {
-        return -1;
-      }
-      return litFolds.length;
     }
   }
 

@@ -829,7 +829,7 @@ sealed interface RejectPrefilter
       }
       int utf8Count = 0;
       for (String literal : literals) {
-        if (!hasUnpairedSurrogate(literal)) {
+        if (!Utils.hasUnpairedSurrogate(literal)) {
           utf8Count++;
         }
       }
@@ -838,7 +838,7 @@ sealed interface RejectPrefilter
       int[][] shifts = new int[utf8Count][];
       int idx = 0;
       for (String literal : literals) {
-        if (!hasUnpairedSurrogate(literal)) {
+        if (!Utils.hasUnpairedSurrogate(literal)) {
           byte[] utf8 = literal.getBytes(StandardCharsets.UTF_8);
           utf8Literals[idx] = utf8;
           failures[idx] = Pattern.literalFailure(utf8);
@@ -847,23 +847,6 @@ sealed interface RejectPrefilter
         }
       }
       return new DisjointLiterals(literals, utf8Literals, failures, shifts);
-    }
-
-    private static boolean hasUnpairedSurrogate(String s) {
-      int len = s.length();
-      for (int i = 0; i < len; i++) {
-        char c = s.charAt(i);
-        if (Character.isHighSurrogate(c)) {
-          if (i + 1 < len && Character.isLowSurrogate(s.charAt(i + 1))) {
-            i++;
-          } else {
-            return true;
-          }
-        } else if (Character.isLowSurrogate(c)) {
-          return true;
-        }
-      }
-      return false;
     }
 
     @Override

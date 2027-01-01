@@ -208,7 +208,7 @@ final class TeddyVectorScan {
                 mask &= mask - 1;
                 for (int litIdx : bucketLiterals[b]) {
                   int work =
-                      verifySingleLiteral(
+                      TeddyModel.verifyLiteral(
                           bytes,
                           offset,
                           length,
@@ -272,7 +272,7 @@ final class TeddyVectorScan {
       mask &= mask - 1;
       for (int litIdx : bucketLiterals[b]) {
         int work =
-            verifySingleLiteral(
+            TeddyModel.verifyLiteral(
                 bytes, offset, length, candidatePos, mode, utf8Literals, foldCodePoints, litIdx);
         if (work < 0) {
           return -1;
@@ -281,56 +281,6 @@ final class TeddyVectorScan {
       }
     }
     return candidateWork;
-  }
-
-  /**
-   * Verifies one literal at {@code candidatePos}. Returns {@code -1} on a match, {@code 0} if the
-   * literal cannot fit, or the positive verification work charged on a miss.
-   */
-  private static int verifySingleLiteral(
-      byte[] bytes,
-      int offset,
-      int length,
-      int candidatePos,
-      int mode,
-      byte[][] utf8Literals,
-      int[][][] foldCodePoints,
-      int litIdx) {
-    if (mode == TeddyModel.MODE_EXACT) {
-      byte[] lit = utf8Literals[litIdx];
-      if (!WorkLimit.candidateInBounds(candidatePos, 0, length, lit.length)) {
-        return 0;
-      }
-      if (WorkCounterConfig.ENABLED) {
-        WorkCounter.record(lit.length);
-      }
-      if (bytes[offset + candidatePos] == lit[0]
-          && ByteSwarScan.matchesAt(bytes, offset, lit, candidatePos)) {
-        return -1;
-      }
-      return lit.length;
-    }
-    if (mode == TeddyModel.MODE_ASCII_IGNORE_CASE) {
-      byte[] lit = utf8Literals[litIdx];
-      if (!WorkLimit.candidateInBounds(candidatePos, 0, length, lit.length)) {
-        return 0;
-      }
-      if (WorkCounterConfig.ENABLED) {
-        WorkCounter.record(lit.length);
-      }
-      if (TeddyModel.matchesAsciiIgnoreCaseAt(bytes, offset + candidatePos, lit)) {
-        return -1;
-      }
-      return lit.length;
-    }
-    int[][] litFolds = foldCodePoints[litIdx];
-    if (WorkCounterConfig.ENABLED) {
-      WorkCounter.record(litFolds.length);
-    }
-    if (TeddyModel.matchesUnicodeIgnoreCaseUtf8(bytes, offset, length, candidatePos, litFolds)) {
-      return -1;
-    }
-    return litFolds.length;
   }
 
   private static int encodeBoundaryFallback(
@@ -386,13 +336,14 @@ final class TeddyVectorScan {
         for (int i = 0; i < numLiterals; i++) {
           byte[] lit = utf8Literals[i];
           if (firstLower == lit[0] && WorkLimit.candidateInBounds(pos, 0, length, lit.length)) {
+            int work = TeddyModel.compareAsciiIgnoreCase(bytes, offset + pos, lit);
             if (WorkCounterConfig.ENABLED) {
-              WorkCounter.record(lit.length);
+              WorkCounter.record(work < 0 ? lit.length : work);
             }
-            if (TeddyModel.matchesAsciiIgnoreCaseAt(bytes, offset + pos, lit)) {
+            if (work < 0) {
               return pos;
             }
-            verificationWork += lit.length;
+            verificationWork += work;
             if (WorkLimit.isExhausted(verificationWork, workLimit)) {
               return VectorScanProvider.encodeFallback(pos);
             }
@@ -408,13 +359,14 @@ final class TeddyVectorScan {
       }
       for (int i = 0; i < numLiterals; i++) {
         int[][] litFolds = foldCodePoints[i];
+        int work = TeddyModel.compareUnicodeIgnoreCase(bytes, offset, length, pos, litFolds);
         if (WorkCounterConfig.ENABLED) {
-          WorkCounter.record(litFolds.length);
+          WorkCounter.record(work < 0 ? litFolds.length : work);
         }
-        if (TeddyModel.matchesUnicodeIgnoreCaseUtf8(bytes, offset, length, pos, litFolds)) {
+        if (work < 0) {
           return pos;
         }
-        verificationWork += litFolds.length;
+        verificationWork += work;
         if (WorkLimit.isExhausted(verificationWork, workLimit)) {
           return VectorScanProvider.encodeFallback(pos);
         }

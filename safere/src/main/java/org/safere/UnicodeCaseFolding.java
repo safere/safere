@@ -41,6 +41,15 @@ final class UnicodeCaseFolding {
     return UnicodeCaseClosureIndex.closureOf(cp);
   }
 
+  /**
+   * Returns {@link #unicodeFoldClosure}, or null if it has more than the four code points that the
+   * multi-literal scanners support.
+   */
+  static int[] boundedFoldClosure(int cp) {
+    int[] closure = unicodeFoldClosure(cp);
+    return closure.length <= 4 ? closure : null;
+  }
+
   static boolean hasUnicodeCaseVariant(int cp) {
     return cycleFoldRune(cp) != cp || hasExtraCaseLink(cp);
   }

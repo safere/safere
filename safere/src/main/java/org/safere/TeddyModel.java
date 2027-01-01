@@ -30,8 +30,9 @@ import java.util.List;
  *       operations by populating both upper- and lower-case high-nibble slots in {@code lutHi}.
  *   <li>{@link #MODE_UNICODE_IGNORE_CASE}: Unicode case-insensitive matching ({@code (?iu)}),
  *       supporting both uniform-width UTF-8 folds (such as Cyrillic) and variable-width folds (such
- *       as {@code s/S/ſ}, {@code k/K/K}, {@code I/i/İ/ı}) by isolating non-ASCII fold prefixes in a
- *       dedicated bucket that never fires on ASCII text.
+ *       as {@code s/S/ſ}, {@code k/K/K}, {@code I/i/İ/ı}). Prefixes with a variant of another UTF-8
+ *       width go to up to three buckets of their own, one per filter offset at which they first
+ *       differ, so that they add no false positives to the canonical prefixes.
  * </ul>
  */
 final class TeddyModel implements Serializable {
@@ -181,6 +182,10 @@ final class TeddyModel implements Serializable {
     return minLength;
   }
 
+  int maxLength() {
+    return maxLength;
+  }
+
   boolean is2Byte() {
     return is2Byte;
   }
@@ -293,19 +298,25 @@ final class TeddyModel implements Serializable {
   /**
    * Compiles up to 32 literal keywords (exact, ASCII case-insensitive, or Unicode case-insensitive)
    * into a {@link TeddyModel}.
+   *
+   * @param foldCase whether ASCII letters match in either case
+   * @param unicodeFold whether characters match under Unicode folding, which implies {@code
+   *     foldCase}
+   * @return the compiled model, or {@code null} if there are fewer than two or more than 32
+   *     literals, one of them is empty or has an unpaired surrogate, an ASCII fold has a non-ASCII
+   *     literal, or a Unicode fold needs more variants than the filter can hold
    */
   static TeddyModel compile(
       String[] literals, int vectorLength, boolean foldCase, boolean unicodeFold) {
     if (literals == null || literals.length < 2 || literals.length > 32) {
       return null;
     }
-    if (!foldCase && !unicodeFold) {
-      return compileExact(literals, vectorLength);
+    if (unicodeFold) {
+      return compileUnicodeIgnoreCase(literals, vectorLength);
     }
-    if (foldCase && !unicodeFold) {
-      return compileAsciiIgnoreCase(literals, vectorLength);
-    }
-    return compileUnicodeIgnoreCase(literals, vectorLength);
+    return foldCase
+        ? compileAsciiIgnoreCase(literals, vectorLength)
+        : compileExact(literals, vectorLength);
   }
 
   private static TeddyModel compileExact(String[] literals, int vectorLength) {
@@ -317,7 +328,7 @@ final class TeddyModel implements Serializable {
 
     for (int i = 0; i < literals.length; i++) {
       String lit = literals[i];
-      if (lit == null || lit.isEmpty() || hasUnpairedSurrogate(lit)) {
+      if (lit == null || lit.isEmpty() || Utils.hasUnpairedSurrogate(lit)) {
         return null;
       }
       byte[] utf8 = lit.getBytes(UTF_8);
@@ -489,7 +500,7 @@ final class TeddyModel implements Serializable {
 
     for (int i = 0; i < n; i++) {
       String lit = literals[i];
-      if (lit == null || lit.isEmpty() || hasUnpairedSurrogate(lit)) {
+      if (lit == null || lit.isEmpty() || Utils.hasUnpairedSurrogate(lit)) {
         return null;
       }
       int[] cps = lit.codePoints().toArray();
@@ -506,7 +517,7 @@ final class TeddyModel implements Serializable {
           allCanonicalAscii = false;
         }
         litCanonW[j] = canonW;
-        int[] variants = unicodeFoldVariants(cp);
+        int[] variants = UnicodeCaseFolding.boundedFoldClosure(cp);
         if (variants == null) {
           return null;
         }
@@ -594,7 +605,7 @@ final class TeddyModel implements Serializable {
       int templateLen = allCanonicalAscii ? (is3Byte ? 3 : is2Byte ? 2 : 1) : maxOffset;
       for (int i = 0; i < n; i++) {
         List<byte[][]> shifted = new ArrayList<>();
-        if (!collectWidthShiftedTemplates(
+        if (!collectByteSetTemplates(
             encodedVariants[i],
             canonicalWidths[i],
             0,
@@ -602,6 +613,7 @@ final class TeddyModel implements Serializable {
             0,
             templateLen,
             false,
+            MAX_UNICODE_PREFIXES_PER_LITERAL,
             shifted)) {
           return null;
         }
@@ -816,11 +828,18 @@ final class TeddyModel implements Serializable {
   }
 
   /**
-   * Collects byte-set templates of length {@code targetLen} (&le; 6) that take at least one
-   * non-canonical UTF-8 byte width. Grouping variants by width keeps the recursion depth &le; 6 and
-   * the template count small.
+   * Collects the byte sets that a case variant of a literal can have at each of its first {@code
+   * targetLen} bytes, one template per choice of UTF-8 widths. Variants of one width, such as
+   * {@code a/A}, share a template, so there are few of them. Every step fills at least one byte,
+   * which bounds the recursion by {@code targetLen}.
+   *
+   * @param canonicalWidths the width of each character's canonical form, to collect only the
+   *     templates in which another width occurs, or null to collect all of them
+   * @param shifted whether {@code current} already belongs in the result
+   * @return false if the literal is shorter than {@code targetLen} or has more than {@code
+   *     maxTemplates} templates, which leaves {@code out} incomplete
    */
-  private static boolean collectWidthShiftedTemplates(
+  static boolean collectByteSetTemplates(
       byte[][][] encodedLiteral,
       int[] canonicalWidths,
       int cpIdx,
@@ -828,11 +847,12 @@ final class TeddyModel implements Serializable {
       int filled,
       int targetLen,
       boolean shifted,
+      int maxTemplates,
       List<byte[][]> out) {
     if (filled >= targetLen) {
       if (shifted) {
         out.add(Arrays.copyOf(current, targetLen));
-        return out.size() <= MAX_UNICODE_PREFIXES_PER_LITERAL;
+        return out.size() <= maxTemplates;
       }
       return true;
     }
@@ -840,7 +860,6 @@ final class TeddyModel implements Serializable {
       return false;
     }
     byte[][] variants = encodedLiteral[cpIdx];
-    int canonW = canonicalWidths[cpIdx];
     for (int width = 1; width <= 4; width++) {
       int count = 0;
       for (byte[] v : variants) {
@@ -872,14 +891,15 @@ final class TeddyModel implements Serializable {
         }
         current[filled + b] = Arrays.copyOf(set, setLen);
       }
-      if (!collectWidthShiftedTemplates(
+      if (!collectByteSetTemplates(
           encodedLiteral,
           canonicalWidths,
           cpIdx + 1,
           current,
           filled + step,
           targetLen,
-          shifted || width != canonW,
+          shifted || width != canonicalWidths[cpIdx],
+          maxTemplates,
           out)) {
         return false;
       }
@@ -1095,50 +1115,81 @@ final class TeddyModel implements Serializable {
   }
 
   /**
-   * Returns the code points that match {@code codePoint} under Unicode folding, itself included, or
-   * null if there are more than the four that the multi-literal scanners support.
+   * Verifies one literal at {@code candidatePos}. Returns {@code -1} on a match, {@code 0} if the
+   * literal cannot fit, or the positive verification work charged on a miss.
    */
-  static int[] unicodeFoldVariants(int codePoint) {
-    int[] closure = UnicodeCaseFolding.unicodeFoldClosure(codePoint);
-    return closure.length <= 4 ? closure : null;
-  }
-
-  static boolean hasUnpairedSurrogate(String s) {
-    int len = s.length();
-    for (int i = 0; i < len; i++) {
-      char c = s.charAt(i);
-      if (Character.isHighSurrogate(c)) {
-        if (i + 1 < len && Character.isLowSurrogate(s.charAt(i + 1))) {
-          i++;
-        } else {
-          return true;
-        }
-      } else if (Character.isLowSurrogate(c)) {
-        return true;
+  static int verifyLiteral(
+      byte[] bytes,
+      int offset,
+      int length,
+      int candidatePos,
+      int mode,
+      byte[][] utf8Literals,
+      int[][][] foldCodePoints,
+      int litIdx) {
+    if (mode == MODE_EXACT) {
+      byte[] lit = utf8Literals[litIdx];
+      if (!WorkLimit.candidateInBounds(candidatePos, 0, length, lit.length)) {
+        return 0;
       }
+      if (WorkCounterConfig.ENABLED) {
+        WorkCounter.record(lit.length);
+      }
+      if (bytes[offset + candidatePos] == lit[0]
+          && ByteSwarScan.matchesAt(bytes, offset, lit, candidatePos)) {
+        return -1;
+      }
+      return lit.length;
     }
-    return false;
+    int work;
+    int literalLength;
+    if (mode == MODE_ASCII_IGNORE_CASE) {
+      byte[] lit = utf8Literals[litIdx];
+      literalLength = lit.length;
+      if (!WorkLimit.candidateInBounds(candidatePos, 0, length, literalLength)) {
+        return 0;
+      }
+      work = compareAsciiIgnoreCase(bytes, offset + candidatePos, lit);
+    } else {
+      int[][] litFolds = foldCodePoints[litIdx];
+      literalLength = litFolds.length;
+      work = compareUnicodeIgnoreCase(bytes, offset, length, candidatePos, litFolds);
+    }
+    if (WorkCounterConfig.ENABLED) {
+      WorkCounter.record(work < 0 ? literalLength : work);
+    }
+    return work;
   }
 
-  static boolean matchesAsciiIgnoreCaseAt(byte[] bytes, int base, byte[] lowerLit) {
+  /**
+   * Compares {@code lowerLit} with the bytes at {@code base}, ignoring ASCII case. Returns {@code
+   * -1} if they match, or the number of bytes compared up to the first difference.
+   */
+  static int compareAsciiIgnoreCase(byte[] bytes, int base, byte[] lowerLit) {
     for (int i = 0; i < lowerLit.length; i++) {
       byte expected = lowerLit[i];
       byte actual = bytes[base + i];
       if (actual != expected) {
         if (expected < 'a' || expected > 'z' || (actual | 0x20) != expected) {
-          return false;
+          return i + 1;
         }
       }
     }
-    return true;
+    return -1;
   }
 
-  static boolean matchesUnicodeIgnoreCaseUtf8(
+  /**
+   * Compares the characters at {@code candidatePos} with the case variants in {@code litFolds}.
+   * Returns {@code -1} if they match, or the number of characters compared up to the first
+   * difference.
+   */
+  static int compareUnicodeIgnoreCase(
       byte[] bytes, int offset, int length, int candidatePos, int[][] litFolds) {
     int pos = candidatePos;
-    for (int[] allowed : litFolds) {
+    for (int i = 0; i < litFolds.length; i++) {
+      int[] allowed = litFolds[i];
       if (pos >= length) {
-        return false;
+        return i + 1;
       }
       int b0 = bytes[offset + pos] & 0xFF;
       int cp;
@@ -1147,48 +1198,48 @@ final class TeddyModel implements Serializable {
         pos++;
       } else if ((b0 & 0xE0) == 0xC0) {
         if (pos + 1 >= length) {
-          return false;
+          return i + 1;
         }
         int b1 = bytes[offset + pos + 1] & 0xFF;
         if ((b1 & 0xC0) != 0x80) {
-          return false;
+          return i + 1;
         }
         cp = ((b0 & 0x1F) << 6) | (b1 & 0x3F);
         if (cp < 0x80) {
-          return false;
+          return i + 1;
         }
         pos += 2;
       } else if ((b0 & 0xF0) == 0xE0) {
         if (pos + 2 >= length) {
-          return false;
+          return i + 1;
         }
         int b1 = bytes[offset + pos + 1] & 0xFF;
         int b2 = bytes[offset + pos + 2] & 0xFF;
         if ((b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80) {
-          return false;
+          return i + 1;
         }
         cp = ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F);
         if (cp < 0x800 || (cp >= 0xD800 && cp <= 0xDFFF)) {
-          return false;
+          return i + 1;
         }
         pos += 3;
       } else if ((b0 & 0xF8) == 0xF0) {
         if (pos + 3 >= length) {
-          return false;
+          return i + 1;
         }
         int b1 = bytes[offset + pos + 1] & 0xFF;
         int b2 = bytes[offset + pos + 2] & 0xFF;
         int b3 = bytes[offset + pos + 3] & 0xFF;
         if ((b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80 || (b3 & 0xC0) != 0x80) {
-          return false;
+          return i + 1;
         }
         cp = ((b0 & 0x07) << 18) | ((b1 & 0x3F) << 12) | ((b2 & 0x3F) << 6) | (b3 & 0x3F);
         if (cp < 0x10000 || cp > 0x10FFFF) {
-          return false;
+          return i + 1;
         }
         pos += 4;
       } else {
-        return false;
+        return i + 1;
       }
       boolean matched = false;
       for (int variant : allowed) {
@@ -1198,10 +1249,10 @@ final class TeddyModel implements Serializable {
         }
       }
       if (!matched) {
-        return false;
+        return i + 1;
       }
     }
-    return true;
+    return -1;
   }
 
   private static byte[] repeatTable(byte[] base16, int totalSize) {
