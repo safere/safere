@@ -12,6 +12,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Tests for {@link Matcher#usePattern(Pattern)}. */
 class MatcherUsePatternTest {
@@ -40,6 +42,24 @@ class MatcherUsePatternTest {
     assertThat(m.find()).isTrue();
     assertThat(m.start()).isEqualTo(1);
     assertThat(m.group()).isEqualTo("b");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", "(?:)", "()", "(?:a){0}", "$", "a?"})
+  void usePatternPreservesExhaustionAfterTerminalEmptyMatch(String regex) {
+    Matcher matcher = Pattern.compile("$").matcher("a");
+    assertThat(matcher.find()).isTrue();
+    assertThat(matcher.start()).isEqualTo(1);
+    assertThat(matcher.end()).isEqualTo(1);
+    assertThat(matcher.find()).isFalse();
+
+    matcher.usePattern(Pattern.compile(regex));
+    assertThat(matcher.find()).isFalse();
+    assertThat(matcher.find()).isFalse();
+
+    matcher.reset();
+    assertThat(matcher.find()).isTrue();
+    assertThat(matcher.start()).isEqualTo(regex.equals("$") ? 1 : 0);
   }
 
   @Test

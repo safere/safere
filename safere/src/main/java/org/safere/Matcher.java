@@ -666,7 +666,6 @@ public final class Matcher implements MatchResult {
   }
 
   private void clearCurrentResult() {
-    findExhaustedAfterTerminalEmptyMatch = false;
     hasMatch = false;
     resultStatus = ResultStatus.RESET_NO_ATTEMPT;
     clearDeferredCaptureState();
@@ -720,6 +719,7 @@ public final class Matcher implements MatchResult {
   }
 
   private void resetSearchStateForInputStart() {
+    findExhaustedAfterTerminalEmptyMatch = false;
     clearFindTail();
     resetWindowBackoff();
     searchFrom = 0;
@@ -733,6 +733,7 @@ public final class Matcher implements MatchResult {
   }
 
   private void resetSearchStateForRegionStart() {
+    findExhaustedAfterTerminalEmptyMatch = false;
     clearFindTail();
     resetWindowBackoff();
     searchFrom = regionStart;
