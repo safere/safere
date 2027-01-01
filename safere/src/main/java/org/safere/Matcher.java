@@ -4501,7 +4501,7 @@ public final class Matcher implements MatchResult {
       applyFailedMatchResult();
       clearFindTail();
       previousMatchEnd = builderAppendPos;
-      auxState.appendPos = textLen;
+      auxState.appendPos = builderAppendPos;
       this.searchFrom = builderAppendPos;
     }
     diagnosticBoundary(MatchStrategy.DFA);
