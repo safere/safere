@@ -20744,7 +20744,15 @@
         "constraints": [
           "prematerializedInput"
         ]
-      }
+      },
+      "trialExclusions": [
+        {
+          "engineIds": [
+            "dotnet_nonbacktracking"
+          ],
+          "reason": ".NET Regex.Split includes captured delimiters in the result."
+        }
+      ]
     },
     {
       "id": "KeywordSplitBenchmark.caseInsensitiveKeywords.16384",
@@ -21285,7 +21293,31 @@
         "constraints": [
           "prematerializedInput"
         ]
-      }
+      },
+      "trialExclusions": [
+        {
+          "engineIds": [
+            "dotnet_nonbacktracking"
+          ],
+          "when": {
+            "shape": [
+              {
+                "id": "quotedClass",
+                "value": "\"([^\"]*)\""
+              },
+              {
+                "id": "quotedLazy",
+                "value": "\"(.*?)\""
+              },
+              {
+                "id": "braces",
+                "value": "\\{([^}]+)\\}"
+              }
+            ]
+          },
+          "reason": ".NET Regex.Split includes captured delimiters in the result."
+        }
+      ]
     },
     {
       "id": "NfaEpsilonBenchmark.wordBoundaries.{size}",
@@ -22181,6 +22213,12 @@
         "value": true
       },
       "trialExclusions": [
+        {
+          "engineIds": [
+            "dotnet_nonbacktracking"
+          ],
+          "reason": ".NET matches \\p{L} per UTF-16 code unit, so neither surrogate of the supplementary letter U+10400 matches"
+        },
         {
           "engineIds": [
             "safere-utf8",

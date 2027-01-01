@@ -76,7 +76,7 @@ final class ResolvedBenchmarkPlan {
             .withFallback("re2-cpp", "re2")
             .withFallback("go-regexp", "re2");
     PatternProfiles replacementProfiles =
-        PatternProfiles.parse(normalizedBenchmarkData.get("replacementProfiles"));
+        PatternProfiles.parseReplacements(normalizedBenchmarkData.get("replacementProfiles"));
 
     validateEngines(engines);
     JsonObject result = new JsonObject();
