@@ -196,6 +196,8 @@ final class StartRegisterSearch {
   private final AcceleratorPolicy stringPolicy;
   private final Utf8StartAccelerator utf8Accelerator;
   private final AcceleratorPolicy utf8Policy;
+  private final boolean chargesStringEvents;
+  private final boolean chargesUtf8Events;
   private final LeadingExpansionCursor leadingExpansionCursor;
   private final boolean flat;
   private final int unanchoredStart;
@@ -280,6 +282,8 @@ final class StartRegisterSearch {
     this.stringPolicy = stringAccelerator != null ? stringAccelerator.policy() : null;
     this.utf8Accelerator = utf8Accelerator;
     this.utf8Policy = utf8Accelerator != null ? utf8Accelerator.policy() : null;
+    this.chargesStringEvents = chargesEvents(stringAccelerator);
+    this.chargesUtf8Events = chargesEvents(utf8Accelerator);
     this.leadingExpansionCursor =
         stringAccelerator instanceof StringStartAccelerator.LeadingExpansion
                 || utf8Accelerator instanceof Utf8StartAccelerator.LeadingExpansion
@@ -390,7 +394,7 @@ final class StartRegisterSearch {
     } else if (result <= HANDOFF) {
       penalize(HANDOFF_COST);
     } else if (searchEvents > MAX_EVENTS_PER_SEARCH
-        && !exemptsEventPenalty(text)
+        && chargesEvents(text)
         && searchEvents > savedReverseUnits(result) / MATCH_UNITS_PER_EVENT) {
       penalize(
           Math.min(MAX_EVENT_COST, Math.max(FALLBACK_COST, searchEvents / MAX_EVENTS_PER_SEARCH)));
@@ -419,13 +423,35 @@ final class StartRegisterSearch {
     }
   }
 
-  // Keys on accelerator kind, not whether startBackoff currently allows skipping.
-  // Selective ASCII-range accelerators stay subject to event penalties because uninterrupted runs
-  // of matching start characters keep the engine out of the start state, so scan backoff never
-  // observes them.
-  private boolean exemptsEventPenalty(InputScanner text) {
-    AcceleratorPolicy policy = startPolicy(text);
-    return policy != null && !policy.equals(AcceleratorPolicy.ASCII_RANGE);
+  // Keys on the accelerator, not on whether startBackoff currently allows skipping.
+  private boolean chargesEvents(InputScanner text) {
+    return text instanceof Utf8InputScanner ? chargesUtf8Events : chargesStringEvents;
+  }
+
+  /**
+   * Returns whether an event-heavy search with {@code accelerator} costs credit: there is no
+   * accelerator, or it is a multi-literal scan that backs off on near misses and leaves the search
+   * to run without one, or it scans for a selective ASCII range. Uninterrupted runs of a range's
+   * characters keep the engine out of the start state, so scan backoff never observes them.
+   */
+  private static boolean chargesEvents(StringStartAccelerator accelerator) {
+    StringStartAccelerator scan =
+        accelerator instanceof StringStartAccelerator.LeadingExpansion le && le.inner() != null
+            ? le.inner()
+            : accelerator;
+    return accelerator == null
+        || accelerator.policy().equals(AcceleratorPolicy.ASCII_RANGE)
+        || scan.policy().equals(AcceleratorPolicy.MULTI_LITERAL);
+  }
+
+  private static boolean chargesEvents(Utf8StartAccelerator accelerator) {
+    Utf8StartAccelerator scan =
+        accelerator instanceof Utf8StartAccelerator.LeadingExpansion le && le.inner() != null
+            ? le.inner()
+            : accelerator;
+    return accelerator == null
+        || accelerator.policy().equals(AcceleratorPolicy.ASCII_RANGE)
+        || scan.policy().equals(AcceleratorPolicy.MULTI_LITERAL);
   }
 
   /** Returns the position at which a {@link #HANDOFF} result continues. */
