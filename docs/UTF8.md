@@ -182,7 +182,10 @@ the next match. Empty matches advance by a Unicode scalar.
 For incremental replacement or replacement within a region, use
 `find()` / `appendReplacement(sink, replacement)` / `appendTail(sink)`.
 `appendTail` includes the input through the end of the retained view, including
-any suffix outside the region.
+any suffix outside the region. It leaves the append position at the end of
+the last replacement, or at zero if there was none. Repeated calls write the
+same suffix. This also applies when `replaceFirst` or `replaceAll` wrote the
+tail.
 
 Replacement templates use the same group-reference and escaping syntax as
 SafeRE's String replacement methods. `Utf8Sink.append` receives borrowed byte

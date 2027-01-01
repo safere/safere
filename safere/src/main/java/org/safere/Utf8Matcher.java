@@ -277,7 +277,8 @@ public final class Utf8Matcher {
   }
 
   /**
-   * Appends the part of the input following the last replacement.
+   * Appends the part of the input following the last replacement without moving the append
+   * position. Repeated calls append the same suffix until another replacement or reset.
    *
    * @param sink synchronous destination for the remaining input
    * @throws IllegalStateException if replacement previously failed
@@ -292,7 +293,6 @@ public final class Utf8Matcher {
     int expectedModCount = modCount;
     try {
       appendRange(sink, appendPosition, input.length(), expectedModCount);
-      appendPosition = input.length();
     } catch (RuntimeException | Error e) {
       replacementFailed = true;
       throw e;
