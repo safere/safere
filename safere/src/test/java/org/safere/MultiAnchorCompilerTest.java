@@ -1069,6 +1069,9 @@ class MultiAnchorCompilerTest {
     // Narrow leading classes and DOTALL keep the reject prefilter.
     assertThat(startSubsumesFindReject("[a-z]+error")).isFalse();
     assertThat(startSubsumesFindReject("(?s).*error: \\w+")).isFalse();
+    // The reject prefilter does not search for folded or non-ASCII literals.
+    assertThat(startSubsumesFindReject(".*(?i:apple|banana|cherry).*")).isFalse();
+    assertThat(startSubsumesFindReject(".*(?:Москва|Казань).*")).isFalse();
   }
 
   private static boolean startSubsumesFindReject(String regex) {

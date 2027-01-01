@@ -273,6 +273,13 @@ class CompileInitializationTest {
     runFreshProcess("a[bc]+", "", "dfa-search", "--limit-modules=java.base");
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"(?iu)москва|казань", "МОСКВА|КАЗАНЬ"})
+  void multiLiteralSearchWorksWithOnlyJavaBase(String regex)
+      throws IOException, InterruptedException, URISyntaxException {
+    runFreshProcess(regex, "", "literal-search", "--limit-modules=java.base");
+  }
+
   private static String runFreshProcess(String regex)
       throws IOException, InterruptedException, URISyntaxException {
     return runFreshProcess(regex, "");

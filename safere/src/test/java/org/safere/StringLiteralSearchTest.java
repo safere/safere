@@ -179,10 +179,16 @@ final class StringLiteralSearchTest {
     assertThat(StringLiteralSearch.anchorOffset("")).isEqualTo(StringLiteralSearch.NO_ANCHOR);
     // The JDK already routes a single-character needle to its own character kernel.
     assertThat(StringLiteralSearch.anchorOffset("q")).isEqualTo(StringLiteralSearch.NO_ANCHOR);
-    // Pure non-ASCII literals anchor on a non-high-surrogate BMP char for vectorized UTF-16 scan.
-    assertThat(StringLiteralSearch.anchorOffset("日本")).isEqualTo(0);
+    assertThat(StringLiteralSearch.anchorOffset("日")).isEqualTo(StringLiteralSearch.NO_ANCHOR);
     // Every character is common enough to be a poisonous anchor.
     assertThat(StringLiteralSearch.anchorOffset("   ")).isEqualTo(StringLiteralSearch.NO_ANCHOR);
+  }
+
+  @Test
+  void anchorsNonAsciiLiteralsAwayFromHighSurrogates() {
+    assertThat(StringLiteralSearch.anchorOffset("日本")).isEqualTo(0);
+    assertThat(StringLiteralSearch.anchorOffset("\uD83D\uDE00")).isEqualTo(1);
+    assertThat(StringLiteralSearch.anchorOffset("\uD83D\uDE00\uD83C\uDF89")).isEqualTo(1);
   }
 
   @Test

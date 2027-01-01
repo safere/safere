@@ -37,8 +37,24 @@ public final class CompileInitializationProbe {
           throw new AssertionError("expected the DFA to match");
         }
       }
+      case "literal-search" -> checkFindsCapitalMoscow(Pattern.compile(regex));
       case "compile" -> Pattern.compile(regex);
       default -> throw new IllegalArgumentException(args[1]);
+    }
+  }
+
+  private static void checkFindsCapitalMoscow(Pattern pattern) {
+    String text = "дождь МОСКВА дождь";
+    Matcher matcher = pattern.matcher(text);
+    Utf8Matcher utf8Matcher =
+        pattern.matcher(Utf8Input.validated(text.getBytes(StandardCharsets.UTF_8)));
+    if (!matcher.find()
+        || matcher.start() != 6
+        || matcher.end() != 12
+        || !utf8Matcher.find()
+        || utf8Matcher.start() != 11
+        || utf8Matcher.end() != 23) {
+      throw new AssertionError("wrong literal match");
     }
   }
 
