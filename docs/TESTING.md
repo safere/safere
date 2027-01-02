@@ -333,3 +333,31 @@ to verify that C2 compiles the kernel and intrinsifies its vector operations.
 Stress passes complement the source invariant that disabled-stage vector operands
 are non-null; neither ordinary CI passes nor a finite stress campaign alone proves
 absence of a compiler bug. Keep these diagnostic flags out of the default suite.
+
+## DFA compiler stress
+
+`DfaSearchStress` is a standalone diagnostic entry point for the C2 crash in
+[SafeRE #1483](https://github.com/safere/safere/issues/1483), which matches the
+control dependency bug fixed upstream as
+[JDK-8387395](https://bugs.openjdk.org/browse/JDK-8387395). It warms an existence
+search and a failing anchored search before repeatedly finding matches in sparse
+UTF-8 text. Compile the test driver with the project build JDK, then run it in
+fresh JVMs on affected JDK 25 and 26 builds:
+
+```bash
+./tools/machine-run --label "DFA stress build" -- \
+  mvn -pl safere -DskipTests package
+/path/to/affected-jdk/bin/java -Xmx2g -XX:-CreateCoredumpOnCrash \
+  -XX:ErrorFile=/tmp/dfa-hs_err_pid%p.log \
+  -cp 'safere/target/test-classes:safere/target/safere-1.3.0-SNAPSHOT.jar' \
+  org.safere.DfaSearchStress
+```
+
+Repeat in fresh JVMs and compare the same JDK, driver, and input against an
+unpatched JAR. For x86-64 or additional compiler coverage, add
+`-XX:+UnlockDiagnosticVMOptions -XX:+StressGCM -XX:+StressLCM -XX:+StressIGVN`
+and vary `-XX:StressSeed=N`. Check the crash log for a C2
+`Dfa.doSearchInternal` frame and a faulting policy field load. A successful
+run reports 34 matches per pass for the default pattern. The driver accepts a
+different pattern as its single argument. Compiler stress flags are
+HotSpot-specific and stay out of the default suite.

@@ -2682,7 +2682,10 @@ final class Dfa {
         canAccelerate && text instanceof Utf8InputScanner
             ? Utf8StartAccelerator.searchCursor(utf8StartAccelerator)
             : null;
-    AcceleratorPolicy tuning = canAccelerate ? activePolicy : AcceleratorPolicy.DEFAULT;
+    // Select a non-null policy without involving anchored. In affected JDK 25/26 builds, C2 can
+    // move a field load on a CMoveP above the null guard (JDK-8385420 / JDK-8387395).
+    // Anchored searches never use these tuning values, so their policy choice is immaterial.
+    AcceleratorPolicy tuning = activePolicy != null ? activePolicy : AcceleratorPolicy.DEFAULT;
     int minSkip = tuning.minProfitableSkip();
     int lossLimit = tuning.strikeBudget() * minSkip;
     int initialQuarantineWindow = tuning.initialQuarantineWindow();
